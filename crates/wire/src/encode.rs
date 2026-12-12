@@ -5,7 +5,16 @@
 use crate::opcode;
 use crate::value::PyValue;
 
-pub fn encode_value(value: &PyValue, out: &mut Vec<u8>) {
+/// Encodes a complete message. Marhshal header, then the value
+pub fn encode(value: &PyValue) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(opcode::MARSHAL_HEADER);
+    out.extend_from_slice(&0_u32.to_le_bytes());
+    encode_value(value, &mut out);
+    out
+}
+
+fn encode_value(value: &PyValue, out: &mut Vec<u8>) {
     match value {
         PyValue::PyNone => out.push(opcode::PY_NONE),
         PyValue::PyBool(flag) => {
@@ -158,5 +167,10 @@ mod tests {
             encoded(PyValue::PyUnicodeString("é".to_string())),
             [0x2e, 2, 0xc3, 0xa9]
         );
+    }
+
+    #[test]
+    fn message_starts_with_the_header() {
+        assert_eq!(encode(&PyValue::PyNone), [0x7e, 0, 0, 0, 0, 0x01]);
     }
 }

@@ -2,6 +2,8 @@
 //!
 //! Each value starts with one of these bytes, which says what follows it
 
+#![allow(dead_code)] // Remove once the decoder uses the rest
+
 pub const PY_NONE: u8 = 0x01;
 pub const PY_TOKEN: u8 = 0x02;
 pub const PY_LONG_LONG: u8 = 0x03; // int64
