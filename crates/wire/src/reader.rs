@@ -3,11 +3,16 @@ use crate::error::DecodeError;
 pub struct Reader<'a> {
     bytes: &'a [u8],
     position: usize,
+    pub depth: usize,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Reader { bytes, position: 0 }
+        Reader {
+            bytes,
+            position: 0,
+            depth: 0,
+        }
     }
 
     /// Takes the next 'count' bytes and moves past them.

@@ -4,6 +4,7 @@ pub enum DecodeError {
     UnexpectedEnd,
     InvalidText,
     InvalidObjectName,
+    TooDeep,
     BadHeader(u8),
     UnknownOpcode(u8),
 }

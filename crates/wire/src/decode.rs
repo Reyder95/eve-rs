@@ -5,6 +5,9 @@ use crate::opcode;
 use crate::reader::Reader;
 use crate::value::PyValue;
 
+/// How many values may be nested inside each other.
+const MAX_DEPTH: usize = 100;
+
 /// Decodes a complete message. Marshal header, then the value
 pub fn decode(bytes: &[u8]) -> Result<PyValue, DecodeError> {
     let mut reader = Reader::new(bytes);
@@ -22,6 +25,20 @@ pub fn decode(bytes: &[u8]) -> Result<PyValue, DecodeError> {
 }
 
 fn decode_value(reader: &mut Reader) -> Result<PyValue, DecodeError> {
+    if reader.depth > MAX_DEPTH {
+        return Err(DecodeError::TooDeep);
+    }
+
+    reader.depth += 1;
+
+    let result = decode_by_opcode(reader);
+
+    reader.depth -= 1;
+
+    result
+}
+
+fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
     let value = match reader.read_u8()? {
         opcode::PY_NONE => PyValue::PyNone,
 
@@ -291,5 +308,35 @@ mod tests {
     fn object_names_must_be_strings() {
         let bytes = [0x7e, 0, 0, 0, 0, 0x17, 0x01, 0x01];
         assert_eq!(decode(&bytes), Err(DecodeError::InvalidObjectName));
+    }
+
+    #[test]
+    fn nesting_too_deep_is_an_error() {
+        let mut bytes = vec![0x7e, 0, 0, 0, 0];
+        bytes.extend_from_slice(&[0x25; 100_000]);
+        assert_eq!(decode(&bytes), Err(DecodeError::TooDeep));
+    }
+
+    #[test]
+    fn sensible_nesting_is_fine() {
+        let mut value = PyValue::PyNone;
+        for _ in 0..50 {
+            value = PyValue::PyTuple(vec![value]);
+        }
+        assert_round_trip(value);
+    }
+
+    #[test]
+    fn random_garbage_never_crashes() {
+        let mut number: u32 = 1;
+        for _ in 0..100_000 {
+            let mut bytes = vec![0x7e, 0, 0, 0, 0];
+            for _ in 0..40 {
+                number = number.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                // Keep to 0-63 so most bytes are real opcodes.
+                bytes.push((number >> 24) as u8 % 64);
+            }
+            let _ = decode(&bytes);
+        }
     }
 }
