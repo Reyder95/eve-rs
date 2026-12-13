@@ -17,108 +17,128 @@ pub fn encode(value: &PyValue) -> Vec<u8> {
 fn encode_value(value: &PyValue, out: &mut Vec<u8>) {
     match value {
         PyValue::PyNone => out.push(opcode::PY_NONE),
-        PyValue::PyBool(flag) => {
-            if *flag {
-                out.push(opcode::PY_TRUE)
-            } else {
-                out.push(opcode::PY_FALSE)
-            }
-        }
-        PyValue::PyInteger(integer) => {
-            if *integer == -1 {
-                out.push(opcode::PY_MINUS_ONE);
-            } else if *integer == 0 {
-                out.push(opcode::PY_ZERO_INTEGER);
-            } else if *integer == 1 {
-                out.push(opcode::PY_ONE_INTEGER);
-            } else if let Ok(small) = i8::try_from(*integer) {
-                out.push(opcode::PY_BYTE);
-                out.extend_from_slice(&small.to_le_bytes());
-            } else if let Ok(medium) = i16::try_from(*integer) {
-                out.push(opcode::PY_SIGNED_SHORT);
-                out.extend_from_slice(&medium.to_le_bytes());
-            } else if let Ok(large) = i32::try_from(*integer) {
-                out.push(opcode::PY_LONG);
-                out.extend_from_slice(&large.to_le_bytes());
-            } else {
-                out.push(opcode::PY_LONG_LONG);
-                out.extend_from_slice(&integer.to_le_bytes());
-            }
-        }
-        PyValue::PyFloat(float) => {
-            if *float == 0.0 {
-                out.push(opcode::PY_ZERO_REAL);
-            } else {
-                out.push(opcode::PY_REAL);
-                out.extend_from_slice(&float.to_le_bytes());
-            }
-        }
-        PyValue::PyString(string) => {
-            if string.is_empty() {
-                out.push(opcode::PY_EMPTY_STRING);
-            } else if string.len() == 1 {
-                out.push(opcode::PY_CHAR_STRING);
-                out.push(string[0]);
-            } else if string.len() < 256 {
-                out.push(opcode::PY_SHORT_STRING);
-                out.push(string.len() as u8);
-                out.extend_from_slice(string);
-            } else {
-                out.push(opcode::PY_LONG_STRING);
-                encode_size(string.len(), out);
-                out.extend_from_slice(string);
-            }
-        }
-        PyValue::PyUnicodeString(unicode_string) => {
-            if unicode_string.is_empty() {
-                out.push(opcode::PY_EMPTY_W_STRING);
-            } else {
-                out.push(opcode::PY_W_STRING_UTF8);
-                encode_size(unicode_string.len(), out);
-                out.extend_from_slice(unicode_string.as_bytes());
-            }
-        }
-        PyValue::PyTuple(vec) => {
-            if vec.is_empty() {
-                out.push(opcode::PY_EMPTY_TUPLE);
-            } else if vec.len() == 1 {
-                out.push(opcode::PY_ONE_TUPLE);
-                encode_value(&vec[0], out);
-            } else if vec.len() == 2 {
-                out.push(opcode::PY_TWO_TUPLE);
-                for item in vec {
-                    encode_value(item, out);
-                }
-            } else {
-                out.push(opcode::PY_TUPLE);
-                encode_size(vec.len(), out);
-                for item in vec {
-                    encode_value(item, out);
-                }
-            }
-        }
-        PyValue::PyList(list) => {
-            if list.is_empty() {
-                out.push(opcode::PY_EMPTY_LIST);
-            } else if list.len() == 1 {
-                out.push(opcode::PY_ONE_LIST);
-                encode_value(&list[0], out);
-            } else {
-                out.push(opcode::PY_LIST);
-                encode_size(list.len(), out);
-                for item in list {
-                    encode_value(item, out);
-                }
-            }
-        }
-        PyValue::PyDict(dict) => {
-            out.push(opcode::PY_DICT);
-            encode_size(dict.len(), out);
-            for item in dict {
-                encode_value(&item.1, out);
-                encode_value(&item.0, out);
-            }
-        }
+        PyValue::PyBool(flag) => encode_bool(*flag, out),
+        PyValue::PyInteger(integer) => encode_integer(*integer, out),
+        PyValue::PyFloat(float) => encode_float(float, out),
+        PyValue::PyString(string) => encode_string(string, out),
+        PyValue::PyUnicodeString(unicode_string) => encode_unicode_string(unicode_string, out),
+        PyValue::PyTuple(vec) => encode_tuple(vec, out),
+        PyValue::PyList(list) => encode_list(list, out),
+        PyValue::PyDict(dict) => encode_dict(dict, out),
+    }
+}
+
+// Encoding helpers
+
+// "out" is the output message, which has bytes read as "opcode|data|opcode|data".
+// We determine what opcode is required, and push the data, to build an appropriate output that
+// can be read back and forth between client and server
+
+fn encode_bool(flag: bool, out: &mut Vec<u8>) {
+    if flag {
+        out.push(opcode::PY_TRUE)
+    } else {
+        out.push(opcode::PY_FALSE)
+    }
+}
+
+fn encode_integer(integer: i64, out: &mut Vec<u8>) {
+    if integer == -1 {
+        out.push(opcode::PY_MINUS_ONE);
+    } else if integer == 0 {
+        out.push(opcode::PY_ZERO_INTEGER);
+    } else if integer == 1 {
+        out.push(opcode::PY_ONE_INTEGER);
+    } else if let Ok(small) = i8::try_from(integer) {
+        out.push(opcode::PY_BYTE);
+        out.extend_from_slice(&small.to_le_bytes());
+    } else if let Ok(medium) = i16::try_from(integer) {
+        out.push(opcode::PY_SIGNED_SHORT);
+        out.extend_from_slice(&medium.to_le_bytes());
+    } else if let Ok(large) = i32::try_from(integer) {
+        out.push(opcode::PY_LONG);
+        out.extend_from_slice(&large.to_le_bytes());
+    } else {
+        out.push(opcode::PY_LONG_LONG);
+        out.extend_from_slice(&integer.to_le_bytes());
+    }
+}
+
+fn encode_float(float: &f64, out: &mut Vec<u8>) {
+    if *float == 0.0 {
+        out.push(opcode::PY_ZERO_REAL);
+    } else {
+        out.push(opcode::PY_REAL);
+        out.extend_from_slice(&float.to_le_bytes());
+    }
+}
+
+fn encode_string(string: &[u8], out: &mut Vec<u8>) {
+    if string.is_empty() {
+        out.push(opcode::PY_EMPTY_STRING);
+    } else if string.len() == 1 {
+        out.push(opcode::PY_CHAR_STRING);
+        out.push(string[0]);
+    } else if string.len() < 256 {
+        out.push(opcode::PY_SHORT_STRING);
+        out.push(string.len() as u8);
+        out.extend_from_slice(string);
+    } else {
+        out.push(opcode::PY_LONG_STRING);
+        encode_size(string.len(), out);
+        out.extend_from_slice(string);
+    }
+}
+
+fn encode_unicode_string(unicode_string: &str, out: &mut Vec<u8>) {
+    if unicode_string.is_empty() {
+        out.push(opcode::PY_EMPTY_W_STRING);
+    } else {
+        out.push(opcode::PY_W_STRING_UTF8);
+        encode_size(unicode_string.len(), out);
+        out.extend_from_slice(unicode_string.as_bytes());
+    }
+}
+
+fn encode_tuple(vec: &[PyValue], out: &mut Vec<u8>) {
+    if vec.is_empty() {
+        out.push(opcode::PY_EMPTY_TUPLE);
+    } else if vec.len() == 1 {
+        out.push(opcode::PY_ONE_TUPLE);
+    } else if vec.len() == 2 {
+        out.push(opcode::PY_TWO_TUPLE);
+    } else {
+        out.push(opcode::PY_TUPLE);
+        encode_size(vec.len(), out);
+    }
+
+    for item in vec {
+        encode_value(item, out);
+    }
+}
+
+fn encode_list(list: &[PyValue], out: &mut Vec<u8>) {
+    if list.is_empty() {
+        out.push(opcode::PY_EMPTY_LIST);
+    } else if list.len() == 1 {
+        out.push(opcode::PY_ONE_LIST);
+    } else {
+        out.push(opcode::PY_LIST);
+        encode_size(list.len(), out);
+    }
+
+    for item in list {
+        encode_value(item, out);
+    }
+}
+
+fn encode_dict(dict: &[(PyValue, PyValue)], out: &mut Vec<u8>) {
+    out.push(opcode::PY_DICT);
+    encode_size(dict.len(), out);
+
+    for (key, value) in dict {
+        encode_value(value, out);
+        encode_value(key, out);
     }
 }
 
