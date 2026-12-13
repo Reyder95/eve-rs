@@ -25,6 +25,7 @@ fn encode_value(value: &PyValue, out: &mut Vec<u8>) {
         PyValue::PyTuple(vec) => encode_tuple(vec, out),
         PyValue::PyList(list) => encode_list(list, out),
         PyValue::PyDict(dict) => encode_dict(dict, out),
+        PyValue::PyObject { name, args } => encode_object(name, args, out),
     }
 }
 
@@ -140,6 +141,12 @@ fn encode_dict(dict: &[(PyValue, PyValue)], out: &mut Vec<u8>) {
         encode_value(value, out);
         encode_value(key, out);
     }
+}
+
+fn encode_object(name: &str, args: &PyValue, out: &mut Vec<u8>) {
+    out.push(opcode::PY_OBJECT);
+    encode_string(name.as_bytes(), out);
+    encode_value(args, out);
 }
 
 /// Writes a length: one byte if it's under 255, otherwise "0xff" and then a 4-byte length.
@@ -282,5 +289,19 @@ mod tests {
             encoded(PyTuple(vec![PyList(vec![PyInteger(1)])])),
             [0x25, 0x27, 0x09]
         );
+    }
+
+    #[test]
+    fn objects() {
+        use PyValue::*;
+        let object = PyObject {
+            name: "util.KeyVal".to_string(),
+            args: Box::new(PyDict(vec![(PyString(b"a".to_vec()), PyInteger(5))])),
+        };
+
+        let mut expected = vec![0x17, 0x10, 11];
+        expected.extend_from_slice(b"util.KeyVal");
+        expected.extend_from_slice(&[0x16, 1, 0x06, 5, 0x0f, b'a']);
+        assert_eq!(encoded(object), expected);
     }
 }

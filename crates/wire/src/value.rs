@@ -9,4 +9,5 @@ pub enum PyValue {
     PyTuple(Vec<PyValue>),
     PyList(Vec<PyValue>),
     PyDict(Vec<(PyValue, PyValue)>),
+    PyObject { name: String, args: Box<PyValue> },
 }
