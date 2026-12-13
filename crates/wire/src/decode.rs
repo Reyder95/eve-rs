@@ -24,19 +24,27 @@ pub fn decode(bytes: &[u8]) -> Result<PyValue, DecodeError> {
 fn decode_value(reader: &mut Reader) -> Result<PyValue, DecodeError> {
     let value = match reader.read_u8()? {
         opcode::PY_NONE => PyValue::PyNone,
-        opcode::PY_SIGNED_SHORT => {
-            PyValue::PyInteger(i16::from_le_bytes(reader.read_array()?).into())
-        }
+
+        // Booleans
         opcode::PY_TRUE => PyValue::PyBool(true),
         opcode::PY_FALSE => PyValue::PyBool(false),
+
+        // Integers
         opcode::PY_MINUS_ONE => PyValue::PyInteger(-1),
         opcode::PY_ZERO_INTEGER => PyValue::PyInteger(0),
         opcode::PY_ONE_INTEGER => PyValue::PyInteger(1),
         opcode::PY_BYTE => PyValue::PyInteger(i8::from_le_bytes(reader.read_array()?).into()),
+        opcode::PY_SIGNED_SHORT => {
+            PyValue::PyInteger(i16::from_le_bytes(reader.read_array()?).into())
+        }
         opcode::PY_LONG => PyValue::PyInteger(i32::from_le_bytes(reader.read_array()?).into()),
         opcode::PY_LONG_LONG => PyValue::PyInteger(i64::from_le_bytes(reader.read_array()?)),
+
+        // Floats
         opcode::PY_ZERO_REAL => PyValue::PyFloat(0.0),
         opcode::PY_REAL => PyValue::PyFloat(f64::from_le_bytes(reader.read_array()?)),
+
+        // Strings
         opcode::PY_EMPTY_STRING => PyValue::PyString(Vec::new()),
         opcode::PY_CHAR_STRING => PyValue::PyString(reader.read_bytes(1)?.to_vec()),
         opcode::PY_SHORT_STRING => {
@@ -47,6 +55,8 @@ fn decode_value(reader: &mut Reader) -> Result<PyValue, DecodeError> {
             let size = read_size(reader)?;
             PyValue::PyString(reader.read_bytes(size)?.to_vec())
         }
+
+        // Unicode Strings
         opcode::PY_EMPTY_W_STRING => PyValue::PyUnicodeString("".to_string()),
         opcode::PY_W_STRING_UTF8 => {
             let size = read_size(reader)?;
@@ -58,6 +68,50 @@ fn decode_value(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         opcode::PY_W_STRING_UCS2 => {
             let size = read_size(reader)?;
             PyValue::PyUnicodeString(decode_ucs2(reader.read_bytes(size * 2)?)?) // Twice as many bytes because it counts characters
+        }
+
+        // Tuples
+        opcode::PY_EMPTY_TUPLE => PyValue::PyTuple(Vec::new()),
+        opcode::PY_ONE_TUPLE => PyValue::PyTuple(read_items(reader, 1)?),
+        opcode::PY_TWO_TUPLE => PyValue::PyTuple(read_items(reader, 2)?),
+        opcode::PY_TUPLE => {
+            let size = read_size(reader)?;
+            PyValue::PyTuple(read_items(reader, size)?)
+        }
+
+        // Lists
+        opcode::PY_EMPTY_LIST => PyValue::PyList(Vec::new()),
+        opcode::PY_ONE_LIST => PyValue::PyList(read_items(reader, 1)?),
+        opcode::PY_LIST => {
+            let size = read_size(reader)?;
+            PyValue::PyList(read_items(reader, size)?)
+        }
+
+        // Dict
+        opcode::PY_DICT => {
+            let size = read_size(reader)?;
+            let mut dict: Vec<(PyValue, PyValue)> = Vec::new();
+
+            for _ in 0..size {
+                let value = decode_value(reader)?;
+                let key = decode_value(reader)?;
+
+                dict.push((key, value))
+            }
+
+            PyValue::PyDict(dict)
+        }
+
+        // Object
+        opcode::PY_OBJECT => {
+            let name = match decode_value(reader)? {
+                PyValue::PyString(bytes) => decode_utf8(&bytes)?,
+                _ => return Err(DecodeError::InvalidObjectName),
+            };
+
+            let args = Box::new(decode_value(reader)?);
+
+            PyValue::PyObject { name, args }
         }
         unknown => return Err(DecodeError::UnknownOpcode(unknown)),
     };
@@ -83,6 +137,15 @@ fn read_size(reader: &mut Reader) -> Result<usize, DecodeError> {
     } else {
         Ok(byte.into())
     }
+}
+
+fn read_items(reader: &mut Reader, count: usize) -> Result<Vec<PyValue>, DecodeError> {
+    let mut items = Vec::new();
+    for _ in 0..count {
+        items.push(decode_value(reader)?);
+    }
+
+    Ok(items)
 }
 
 #[cfg(test)]
@@ -182,5 +245,51 @@ mod tests {
             decode(&[0x7e, 0, 0, 0, 0, 0x2e, 1, 0xff]),
             Err(DecodeError::InvalidText)
         );
+    }
+
+    #[test]
+    fn tuples_and_lists() {
+        for count in [0, 1, 2, 3, 300] {
+            assert_round_trip(PyValue::PyTuple(vec![PyValue::PyInteger(5); count]));
+            assert_round_trip(PyValue::PyList(vec![PyValue::PyInteger(5); count]));
+        }
+    }
+
+    /// A value that uses every kind of container.
+    fn nested_example() -> PyValue {
+        use PyValue::*;
+        PyObject {
+            name: "util.KeyVal".to_string(),
+            args: Box::new(PyDict(vec![
+                (
+                    PyString(b"name".to_vec()),
+                    PyUnicodeString("Jita".to_string()),
+                ),
+                (
+                    PyInteger(7),
+                    PyTuple(vec![PyList(vec![PyFloat(1.0)]), PyNone]),
+                ),
+            ])),
+        }
+    }
+
+    #[test]
+    fn dicts_and_objects() {
+        assert_round_trip(PyValue::PyDict(vec![]));
+        assert_round_trip(nested_example());
+    }
+
+    #[test]
+    fn a_message_cut_short_is_always_an_error() {
+        let bytes = encode(&nested_example());
+        for length in 0..bytes.len() {
+            assert_eq!(decode(&bytes[..length]), Err(DecodeError::UnexpectedEnd));
+        }
+    }
+
+    #[test]
+    fn object_names_must_be_strings() {
+        let bytes = [0x7e, 0, 0, 0, 0, 0x17, 0x01, 0x01];
+        assert_eq!(decode(&bytes), Err(DecodeError::InvalidObjectName));
     }
 }
