@@ -6,4 +6,7 @@ pub enum PyValue {
     PyFloat(f64),
     PyString(Vec<u8>),
     PyUnicodeString(String),
+    PyTuple(Vec<PyValue>),
+    PyList(Vec<PyValue>),
+    PyDict(Vec<(PyValue, PyValue)>),
 }

@@ -78,6 +78,47 @@ fn encode_value(value: &PyValue, out: &mut Vec<u8>) {
                 out.extend_from_slice(unicode_string.as_bytes());
             }
         }
+        PyValue::PyTuple(vec) => {
+            if vec.is_empty() {
+                out.push(opcode::PY_EMPTY_TUPLE);
+            } else if vec.len() == 1 {
+                out.push(opcode::PY_ONE_TUPLE);
+                encode_value(&vec[0], out);
+            } else if vec.len() == 2 {
+                out.push(opcode::PY_TWO_TUPLE);
+                for item in vec {
+                    encode_value(item, out);
+                }
+            } else {
+                out.push(opcode::PY_TUPLE);
+                encode_size(vec.len(), out);
+                for item in vec {
+                    encode_value(item, out);
+                }
+            }
+        }
+        PyValue::PyList(list) => {
+            if list.is_empty() {
+                out.push(opcode::PY_EMPTY_LIST);
+            } else if list.len() == 1 {
+                out.push(opcode::PY_ONE_LIST);
+                encode_value(&list[0], out);
+            } else {
+                out.push(opcode::PY_LIST);
+                encode_size(list.len(), out);
+                for item in list {
+                    encode_value(item, out);
+                }
+            }
+        }
+        PyValue::PyDict(dict) => {
+            out.push(opcode::PY_DICT);
+            encode_size(dict.len(), out);
+            for item in dict {
+                encode_value(&item.1, out);
+                encode_value(&item.0, out);
+            }
+        }
     }
 }
 
@@ -172,5 +213,54 @@ mod tests {
     #[test]
     fn message_starts_with_the_header() {
         assert_eq!(encode(&PyValue::PyNone), [0x7e, 0, 0, 0, 0, 0x01]);
+    }
+
+    #[test]
+    fn tuples() {
+        use PyValue::*;
+        assert_eq!(encoded(PyTuple(vec![])), [0x24]);
+        assert_eq!(encoded(PyTuple(vec![PyInteger(5)])), [0x25, 0x06, 5]);
+        assert_eq!(
+            encoded(PyTuple(vec![PyInteger(5), PyNone])),
+            [0x2c, 0x06, 5, 0x01]
+        );
+        assert_eq!(
+            encoded(PyTuple(vec![
+                PyInteger(5),
+                PyString(b"abc".to_vec()),
+                PyNone
+            ])),
+            [0x14, 3, 0x06, 5, 0x10, 3, b'a', b'b', b'c', 0x01]
+        );
+    }
+
+    #[test]
+    fn lists() {
+        use PyValue::*;
+        assert_eq!(encoded(PyList(vec![])), [0x26]);
+        assert_eq!(encoded(PyList(vec![PyInteger(5)])), [0x27, 0x06, 5]);
+        assert_eq!(
+            encoded(PyList(vec![PyInteger(1), PyInteger(0)])),
+            [0x15, 2, 0x09, 0x08]
+        );
+    }
+
+    #[test]
+    fn dicts_write_the_value_before_the_key() {
+        use PyValue::*;
+        assert_eq!(encoded(PyDict(vec![])), [0x16, 0]);
+        assert_eq!(
+            encoded(PyDict(vec![(PyString(b"a".to_vec()), PyInteger(5))])),
+            [0x16, 1, 0x06, 5, 0x0f, b'a']
+        );
+    }
+
+    #[test]
+    fn values_can_be_nested() {
+        use PyValue::*;
+        assert_eq!(
+            encoded(PyTuple(vec![PyList(vec![PyInteger(1)])])),
+            [0x25, 0x27, 0x09]
+        );
     }
 }
