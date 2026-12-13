@@ -1,0 +1,54 @@
+use crate::error::DecodeError;
+
+pub struct Reader<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Reader { bytes, position: 0 }
+    }
+
+    /// Takes the next 'count' bytes and moves past them.
+    pub fn read_bytes(&mut self, count: usize) -> Result<&'a [u8], DecodeError> {
+        let taken = self.bytes[self.position..]
+            .get(..count)
+            .ok_or(DecodeError::UnexpectedEnd)?;
+
+        self.position += count;
+
+        Ok(taken)
+    }
+
+    /// Takes the next single byte
+    pub fn read_u8(&mut self) -> Result<u8, DecodeError> {
+        let byte = self.read_bytes(1)?;
+        Ok(byte[0])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_in_order() {
+        let mut reader = Reader::new(&[10, 20, 30]);
+        assert_eq!(reader.read_u8(), Ok(10));
+        assert_eq!(reader.read_bytes(2), Ok(&[20, 30][..]));
+    }
+
+    #[test]
+    fn reading_past_the_end_is_an_error() {
+        let mut reader = Reader::new(&[10, 20]);
+        assert_eq!(reader.read_bytes(3), Err(DecodeError::UnexpectedEnd));
+        // A failed read doesn't move the position.
+        assert_eq!(reader.read_u8(), Ok(10));
+    }
+
+    #[test]
+    fn empty_input_is_an_error() {
+        assert_eq!(Reader::new(&[]).read_u8(), Err(DecodeError::UnexpectedEnd));
+    }
+}
