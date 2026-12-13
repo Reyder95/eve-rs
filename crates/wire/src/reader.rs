@@ -26,6 +26,13 @@ impl<'a> Reader<'a> {
         let byte = self.read_bytes(1)?;
         Ok(byte[0])
     }
+
+    /// Takes the next 'N' bytes as an array, for building numbers.
+    pub fn read_array<const N: usize>(&mut self) -> Result<[u8; N], DecodeError> {
+        let mut array = [0; N];
+        array.copy_from_slice(self.read_bytes(N)?);
+        Ok(array)
+    }
 }
 
 #[cfg(test)]
