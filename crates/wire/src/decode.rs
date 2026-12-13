@@ -37,10 +37,52 @@ fn decode_value(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         opcode::PY_LONG_LONG => PyValue::PyInteger(i64::from_le_bytes(reader.read_array()?)),
         opcode::PY_ZERO_REAL => PyValue::PyFloat(0.0),
         opcode::PY_REAL => PyValue::PyFloat(f64::from_le_bytes(reader.read_array()?)),
+        opcode::PY_EMPTY_STRING => PyValue::PyString(Vec::new()),
+        opcode::PY_CHAR_STRING => PyValue::PyString(reader.read_bytes(1)?.to_vec()),
+        opcode::PY_SHORT_STRING => {
+            let length = reader.read_u8()?;
+            PyValue::PyString(reader.read_bytes(length.into())?.to_vec())
+        }
+        opcode::PY_LONG_STRING => {
+            let size = read_size(reader)?;
+            PyValue::PyString(reader.read_bytes(size)?.to_vec())
+        }
+        opcode::PY_EMPTY_W_STRING => PyValue::PyUnicodeString("".to_string()),
+        opcode::PY_W_STRING_UTF8 => {
+            let size = read_size(reader)?;
+            PyValue::PyUnicodeString(decode_utf8(reader.read_bytes(size)?)?)
+        }
+        opcode::PY_W_STRING_UCS2_CHAR => {
+            PyValue::PyUnicodeString(decode_ucs2(reader.read_bytes(2)?)?)
+        }
+        opcode::PY_W_STRING_UCS2 => {
+            let size = read_size(reader)?;
+            PyValue::PyUnicodeString(decode_ucs2(reader.read_bytes(size * 2)?)?) // Twice as many bytes because it counts characters
+        }
         unknown => return Err(DecodeError::UnknownOpcode(unknown)),
     };
 
     Ok(value)
+}
+
+fn decode_utf8(bytes: &[u8]) -> Result<String, DecodeError> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| DecodeError::InvalidText)
+}
+
+fn decode_ucs2(bytes: &[u8]) -> Result<String, DecodeError> {
+    let (pairs, _) = bytes.as_chunks::<2>();
+    let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+    String::from_utf16(&units).map_err(|_| DecodeError::InvalidText)
+}
+
+fn read_size(reader: &mut Reader) -> Result<usize, DecodeError> {
+    let byte = reader.read_u8()?;
+
+    if byte == 0xff {
+        Ok(u32::from_le_bytes(reader.read_array()?) as usize)
+    } else {
+        Ok(byte.into())
+    }
 }
 
 #[cfg(test)]
@@ -98,6 +140,47 @@ mod tests {
         assert_eq!(
             decode(&[0x7e, 0, 0, 0, 0, 0x04, 1, 2]),
             Err(DecodeError::UnexpectedEnd)
+        );
+    }
+
+    #[test]
+    fn byte_strings() {
+        for length in [0, 1, 2, 254, 255, 256, 300] {
+            assert_round_trip(PyValue::PyString(vec![b'x'; length]));
+        }
+    }
+
+    #[test]
+    fn unicode_strings() {
+        for text in ["", "a", "é", "Jita IV - Moon 4", "日本語"] {
+            assert_round_trip(PyValue::PyUnicodeString(text.to_string()));
+        }
+        assert_round_trip(PyValue::PyUnicodeString("é".repeat(200)));
+    }
+
+    #[test]
+    fn older_unicode_forms() {
+        let hi = PyValue::PyUnicodeString("hi".to_string());
+        assert_eq!(
+            decode(&[0x7e, 0, 0, 0, 0, 0x12, 2, b'h', 0, b'i', 0]),
+            Ok(hi)
+        );
+
+        let e_acute = PyValue::PyUnicodeString("é".to_string());
+        assert_eq!(decode(&[0x7e, 0, 0, 0, 0, 0x29, 0xe9, 0]), Ok(e_acute));
+    }
+
+    #[test]
+    fn bad_strings_are_errors() {
+        // Says 5 bytes follow, but only 2 do.
+        assert_eq!(
+            decode(&[0x7e, 0, 0, 0, 0, 0x10, 5, b'a', b'b']),
+            Err(DecodeError::UnexpectedEnd)
+        );
+        // 0xff is never valid in UTF-8.
+        assert_eq!(
+            decode(&[0x7e, 0, 0, 0, 0, 0x2e, 1, 0xff]),
+            Err(DecodeError::InvalidText)
         );
     }
 }

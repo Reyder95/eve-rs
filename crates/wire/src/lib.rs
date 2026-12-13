@@ -5,7 +5,7 @@ mod opcode;
 mod reader;
 mod value;
 
-pub use encode::encode;
-pub use value::PyValue;
 pub use decode::decode;
+pub use encode::encode;
 pub use error::DecodeError;
+pub use value::PyValue;

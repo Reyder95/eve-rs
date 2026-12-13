@@ -2,6 +2,7 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum DecodeError {
     UnexpectedEnd,
+    InvalidText,
     BadHeader(u8),
     UnknownOpcode(u8),
 }
