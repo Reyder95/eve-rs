@@ -7,4 +7,5 @@ pub enum DecodeError {
     TooDeep,
     BadHeader(u8),
     UnknownOpcode(u8),
+    UnknownString(u8),
 }
