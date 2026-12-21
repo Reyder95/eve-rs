@@ -1,6 +1,6 @@
 # EVE-RS
 
-A re-implementation of the Eve Online server in rust. Entirely meant for research purposes only. 
+A re-implementation of the Eve Online server in rust. Entirely meant for research purposes only. (utilizing EveJS as a base)
 
 ## Why?
 
