@@ -38,6 +38,16 @@ impl<'a> Reader<'a> {
         array.copy_from_slice(self.read_bytes(N)?);
         Ok(array)
     }
+
+    /// Looks at the next byte without moving past it.
+    pub fn peek_u8(&self) -> Result<u8, DecodeError> {
+        let taken = self
+            .bytes
+            .get(self.position)
+            .ok_or(DecodeError::UnexpectedEnd)?;
+
+        Ok(*taken)
+    }
 }
 
 #[cfg(test)]

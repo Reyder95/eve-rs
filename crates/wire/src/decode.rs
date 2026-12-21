@@ -3,6 +3,7 @@
 use crate::error::DecodeError;
 use crate::opcode;
 use crate::reader::Reader;
+use crate::string_table;
 use crate::value::PyValue;
 
 /// How many values may be nested inside each other.
@@ -72,7 +73,14 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
             let size = read_size(reader)?;
             PyValue::PyString(reader.read_bytes(size)?.to_vec())
         }
-
+        opcode::PY_STRING_TABLE_ITEM => {
+            let index = reader.read_u8()?;
+            PyValue::PyString(
+                string_table::string_at(index)
+                    .ok_or(DecodeError::UnknownString(index))?
+                    .to_vec(),
+            )
+        }
         // Unicode Strings
         opcode::PY_EMPTY_W_STRING => PyValue::PyUnicodeString("".to_string()),
         opcode::PY_W_STRING_UTF8 => {
@@ -85,6 +93,11 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         opcode::PY_W_STRING_UCS2 => {
             let size = read_size(reader)?;
             PyValue::PyUnicodeString(decode_ucs2(reader.read_bytes(size * 2)?)?) // Twice as many bytes because it counts characters
+        }
+        opcode::PY_TOKEN => {
+            let size = read_size(reader)?;
+
+            PyValue::PyToken(decode_utf8(reader.read_bytes(size)?)?)
         }
 
         // Tuples
@@ -130,6 +143,8 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
 
             PyValue::PyObject { name, args }
         }
+        opcode::PY_OBJECT_EX1 => decode_object_ex(reader, false)?,
+        opcode::PY_OBJECT_EX2 => decode_object_ex(reader, true)?,
         unknown => return Err(DecodeError::UnknownOpcode(unknown)),
     };
 
@@ -144,6 +159,36 @@ fn decode_ucs2(bytes: &[u8]) -> Result<String, DecodeError> {
     let (pairs, _) = bytes.as_chunks::<2>();
     let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
     String::from_utf16(&units).map_err(|_| DecodeError::InvalidText)
+}
+
+fn decode_object_ex(reader: &mut Reader, is_ex2: bool) -> Result<PyValue, DecodeError> {
+    let header = Box::new(decode_value(reader)?);
+
+    let mut list = Vec::new();
+
+    while reader.peek_u8()? != opcode::PACKED_TERMINATOR {
+        list.push(decode_value(reader)?);
+    }
+
+    reader.read_u8()?;
+
+    let mut dict: Vec<(PyValue, PyValue)> = Vec::new();
+
+    while reader.peek_u8()? != opcode::PACKED_TERMINATOR {
+        let key = decode_value(reader)?;
+        let value = decode_value(reader)?;
+
+        dict.push((key, value));
+    }
+
+    reader.read_u8()?;
+
+    Ok(PyValue::PyObjectEx {
+        is_ex2,
+        header,
+        list,
+        dict,
+    })
 }
 
 fn read_size(reader: &mut Reader) -> Result<usize, DecodeError> {
@@ -338,5 +383,35 @@ mod tests {
             }
             let _ = decode(&bytes);
         }
+    }
+
+    #[test]
+    fn strings_from_the_table() {
+        assert_round_trip(PyValue::PyString(b"charID".to_vec()));
+        assert_eq!(
+            decode(&[0x7e, 0, 0, 0, 0, 0x11, 250]),
+            Err(DecodeError::UnknownString(250))
+        );
+    }
+
+    #[test]
+    fn tokens_and_extended_objects() {
+        use PyValue::*;
+        assert_round_trip(PyToken("blue.DBRowDescriptor".to_string()));
+        for is_ex2 in [false, true] {
+            assert_round_trip(PyObjectEx {
+                is_ex2,
+                header: Box::new(PyTuple(vec![PyToken("foo.Bar".to_string())])),
+                list: vec![PyInteger(1), PyNone],
+                dict: vec![(PyString(b"ab".to_vec()), PyInteger(7))],
+            });
+        }
+    }
+
+    #[test]
+    fn extended_object_without_its_end_marker() {
+        // Header (), then one list item, then the message ends.
+        let bytes = [0x7e, 0, 0, 0, 0, 0x22, 0x24, 0x09];
+        assert_eq!(decode(&bytes), Err(DecodeError::UnexpectedEnd));
     }
 }

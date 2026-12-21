@@ -3,6 +3,7 @@
 //! Each value is written as an opcode, followed by its data if it has any.
 
 use crate::opcode;
+use crate::string_table;
 use crate::value::PyValue;
 
 /// Encodes a complete message. Marhshal header, then the value
@@ -26,6 +27,13 @@ fn encode_value(value: &PyValue, out: &mut Vec<u8>) {
         PyValue::PyList(list) => encode_list(list, out),
         PyValue::PyDict(dict) => encode_dict(dict, out),
         PyValue::PyObject { name, args } => encode_object(name, args, out),
+        PyValue::PyToken(string) => encode_token(string, out),
+        PyValue::PyObjectEx {
+            is_ex2,
+            header,
+            list,
+            dict,
+        } => encode_object_ex(*is_ex2, header, list, dict, out),
     }
 }
 
@@ -80,6 +88,9 @@ fn encode_string(string: &[u8], out: &mut Vec<u8>) {
     } else if string.len() == 1 {
         out.push(opcode::PY_CHAR_STRING);
         out.push(string[0]);
+    } else if let Some(index) = string_table::index_of(string) {
+        out.push(opcode::PY_STRING_TABLE_ITEM);
+        out.push(index);
     } else if string.len() < 256 {
         out.push(opcode::PY_SHORT_STRING);
         out.push(string.len() as u8);
@@ -157,6 +168,41 @@ fn encode_size(size: usize, out: &mut Vec<u8>) {
         out.push(0xff);
         out.extend_from_slice(&(size as u32).to_le_bytes()); // We convert size to a u32 which is a size of 4 bytes. Which forcibly attaches 4 bytes to this output.
     }
+}
+
+fn encode_token(string: &str, out: &mut Vec<u8>) {
+    out.push(opcode::PY_TOKEN);
+    encode_size(string.len(), out);
+    out.extend_from_slice(string.as_bytes());
+}
+
+fn encode_object_ex(
+    is_ex2: bool,
+    header: &PyValue,
+    list: &[PyValue],
+    dict: &[(PyValue, PyValue)],
+    out: &mut Vec<u8>,
+) {
+    if is_ex2 {
+        out.push(opcode::PY_OBJECT_EX2);
+    } else {
+        out.push(opcode::PY_OBJECT_EX1);
+    }
+
+    encode_value(header, out);
+
+    for item in list {
+        encode_value(item, out);
+    }
+
+    out.push(opcode::PACKED_TERMINATOR);
+
+    for (key, value) in dict {
+        encode_value(key, out);
+        encode_value(value, out);
+    }
+
+    out.push(opcode::PACKED_TERMINATOR);
 }
 
 #[cfg(test)]
@@ -302,6 +348,58 @@ mod tests {
         let mut expected = vec![0x17, 0x10, 11];
         expected.extend_from_slice(b"util.KeyVal");
         expected.extend_from_slice(&[0x16, 1, 0x06, 5, 0x0f, b'a']);
+        assert_eq!(encoded(object), expected);
+    }
+
+    #[test]
+    fn known_strings_are_sent_as_a_number() {
+        assert_eq!(encoded(PyValue::PyString(b"charID".to_vec())), [0x11, 15]);
+    }
+
+    #[test]
+    fn tokens() {
+        let mut expected = vec![0x02, 20];
+        expected.extend_from_slice(b"blue.DBRowDescriptor");
+        assert_eq!(
+            encoded(PyValue::PyToken("blue.DBRowDescriptor".to_string())),
+            expected
+        );
+    }
+
+    #[test]
+    fn extended_objects() {
+        use PyValue::*;
+        let object = PyObjectEx {
+            is_ex2: false,
+            header: Box::new(PyTuple(vec![
+                PyToken("foo.Bar".to_string()),
+                PyTuple(vec![PyInteger(5)]),
+            ])),
+            list: vec![PyInteger(1), PyNone],
+            dict: vec![(PyString(b"ab".to_vec()), PyInteger(7))],
+        };
+
+        let mut expected = vec![0x22, 0x2c, 0x02, 7];
+        expected.extend_from_slice(b"foo.Bar");
+        expected.extend_from_slice(&[0x25, 0x06, 5]); // header's second item: (5,)
+        expected.extend_from_slice(&[0x09, 0x01, 0x2d]); // list: 1, None, end
+        expected.extend_from_slice(&[0x10, 2, b'a', b'b', 0x06, 7, 0x2d]); // dict: key, value, end
+        assert_eq!(encoded(object), expected);
+    }
+
+    #[test]
+    fn extended_objects_with_nothing_after_the_header() {
+        use PyValue::*;
+        let object = PyObjectEx {
+            is_ex2: true,
+            header: Box::new(PyTuple(vec![PyToken("foo.Bar".to_string())])),
+            list: vec![],
+            dict: vec![],
+        };
+
+        let mut expected = vec![0x23, 0x25, 0x02, 7];
+        expected.extend_from_slice(b"foo.Bar");
+        expected.extend_from_slice(&[0x2d, 0x2d]);
         assert_eq!(encoded(object), expected);
     }
 }
