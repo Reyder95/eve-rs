@@ -34,6 +34,7 @@ fn encode_value(value: &PyValue, out: &mut Vec<u8>) {
             list,
             dict,
         } => encode_object_ex(*is_ex2, header, list, dict, out),
+        PyValue::PyPackedRow { .. } => todo!(),
     }
 }
 

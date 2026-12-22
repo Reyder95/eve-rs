@@ -1,3 +1,5 @@
+use crate::packed_row::Column;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PyValue {
     PyNone,
@@ -19,5 +21,9 @@ pub enum PyValue {
         header: Box<PyValue>,
         list: Vec<PyValue>,
         dict: Vec<(PyValue, PyValue)>,
+    },
+    PyPackedRow {
+        columns: Vec<Column>,
+        values: Vec<PyValue>,
     },
 }
