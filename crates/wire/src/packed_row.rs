@@ -90,7 +90,7 @@ pub fn descriptor(columns: &[Column]) -> PyValue {
     let mut out_columns = Vec::new();
 
     for column in columns {
-        let mut tuple = vec![
+        let tuple = vec![
             PyValue::PyString(column.name.as_bytes().to_vec()),
             PyValue::PyInteger(column.db_type.code().into()),
         ];
@@ -164,6 +164,90 @@ pub fn columns_from_descriptor(descriptor: &PyValue) -> Option<Vec<Column>> {
     }
 
     Some(out_columns)
+}
+
+pub fn layout(columns: &[Column]) -> Vec<usize> {
+    let mut out_vec = Vec::new();
+
+    for index in 0..columns.len() {
+        out_vec.push(index);
+    }
+
+    // Rust closure - Function that tells rust what we'd like to sort this vec by.
+    // Reverse reverses the order, because we want biggest first. By default it would be smallest first.
+    out_vec.sort_by_key(|index| std::cmp::Reverse(columns[*index].db_type.size_bits()));
+
+    out_vec
+}
+
+pub fn pack(columns: &[Column], values: &[PyValue]) -> Vec<u8> {
+    let mut bools: usize = 0;
+    let mut bool_counts: Vec<usize> = vec![0; columns.len()];
+    let mut out: Vec<u8> = Vec::new();
+
+    for (i, column) in columns.iter().enumerate() {
+        if column.db_type == DbType::Bool {
+            bool_counts[i] = bools;
+            bools += 1;
+        }
+    }
+
+    let mut bits: Vec<u8> = vec![0; (bools + columns.len()) / 8 + 1];
+
+    for index in layout(columns) {
+        let column = &columns[index];
+        let value = values.get(index).unwrap_or(&PyValue::PyNone);
+        let size = column.db_type.size_bits();
+
+        if size == 0 {
+            continue;
+        }
+
+        if let PyValue::PyNone = value {
+            let n = index + bools;
+            bits[n / 8] |= 1 << (n % 8);
+        }
+
+        if size == 1 {
+            if let PyValue::PyBool(true) = value {
+                let n = bool_counts[index];
+                bits[n / 8] |= 1 << (n % 8);
+            }
+        } else {
+            write_fixed(column.db_type, value, &mut out);
+        }
+    }
+
+    out.extend_from_slice(&bits);
+
+    out
+}
+
+pub fn write_fixed(db_type: DbType, value: &PyValue, out: &mut Vec<u8>) {
+    let integer: i64 = match value {
+        PyValue::PyInteger(number) => *number,
+        _ => 0,
+    };
+
+    let float: f64 = match value {
+        PyValue::PyFloat(number) => *number,
+        _ => 0.0,
+    };
+
+    match db_type {
+        DbType::I1 | DbType::UI1 => out.extend_from_slice(&(integer as u8).to_le_bytes()),
+        DbType::I2 | DbType::UI2 => out.extend_from_slice(&(integer as u16).to_le_bytes()),
+        DbType::I4 | DbType::UI4 => out.extend_from_slice(&(integer as u32).to_le_bytes()),
+        DbType::I8 | DbType::UI8 | DbType::FileTime => {
+            out.extend_from_slice(&integer.to_le_bytes())
+        }
+        DbType::R4 => out.extend_from_slice(&(float as f32).to_le_bytes()),
+        DbType::R8 => out.extend_from_slice(&float.to_le_bytes()),
+        DbType::Currency => {
+            out.extend_from_slice(&(((float * 100.0 + 0.5).floor() * 100.0) as i64).to_le_bytes())
+        }
+        DbType::WStr | DbType::Str | DbType::Bytes | DbType::Bool => {}
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -287,5 +371,292 @@ mod tests {
             dict: vec![],
         };
         assert_eq!(columns_from_descriptor(&unknown_type), None);
+    }
+
+    #[test]
+    fn biggest_columns_come_first() {
+        let columns = vec![
+            column("itemID", DbType::I8),
+            column("isOnline", DbType::Bool),
+            column("itemName", DbType::Str),
+            column("quantity", DbType::I4),
+            column("singleton", DbType::Bool),
+        ];
+        assert_eq!(layout(&columns), vec![0, 3, 1, 4, 2]);
+    }
+
+    #[test]
+    fn equal_sizes_keep_their_column_order() {
+        let columns = vec![
+            column("a", DbType::I4),
+            column("b", DbType::R8),
+            column("c", DbType::UI4),
+            column("d", DbType::I8),
+        ];
+        assert_eq!(layout(&columns), vec![1, 3, 0, 2]);
+    }
+
+    #[test]
+    fn packs_like_evejs() {
+        let examples: Vec<(Vec<Column>, Vec<PyValue>, Vec<u8>)> = vec![
+            (
+                vec![column("typeID", DbType::I4)],
+                vec![PyValue::PyInteger(587)],
+                vec![0x4b, 0x02, 0x00, 0x00, 0x00],
+            ),
+            (
+                vec![column("typeID", DbType::I4)],
+                vec![PyValue::PyNone],
+                vec![0x00, 0x00, 0x00, 0x00, 0x01],
+            ),
+            (
+                vec![
+                    column("itemID", DbType::I8),
+                    column("isOnline", DbType::Bool),
+                    column("itemName", DbType::Str),
+                    column("quantity", DbType::I4),
+                    column("singleton", DbType::Bool),
+                ],
+                vec![
+                    PyValue::PyInteger(1000000001),
+                    PyValue::PyBool(true),
+                    PyValue::PyString(b"Rifter".to_vec()),
+                    PyValue::PyInteger(1),
+                    PyValue::PyBool(false),
+                ],
+                vec![
+                    0x01, 0xca, 0x9a, 0x3b, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+                ],
+            ),
+            (
+                vec![
+                    column("a", DbType::I4),
+                    column("b", DbType::Bool),
+                    column("c", DbType::R8),
+                ],
+                vec![PyValue::PyNone, PyValue::PyNone, PyValue::PyFloat(1.5)],
+                vec![
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x06,
+                ],
+            ),
+            (
+                vec![
+                    column("balance", DbType::Currency),
+                    column("x", DbType::UI1),
+                    column("y", DbType::I2),
+                    column("r", DbType::R4),
+                ],
+                vec![
+                    PyValue::PyFloat(1234.57),
+                    PyValue::PyInteger(200),
+                    PyValue::PyInteger(-3),
+                    PyValue::PyFloat(0.5),
+                ],
+                vec![
+                    0x64, 0x61, 0xbc, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x3f, 0xfd,
+                    0xff, 0xc8, 0x00,
+                ],
+            ),
+            (
+                vec![
+                    column("description", DbType::WStr),
+                    column("when", DbType::FileTime),
+                    column("count", DbType::UI2),
+                ],
+                vec![
+                    PyValue::PyUnicodeString("Ωmega".to_string()),
+                    PyValue::PyInteger(132000000000000000),
+                    PyValue::PyInteger(65535),
+                ],
+                vec![
+                    0x00, 0x00, 0x5a, 0xf6, 0x4c, 0xf5, 0xd4, 0x01, 0xff, 0xff, 0x00,
+                ],
+            ),
+        ];
+
+        for (columns, values, expected) in examples {
+            assert_eq!(pack(&columns, &values), expected, "{columns:?}");
+        }
+    }
+
+    #[test]
+    fn nine_booleans_need_more_than_one_byte() {
+        let mut columns = Vec::new();
+        let mut values = Vec::new();
+        for i in 0..9 {
+            columns.push(column(&format!("b{i}"), DbType::Bool));
+            values.push(PyValue::PyBool(i % 2 == 0));
+        }
+        assert_eq!(pack(&columns, &values), vec![0x55, 0x01, 0x00]);
+    }
+
+    #[test]
+    fn missing_values_count_as_empty() {
+        let columns = vec![column("typeID", DbType::I4)];
+        assert_eq!(pack(&columns, &[]), vec![0x00, 0x00, 0x00, 0x00, 0x01]);
+    }
+
+    /// Whole packed rows and their bytes, checked against EveJS.
+    /// (EveJS writes short strings with opcode 0x13; ours uses 0x10. Both mean the same.)
+    fn row_examples() -> Vec<(PyValue, Vec<u8>)> {
+        vec![
+            (
+                PyValue::PyPackedRow {
+                    columns: vec![column("typeID", DbType::I4)],
+                    values: vec![PyValue::PyInteger(587)],
+                },
+                vec![
+                    0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+                    0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69,
+                    0x70, 0x74, 0x6f, 0x72, 0x25, 0x25, 0x2c, 0x11, 0x4a, 0x06, 0x03, 0x2d, 0x2d,
+                    0x03, 0xa6, 0x4b, 0x02,
+                ],
+            ),
+            (
+                PyValue::PyPackedRow {
+                    columns: vec![column("typeID", DbType::I4)],
+                    values: vec![PyValue::PyNone],
+                },
+                vec![
+                    0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+                    0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69,
+                    0x70, 0x74, 0x6f, 0x72, 0x25, 0x25, 0x2c, 0x11, 0x4a, 0x06, 0x03, 0x2d, 0x2d,
+                    0x02, 0x7b, 0x01,
+                ],
+            ),
+            (
+                PyValue::PyPackedRow {
+                    columns: vec![
+                        column("itemID", DbType::I8),
+                        column("isOnline", DbType::Bool),
+                        column("itemName", DbType::Str),
+                        column("quantity", DbType::I4),
+                        column("singleton", DbType::Bool),
+                    ],
+                    values: vec![
+                        PyValue::PyInteger(1000000001),
+                        PyValue::PyBool(true),
+                        PyValue::PyString(b"Rifter".to_vec()),
+                        PyValue::PyInteger(1),
+                        PyValue::PyBool(false),
+                    ],
+                },
+                vec![
+                    0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+                    0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69,
+                    0x70, 0x74, 0x6f, 0x72, 0x25, 0x14, 0x05, 0x2c, 0x11, 0x27, 0x06, 0x14, 0x2c,
+                    0x10, 0x08, 0x69, 0x73, 0x4f, 0x6e, 0x6c, 0x69, 0x6e, 0x65, 0x06, 0x0b, 0x2c,
+                    0x10, 0x08, 0x69, 0x74, 0x65, 0x6d, 0x4e, 0x61, 0x6d, 0x65, 0x05, 0x81, 0x00,
+                    0x2c, 0x11, 0x41, 0x06, 0x03, 0x2c, 0x11, 0x47, 0x06, 0x0b, 0x2d, 0x2d, 0x09,
+                    0xb4, 0x01, 0xca, 0x9a, 0x3b, 0xa7, 0x01, 0x07, 0x01, 0x10, 0x06, 0x52, 0x69,
+                    0x66, 0x74, 0x65, 0x72,
+                ],
+            ),
+            (
+                PyValue::PyPackedRow {
+                    columns: vec![
+                        column("a", DbType::I4),
+                        column("b", DbType::Bool),
+                        column("c", DbType::R8),
+                    ],
+                    values: vec![PyValue::PyNone, PyValue::PyNone, PyValue::PyFloat(1.5)],
+                },
+                vec![
+                    0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+                    0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69,
+                    0x70, 0x74, 0x6f, 0x72, 0x25, 0x14, 0x03, 0x2c, 0x0f, 0x61, 0x06, 0x03, 0x2c,
+                    0x0f, 0x62, 0x06, 0x0b, 0x2c, 0x0f, 0x63, 0x06, 0x05, 0x2d, 0x2d, 0x05, 0x6d,
+                    0xf8, 0x3f, 0x7b, 0x06,
+                ],
+            ),
+            (
+                PyValue::PyPackedRow {
+                    columns: vec![
+                        column("balance", DbType::Currency),
+                        column("x", DbType::UI1),
+                        column("y", DbType::I2),
+                        column("r", DbType::R4),
+                    ],
+                    values: vec![
+                        PyValue::PyFloat(1234.57),
+                        PyValue::PyInteger(200),
+                        PyValue::PyInteger(-3),
+                        PyValue::PyFloat(0.5),
+                    ],
+                },
+                vec![
+                    0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+                    0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69,
+                    0x70, 0x74, 0x6f, 0x72, 0x25, 0x14, 0x04, 0x2c, 0x10, 0x07, 0x62, 0x61, 0x6c,
+                    0x61, 0x6e, 0x63, 0x65, 0x06, 0x06, 0x2c, 0x0f, 0x78, 0x06, 0x11, 0x2c, 0x0f,
+                    0x79, 0x06, 0x02, 0x2c, 0x0f, 0x72, 0x06, 0x04, 0x2d, 0x2d, 0x09, 0xf5, 0x64,
+                    0x61, 0xbc, 0x84, 0x3f, 0xfd, 0xff, 0xc8,
+                ],
+            ),
+            (
+                PyValue::PyPackedRow {
+                    columns: vec![
+                        column("itemID", DbType::I8),
+                        column("itemName", DbType::Str),
+                    ],
+                    values: vec![PyValue::PyInteger(7), PyValue::PyNone],
+                },
+                vec![
+                    0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+                    0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69,
+                    0x70, 0x74, 0x6f, 0x72, 0x25, 0x2c, 0x2c, 0x11, 0x27, 0x06, 0x14, 0x2c, 0x10,
+                    0x08, 0x69, 0x74, 0x65, 0x6d, 0x4e, 0x61, 0x6d, 0x65, 0x05, 0x81, 0x00, 0x2d,
+                    0x2d, 0x02, 0xf7, 0x07, 0x01,
+                ],
+            ),
+            (
+                PyValue::PyPackedRow {
+                    columns: vec![
+                        column("description", DbType::WStr),
+                        column("when", DbType::FileTime),
+                        column("count", DbType::UI2),
+                    ],
+                    values: vec![
+                        PyValue::PyUnicodeString("Ωmega".to_string()),
+                        PyValue::PyInteger(132000000000000000),
+                        PyValue::PyInteger(65535),
+                    ],
+                },
+                vec![
+                    0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+                    0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69,
+                    0x70, 0x74, 0x6f, 0x72, 0x25, 0x14, 0x03, 0x2c, 0x11, 0x18, 0x05, 0x82, 0x00,
+                    0x2c, 0x10, 0x04, 0x77, 0x68, 0x65, 0x6e, 0x06, 0x40, 0x2c, 0x10, 0x05, 0x63,
+                    0x6f, 0x75, 0x6e, 0x74, 0x06, 0x12, 0x2d, 0x2d, 0x09, 0x09, 0x5a, 0xf6, 0x4c,
+                    0xf5, 0xd4, 0x01, 0xff, 0xff, 0x2e, 0x06, 0xce, 0xa9, 0x6d, 0x65, 0x67, 0x61,
+                ],
+            ),
+        ]
+    }
+
+    #[test]
+    fn encodes_rows_like_evejs() {
+        for (row, expected) in row_examples() {
+            assert_eq!(encode(&row), expected, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn missing_values_are_written_as_empty() {
+        let short = PyValue::PyPackedRow {
+            columns: vec![
+                column("itemID", DbType::I8),
+                column("itemName", DbType::Str),
+            ],
+            values: vec![PyValue::PyInteger(7)],
+        };
+        let full = PyValue::PyPackedRow {
+            columns: vec![
+                column("itemID", DbType::I8),
+                column("itemName", DbType::Str),
+            ],
+            values: vec![PyValue::PyInteger(7), PyValue::PyNone],
+        };
+        assert_eq!(encode(&short), encode(&full));
     }
 }
