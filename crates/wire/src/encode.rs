@@ -3,8 +3,10 @@
 //! Each value is written as an opcode, followed by its data if it has any.
 
 use crate::opcode;
+use crate::packed_row::{self, Column};
 use crate::string_table;
 use crate::value::PyValue;
+use crate::zero_compression;
 
 /// Encodes a complete message. Marhshal header, then the value
 pub fn encode(value: &PyValue) -> Vec<u8> {
@@ -34,7 +36,7 @@ fn encode_value(value: &PyValue, out: &mut Vec<u8>) {
             list,
             dict,
         } => encode_object_ex(*is_ex2, header, list, dict, out),
-        PyValue::PyPackedRow { .. } => todo!(),
+        PyValue::PyPackedRow { columns, values } => encode_packed_row(columns, values, out),
     }
 }
 
@@ -204,6 +206,26 @@ fn encode_object_ex(
     }
 
     out.push(opcode::PACKED_TERMINATOR);
+}
+
+fn encode_packed_row(columns: &[Column], values: &[PyValue], out: &mut Vec<u8>) {
+    out.push(opcode::PY_PACKED_ROW);
+    encode_value(&packed_row::descriptor(columns), out);
+
+    let fixed = packed_row::pack(columns, values);
+    let compressed = zero_compression::compress(&fixed);
+    encode_size(compressed.len(), out);
+    out.extend_from_slice(&compressed);
+
+    for index in packed_row::layout(columns) {
+        let column = &columns[index];
+        let value = values.get(index).unwrap_or(&PyValue::PyNone);
+        let size = column.db_type.size_bits();
+
+        if size == 0 {
+            encode_value(value, out);
+        }
+    }
 }
 
 #[cfg(test)]
