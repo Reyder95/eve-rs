@@ -1,10 +1,11 @@
 //! Decodes EVE's marshal format into a 'PyValue'
 
 use crate::error::DecodeError;
-use crate::opcode;
 use crate::reader::Reader;
 use crate::string_table;
 use crate::value::PyValue;
+use crate::zero_compression;
+use crate::{opcode, packed_row};
 
 /// How many values may be nested inside each other.
 const MAX_DEPTH: usize = 100;
@@ -145,6 +146,7 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         }
         opcode::PY_OBJECT_EX1 => decode_object_ex(reader, false)?,
         opcode::PY_OBJECT_EX2 => decode_object_ex(reader, true)?,
+        opcode::PY_PACKED_ROW => decode_packed_row(reader)?,
         unknown => return Err(DecodeError::UnknownOpcode(unknown)),
     };
 
@@ -189,6 +191,26 @@ fn decode_object_ex(reader: &mut Reader, is_ex2: bool) -> Result<PyValue, Decode
         list,
         dict,
     })
+}
+
+fn decode_packed_row(reader: &mut Reader) -> Result<PyValue, DecodeError> {
+    let descriptor = decode_value(reader)?;
+    let columns =
+        packed_row::columns_from_descriptor(&descriptor).ok_or(DecodeError::BadPackedRow)?;
+    let size = read_size(reader)?;
+    let packed = reader.read_bytes(size)?;
+    let decompressed = zero_compression::decompress(packed, packed_row::expected_length(&columns));
+    let mut values = packed_row::unpack(&columns, &decompressed);
+
+    for index in packed_row::layout(&columns) {
+        let size = columns[index].db_type.size_bits();
+
+        if size == 0 {
+            values[index] = decode_value(reader)?;
+        }
+    }
+
+    Ok(PyValue::PyPackedRow { columns, values })
 }
 
 fn read_size(reader: &mut Reader) -> Result<usize, DecodeError> {

@@ -5,6 +5,7 @@ pub enum DecodeError {
     InvalidText,
     InvalidObjectName,
     TooDeep,
+    BadPackedRow,
     BadHeader(u8),
     UnknownOpcode(u8),
     UnknownString(u8),

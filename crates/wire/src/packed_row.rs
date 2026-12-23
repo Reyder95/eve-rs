@@ -250,6 +250,98 @@ pub fn write_fixed(db_type: DbType, value: &PyValue, out: &mut Vec<u8>) {
     }
 }
 
+pub fn read_fixed(column: &Column, bytes: &[u8]) -> PyValue {
+    let db_type = column.db_type;
+
+    match db_type {
+        DbType::I1 => PyValue::PyInteger(i8::from_le_bytes([bytes[0]]).into()),
+        DbType::UI1 => PyValue::PyInteger(u8::from_le_bytes([bytes[0]]).into()),
+        DbType::I2 => PyValue::PyInteger(i16::from_le_bytes([bytes[0], bytes[1]]).into()),
+        DbType::UI2 => PyValue::PyInteger(u16::from_le_bytes([bytes[0], bytes[1]]).into()),
+        DbType::I4 => PyValue::PyInteger(i32::from_le_bytes(bytes.try_into().unwrap()).into()),
+        DbType::UI4 => PyValue::PyInteger(u32::from_le_bytes(bytes.try_into().unwrap()).into()),
+        DbType::I8 | DbType::UI8 | DbType::FileTime => {
+            PyValue::PyInteger(i64::from_le_bytes(bytes.try_into().unwrap()))
+        }
+        DbType::R4 => PyValue::PyFloat(f32::from_le_bytes(bytes.try_into().unwrap()).into()),
+        DbType::R8 => PyValue::PyFloat(f64::from_le_bytes(bytes.try_into().unwrap())),
+        DbType::Currency => {
+            PyValue::PyFloat(i64::from_le_bytes(bytes.try_into().unwrap()) as f64 / 10000.0)
+        }
+        DbType::Bool | DbType::Bytes | DbType::Str | DbType::WStr => PyValue::PyNone,
+    }
+}
+
+pub fn expected_length(columns: &[Column]) -> usize {
+    let mut bools: usize = 0;
+    let mut sum_bytes = 0;
+
+    for column in columns {
+        let size = column.db_type.size_bits();
+
+        if column.db_type == DbType::Bool {
+            bools += 1;
+        }
+
+        if size >= 8 {
+            sum_bytes += size / 8;
+        }
+    }
+
+    sum_bytes + ((bools + columns.len()) / 8 + 1)
+}
+
+pub fn unpack(columns: &[Column], data: &[u8]) -> Vec<PyValue> {
+    let mut values = vec![PyValue::PyNone; columns.len()];
+    let mut bools: usize = 0;
+    let mut bool_counts: Vec<usize> = vec![0; columns.len()];
+    let mut number_bytes = 0;
+
+    for (i, column) in columns.iter().enumerate() {
+        let size = column.db_type.size_bits();
+
+        if size >= 8 {
+            number_bytes += size / 8;
+        }
+
+        if column.db_type == DbType::Bool {
+            bool_counts[i] = bools;
+            bools += 1;
+        }
+    }
+
+    let bits = &data[number_bytes..];
+    let mut offset = 0;
+
+    for index in layout(columns) {
+        let size = columns[index].db_type.size_bits();
+        let null_bit = index + bools;
+        let is_null = bits[null_bit / 8] & (1 << (null_bit % 8)) != 0;
+
+        if size == 0 {
+            continue;
+        }
+
+        if size == 1 {
+            let n = bool_counts[index];
+            let is_true = bits[n / 8] & (1 << (n % 8)) != 0;
+
+            if !is_null {
+                values[index] = PyValue::PyBool(is_true);
+            }
+        } else {
+            let bytes = &data[offset..offset + size / 8];
+            offset += size / 8;
+
+            if !is_null {
+                values[index] = read_fixed(&columns[index], bytes);
+            }
+        }
+    }
+
+    values
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
     pub name: String,
@@ -259,7 +351,7 @@ pub struct Column {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PyValue, encode};
+    use crate::{DecodeError, PyValue, decode, encode};
 
     const ALL_TYPES: [DbType; 16] = [
         DbType::I1,
@@ -658,5 +750,65 @@ mod tests {
             values: vec![PyValue::PyInteger(7), PyValue::PyNone],
         };
         assert_eq!(encode(&short), encode(&full));
+    }
+
+    #[test]
+    fn decodes_rows_like_evejs() {
+        for (row, bytes) in row_examples() {
+            assert_eq!(decode(&bytes), Ok(row));
+        }
+    }
+
+    #[test]
+    fn decodes_the_string_opcode_evejs_uses() {
+        let evejs_bytes = vec![
+            0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75, 0x65,
+            0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74,
+            0x6f, 0x72, 0x25, 0x14, 0x05, 0x2c, 0x11, 0x27, 0x06, 0x14, 0x2c, 0x13, 0x08, 0x69,
+            0x73, 0x4f, 0x6e, 0x6c, 0x69, 0x6e, 0x65, 0x06, 0x0b, 0x2c, 0x13, 0x08, 0x69, 0x74,
+            0x65, 0x6d, 0x4e, 0x61, 0x6d, 0x65, 0x05, 0x81, 0x00, 0x2c, 0x11, 0x41, 0x06, 0x03,
+            0x2c, 0x11, 0x47, 0x06, 0x0b, 0x2d, 0x2d, 0x09, 0xb4, 0x01, 0xca, 0x9a, 0x3b, 0xa7,
+            0x01, 0x07, 0x01, 0x13, 0x06, 0x52, 0x69, 0x66, 0x74, 0x65, 0x72,
+        ];
+        let (expected, _) = row_examples().remove(2);
+        assert_eq!(decode(&evejs_bytes), Ok(expected));
+    }
+
+    #[test]
+    fn rows_survive_a_round_trip() {
+        let mut columns = Vec::new();
+        let mut values = Vec::new();
+        for i in 0..9 {
+            columns.push(column(&format!("b{i}"), DbType::Bool));
+            values.push(PyValue::PyBool(i % 3 == 0));
+        }
+        columns.push(column("big", DbType::UI4));
+        values.push(PyValue::PyInteger(4_000_000_000));
+        columns.push(column("small", DbType::I1));
+        values.push(PyValue::PyInteger(-5));
+        columns.push(column("gone", DbType::UI8));
+        values.push(PyValue::PyNone);
+        columns.push(column("maybe", DbType::Bool));
+        values.push(PyValue::PyNone);
+        columns.push(column("note", DbType::WStr));
+        values.push(PyValue::PyUnicodeString("o7".to_string()));
+
+        let row = PyValue::PyPackedRow { columns, values };
+        assert_eq!(decode(&encode(&row)), Ok(row));
+    }
+
+    #[test]
+    fn a_bad_descriptor_is_an_error() {
+        let bytes = vec![0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x01, 0x00];
+        assert_eq!(decode(&bytes), Err(DecodeError::BadPackedRow));
+    }
+
+    #[test]
+    fn a_row_cut_short_is_always_an_error() {
+        for (_, bytes) in row_examples() {
+            for length in 0..bytes.len() {
+                assert!(decode(&bytes[..length]).is_err(), "cut at {length}");
+            }
+        }
     }
 }
