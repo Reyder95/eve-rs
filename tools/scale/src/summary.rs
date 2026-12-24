@@ -8,6 +8,7 @@ pub fn print(reports: &[Report], seconds: usize) {
     let mut tick_times = Vec::new();
     let mut lateness = Vec::new();
     let mut view_changes = Vec::new();
+    let mut bytes_sent = 0;
     let mut jumps_out = 0;
     let mut jumps_in = 0;
     let mut ships = 0;
@@ -17,6 +18,11 @@ pub fn print(reports: &[Report], seconds: usize) {
         lateness.extend_from_slice(&report.lateness);
         view_changes.extend_from_slice(&report.view_changes);
         jumps_out += report.jumps_out;
+
+        for bytes in &report.bytes_sent {
+            bytes_sent += bytes;
+        }
+
         jumps_in += report.jumps_in;
         ships += report.ships;
     }
@@ -58,6 +64,10 @@ pub fn print(reports: &[Report], seconds: usize) {
         all_view_changes / seconds
     );
     println!(
+        "Sent to clients, all systems together: {} each second",
+        readable_bytes(bytes_sent / seconds)
+    );
+    println!(
         "Jumps: {jumps_out} sent, {jumps_in} arrived, {} each second",
         jumps_out / seconds
     );
@@ -68,9 +78,19 @@ pub fn print(reports: &[Report], seconds: usize) {
 }
 
 /// `fraction` of the way through a sorted list: 0.5 is the median, 1.0 the largest.
-fn percentile<T: Copy>(sorted: &[T], fraction: f64) -> T {
+pub fn percentile<T: Copy>(sorted: &[T], fraction: f64) -> T {
     let index = ((sorted.len() - 1) as f64 * fraction).round() as usize;
     sorted[index]
+}
+
+pub fn readable_bytes(bytes: usize) -> String {
+    if bytes >= 1_048_576 {
+        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    } else if bytes >= 1_024 {
+        format!("{:.1} KB", bytes as f64 / 1_024.0)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 #[cfg(test)]
@@ -85,5 +105,12 @@ mod tests {
         assert_eq!(percentile(&numbers, 0.5), 51);
         assert_eq!(percentile(&numbers, 0.99), 100);
         assert_eq!(percentile(&numbers, 1.0), 101);
+    }
+
+    #[test]
+    fn bytes_in_readable_units() {
+        assert_eq!(readable_bytes(500), "500 B");
+        assert_eq!(readable_bytes(2_048), "2.0 KB");
+        assert_eq!(readable_bytes(3_145_728), "3.0 MB");
     }
 }

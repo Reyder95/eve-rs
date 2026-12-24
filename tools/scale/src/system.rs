@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::time;
+use wire::PyValue;
 
 use crate::movement::{self, AU};
 use crate::random::Random;
@@ -29,6 +30,10 @@ const WARPING_AT_START: f64 = 0.15;
 
 /// How often a ship that lands on a gate jumps through it, rather than just passing by.
 const JUMP_CHANCE: f64 = 0.5;
+
+/// The chance each second that a pilot on grid gives a new order. About every 10 seconds,
+/// which is someone flying actively.
+const ORDER_CHANCE: f64 = 0.1;
 
 pub enum Message {
     /// A ship placed at the start of the run, part way through whatever it was doing.
@@ -62,6 +67,11 @@ struct ShipInSpace {
     position: [f64; 3],
     destination: [f64; 3],
     activity: Activity,
+    /// Set during a tick, so the update at the end of it knows what to tell everyone.
+    new_order: bool,
+    just_landed: bool,
+    /// Bytes waiting to go to this pilot's client. The network side would take them.
+    outbox: Vec<u8>,
 }
 
 /// What a tick found.
@@ -74,6 +84,8 @@ pub struct TickCounts {
     /// is a message to a client, adding or removing a ship.
     pub view_changes: usize,
     pub jumps: usize,
+    /// Added up across every pilot's outbox.
+    pub bytes_sent: usize,
 }
 
 pub struct SolarSystem {
@@ -82,6 +94,9 @@ pub struct SolarSystem {
     ships_at_spot: Vec<usize>,
     gates: Vec<Gate>,
     ships: Vec<ShipInSpace>,
+    /// When set, every ship starts here and comes back here after warping off.
+    crowd_spot: Option<usize>,
+    stamp: i64,             // Counts ticks, and goes on each update like EVE's
     view_changes: usize,    // Since the last tick
     jumps_this_tick: usize, // Ships waiting to be sent through a gate
     jumps_in: usize,
@@ -103,11 +118,21 @@ impl SolarSystem {
             spots,
             gates,
             ships: Vec::new(),
+            crowd_spot: None,
+            stamp: 0,
             view_changes: 0,
             jumps_this_tick: 0,
             jumps_in: 0,
             random,
         }
+    }
+
+    /// A system where everyone is at one spot, like Jita's undock or a big fight. Ships that
+    /// leave come back about 30 seconds later, like docking and undocking.
+    pub fn crowded() -> SolarSystem {
+        let mut system = SolarSystem::new(0, Vec::new());
+        system.crowd_spot = Some(0);
+        system
     }
 
     pub fn handle(&mut self, message: Message) {
@@ -123,6 +148,8 @@ impl SolarSystem {
 
     /// One second of game time.
     pub fn tick(&mut self) -> TickCounts {
+        self.stamp += 1;
+
         for index in 0..self.ships.len() {
             match self.ships[index].activity {
                 Activity::AtSpot { spot, ticks_left } => {
@@ -158,13 +185,21 @@ impl SolarSystem {
         }
 
         self.send_jumpers();
-        self.count()
+        let bytes_sent = self.send_updates();
+
+        let mut counts = self.count();
+        counts.bytes_sent = bytes_sent;
+        counts
     }
 
     /// Placed as if the run had been going for hours, so the first ticks look like any other.
     /// Nobody sees it arrive, because it didn't.
     fn spawn(&mut self, ship: Ship) {
-        let spot = self.random.below(self.spots.len());
+        let spot = match self.crowd_spot {
+            Some(spot) => spot,
+            None => self.random.below(self.spots.len()),
+        };
+
         let position = self.near(spot);
         let destination = self.near(spot);
 
@@ -187,6 +222,9 @@ impl SolarSystem {
             position,
             destination,
             activity,
+            new_order: false,
+            just_landed: false,
+            outbox: Vec::new(),
         });
     }
 
@@ -200,6 +238,9 @@ impl SolarSystem {
                 to_spot: spot,
                 seconds_left: 0.0,
             },
+            new_order: false,
+            just_landed: false,
+            outbox: Vec::new(),
         });
 
         self.land(self.ships.len() - 1, spot);
@@ -217,6 +258,7 @@ impl SolarSystem {
         let ship = &mut self.ships[index];
         ship.position = position;
         ship.destination = destination;
+        ship.just_landed = true;
         ship.activity = Activity::AtSpot {
             spot,
             ticks_left: stay,
@@ -232,7 +274,7 @@ impl SolarSystem {
     fn warp_off(&mut self, index: usize, spot: usize) {
         self.leave_spot(spot);
 
-        let to_spot = self.other_spot(spot);
+        let to_spot = self.next_spot(spot);
         let distance = movement::distance(self.ships[index].position, self.spots[to_spot]);
         let seconds = movement::warp_seconds(distance, self.ships[index].ship.warp_speed);
 
@@ -276,6 +318,75 @@ impl SolarSystem {
         self.ships = staying;
     }
 
+    /// Tells every client what changed at its spot this tick. As in EVE, everyone at a spot
+    /// gets the same update, so it's encoded once and copied to each of them. A ship that just
+    /// landed also needs everyone already there, so its client can show them.
+    ///
+    /// Returns how many bytes were queued, across every outbox.
+    fn send_updates(&mut self) -> usize {
+        // Last tick's bytes have gone out, so every queue starts empty
+        for in_space in &mut self.ships {
+            in_space.outbox = Vec::new();
+        }
+
+        let mut ships_at = vec![Vec::new(); self.spots.len()];
+
+        for (index, in_space) in self.ships.iter().enumerate() {
+            if let Activity::AtSpot { spot, .. } = in_space.activity {
+                ships_at[spot].push(index);
+            }
+        }
+
+        let mut bytes_sent = 0;
+
+        for here in &ships_at {
+            let mut events = Vec::new();
+            let mut landed = Vec::new();
+
+            for index in here {
+                let in_space = &self.ships[*index];
+
+                if in_space.just_landed {
+                    events.push(full_state(in_space));
+                    landed.push(*index);
+                } else if in_space.new_order {
+                    events.push(order(in_space, self.stamp));
+                }
+            }
+
+            if !events.is_empty() {
+                let update = wire::encode(&PyValue::PyList(events));
+
+                for index in here {
+                    self.ships[*index].outbox.extend_from_slice(&update);
+                    bytes_sent += update.len();
+                }
+            }
+
+            if !landed.is_empty() {
+                let mut everyone = Vec::new();
+
+                for index in here {
+                    everyone.push(full_state(&self.ships[*index]));
+                }
+
+                let everyone = wire::encode(&PyValue::PyList(everyone));
+
+                for index in &landed {
+                    self.ships[*index].outbox.extend_from_slice(&everyone);
+                    bytes_sent += everyone.len();
+                }
+            }
+        }
+
+        for in_space in &mut self.ships {
+            in_space.new_order = false;
+            in_space.just_landed = false;
+        }
+
+        bytes_sent
+    }
+
     fn move_on_grid(&mut self, index: usize, spot: usize) {
         let position = self.ships[index].position;
         let destination = self.ships[index].destination;
@@ -284,8 +395,9 @@ impl SolarSystem {
         let moved = movement::step_towards(position, destination, speed);
         self.ships[index].position = moved;
 
-        if moved == destination {
+        if moved == destination || self.random.next() < ORDER_CHANCE {
             self.ships[index].destination = self.near(spot);
+            self.ships[index].new_order = true;
         }
     }
 
@@ -315,7 +427,12 @@ impl SolarSystem {
         point
     }
 
-    fn other_spot(&mut self, current: usize) -> usize {
+    /// Where a ship leaving `current` warps to.
+    fn next_spot(&mut self, current: usize) -> usize {
+        if let Some(spot) = self.crowd_spot {
+            return spot;
+        }
+
         loop {
             let spot = self.random.below(self.spots.len());
 
@@ -351,6 +468,43 @@ impl SolarSystem {
     }
 }
 
+/// A stand-in for everything a client needs when a ship comes into view, about the size of
+/// the real thing. The real format comes in Phase 3.
+fn full_state(in_space: &ShipInSpace) -> PyValue {
+    let id = i64::from(in_space.ship.id);
+
+    PyValue::PyTuple(vec![
+        PyValue::PyInteger(id),
+        PyValue::PyInteger(587),             // Type
+        PyValue::PyInteger(90_000_000 + id), // Owner
+        PyValue::PyInteger(98_000_000 + id), // Corporation
+        PyValue::PyFloat(in_space.position[0]),
+        PyValue::PyFloat(in_space.position[1]),
+        PyValue::PyFloat(in_space.position[2]),
+        PyValue::PyFloat(in_space.destination[0]),
+        PyValue::PyFloat(in_space.destination[1]),
+        PyValue::PyFloat(in_space.destination[2]),
+        PyValue::PyFloat(in_space.ship.speed),
+        PyValue::PyFloat(1_000_000.0), // Mass
+        PyValue::PyFloat(50.0),        // Radius
+        PyValue::PyString(b"Fake Pilot".to_vec()),
+    ])
+}
+
+/// A new order, shaped like EVE's: (stamp, ("GotoPoint", (ship, x, y, z))).
+fn order(in_space: &ShipInSpace, stamp: i64) -> PyValue {
+    let arguments = PyValue::PyTuple(vec![
+        PyValue::PyInteger(i64::from(in_space.ship.id)),
+        PyValue::PyFloat(in_space.destination[0]),
+        PyValue::PyFloat(in_space.destination[1]),
+        PyValue::PyFloat(in_space.destination[2]),
+    ]);
+
+    let command = PyValue::PyTuple(vec![PyValue::PyString(b"GotoPoint".to_vec()), arguments]);
+
+    PyValue::PyTuple(vec![PyValue::PyInteger(stamp), command])
+}
+
 /// What a system measured about itself, one entry per tick.
 pub struct Report {
     pub tick_times: Vec<Duration>,
@@ -358,6 +512,7 @@ pub struct Report {
     /// with every system, ticks start late even when each one is quick.
     pub lateness: Vec<Duration>,
     pub view_changes: Vec<usize>,
+    pub bytes_sent: Vec<usize>,
     pub jumps_out: usize,
     pub jumps_in: usize,
     pub ships: usize, // At the end of the run
@@ -376,6 +531,7 @@ pub async fn run(
         tick_times: Vec::new(),
         lateness: Vec::new(),
         view_changes: Vec::new(),
+        bytes_sent: Vec::new(),
         jumps_out: 0,
         jumps_in: 0,
         ships: 0,
@@ -392,6 +548,7 @@ pub async fn run(
                 report.tick_times.push(started.elapsed());
 
                 report.view_changes.push(counts.view_changes);
+                report.bytes_sent.push(counts.bytes_sent);
                 report.jumps_out += counts.jumps;
             }
             Some(message) = mailbox.recv() => system.handle(message),
@@ -410,6 +567,7 @@ mod tests {
 
     fn ship() -> Ship {
         Ship {
+            id: 1,
             speed: 500.0,
             warp_speed: 3.0,
         }
@@ -430,16 +588,12 @@ mod tests {
             system.add_at(ship(), 0);
         }
 
-        // The second ship to land sees the first (2 changes), the third sees both (4 changes)
-        let expected = TickCounts {
-            at_spots: 3,
-            warping: 0,
-            visible_pairs: 3,
-            view_changes: 6,
-            jumps: 0,
-        };
+        let counts = system.tick();
 
-        assert_eq!(system.tick(), expected);
+        // The second ship to land sees the first (2 changes), the third sees both (4 changes)
+        assert_eq!(counts.at_spots, 3);
+        assert_eq!(counts.visible_pairs, 3);
+        assert_eq!(counts.view_changes, 6);
     }
 
     #[test]
@@ -495,6 +649,9 @@ mod tests {
                     to_spot: PLAIN_SPOTS,
                     seconds_left: 0.5,
                 },
+                new_order: false,
+                just_landed: false,
+                outbox: Vec::new(),
             });
         }
 
@@ -559,6 +716,66 @@ mod tests {
 
         assert_eq!(system.view_changes, 0);
         assert!((100..200).contains(&warping), "{warping} warping");
+    }
+
+    #[test]
+    fn everyone_at_a_spot_gets_the_update() {
+        let mut system = system_with_two_spots();
+
+        for _ in 0..3 {
+            system.add_at(ship(), 0);
+        }
+
+        let counts = system.tick();
+        let mut queued = 0;
+
+        for in_space in &system.ships {
+            assert!(!in_space.outbox.is_empty());
+            queued += in_space.outbox.len();
+        }
+
+        assert_eq!(counts.bytes_sent, queued);
+    }
+
+    #[test]
+    fn a_ship_that_lands_is_told_about_everyone_there() {
+        let mut system = system_with_two_spots();
+        system.add_at(ship(), 0);
+        system.add_at(ship(), 0);
+        system.tick();
+
+        system.add_at(ship(), 0);
+        system.tick();
+
+        // All three get the same update, and the new one also gets everyone already there
+        let first = system.ships[0].outbox.len();
+        let second = system.ships[1].outbox.len();
+        let newest = system.ships[2].outbox.len();
+
+        assert_eq!(first, second);
+        assert!(newest > first);
+    }
+
+    #[test]
+    fn a_crowded_system_keeps_everyone_at_one_spot() {
+        let mut system = SolarSystem::crowded();
+
+        for _ in 0..100 {
+            system.handle(Message::Spawn(ship()));
+        }
+
+        // Long enough for every ship to leave and come back at least once
+        for _ in 0..400 {
+            system.tick();
+        }
+
+        for (spot, ships_here) in system.ships_at_spot.iter().enumerate() {
+            if spot != 0 {
+                assert_eq!(*ships_here, 0);
+            }
+        }
+
+        assert_eq!(system.ships.len(), 100);
     }
 
     #[tokio::test(start_paused = true)]

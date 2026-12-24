@@ -2,6 +2,7 @@
 //! far the design goes before we build the real server on it.
 
 mod cluster;
+mod crowd;
 mod movement;
 mod random;
 mod ship;
@@ -20,14 +21,42 @@ use crate::system::Message;
 use crate::usage::Sample;
 
 const USAGE: &str = "Usage:
-  scale [pilots] [systems] [seconds]";
+  scale cluster [pilots] [systems] [seconds]
+  scale crowd [seconds] [ship counts...]";
 
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = env::args().collect();
-    let pilots = number_argument(&args, 1, 15_000);
-    let systems = number_argument(&args, 2, 3_000);
-    let seconds = number_argument(&args, 3, 60);
+
+    let command = match args.get(1) {
+        Some(command) => command.as_str(),
+        None => "",
+    };
+
+    match command {
+        "cluster" => run_cluster(&args).await,
+        "crowd" => {
+            let seconds = number_argument(&args, 2, 30);
+            let mut sizes = Vec::new();
+
+            for index in 3..args.len() {
+                sizes.push(number_argument(&args, index, 0));
+            }
+
+            if sizes.is_empty() {
+                sizes = vec![100, 300, 1_000, 2_000];
+            }
+
+            crowd::run(&sizes, seconds).await;
+        }
+        _ => println!("{USAGE}"),
+    }
+}
+
+async fn run_cluster(args: &[String]) {
+    let pilots = number_argument(args, 2, 15_000);
+    let systems = number_argument(args, 3, 3_000);
+    let seconds = number_argument(args, 4, 60);
 
     if systems == 0 {
         println!("{USAGE}");
@@ -40,8 +69,8 @@ async fn main() {
     let mut random = Random::new(1);
     let cluster = cluster::build(systems, &mut random);
 
-    for _ in 0..pilots {
-        let ship = Ship::new(&mut random);
+    for id in 0..pilots {
+        let ship = Ship::new(id as u32, &mut random);
         let system = random.below(systems);
         let _ = cluster.mailboxes[system].send(Message::Spawn(ship));
     }
@@ -122,5 +151,5 @@ fn print_usage(
         println!(
             "CPU: {one_core_percent:.1}% of one core on average, with {cores} cores available"
         );
-    };
+    }
 }
