@@ -20,11 +20,19 @@ pub fn handle_connection(client: TcpStream, target: &str, path: &Path) -> io::Re
     let started = Instant::now();
     let (sender, receiver) = mpsc::channel();
 
-    let to_server = thread::spawn({
-        let from = client.try_clone()?;
-        let to = server.try_clone()?;
-        let sender = sender.clone();
-        move || relay(from, to, Direction::ToServer, started, sender)
+    // Each relay needs its own handle to both sockets, and its own sender
+    let client_copy = client.try_clone()?;
+    let server_copy = server.try_clone()?;
+    let sender_copy = sender.clone();
+
+    let to_server = thread::spawn(move || {
+        relay(
+            client_copy,
+            server_copy,
+            Direction::ToServer,
+            started,
+            sender_copy,
+        )
     });
 
     let to_client =

@@ -40,16 +40,21 @@ impl SharedObjects {
     }
 
     pub fn from_table(count: usize, table: &[u8]) -> Result<Self, DecodeError> {
-        let (entries, rest) = table.as_chunks::<4>();
-
-        if entries.len() != count || !rest.is_empty() {
+        if table.len() != count * 4 {
             return Err(DecodeError::BadSharedTable);
         }
 
         let mut slots = Vec::new();
 
-        for entry in entries {
-            let slot = u32::from_le_bytes(*entry) as usize;
+        for entry in 0..count {
+            let start = entry * 4;
+            let entry_bytes = [
+                table[start],
+                table[start + 1],
+                table[start + 2],
+                table[start + 3],
+            ];
+            let slot = u32::from_le_bytes(entry_bytes) as usize;
 
             if slot < 1 || slot > count {
                 return Err(DecodeError::BadSharedTable);
@@ -68,11 +73,11 @@ impl SharedObjects {
 
     /// The slot for the next flagged value. Each call uses up one entry of the table.
     pub fn take_slot(&mut self) -> Result<usize, DecodeError> {
-        let slot = *self
-            .slots
-            .get(self.next_slot)
-            .ok_or(DecodeError::BadSharedTable)?;
+        if self.next_slot >= self.slots.len() {
+            return Err(DecodeError::BadSharedTable);
+        }
 
+        let slot = self.slots[self.next_slot];
         self.next_slot += 1;
 
         Ok(slot)
@@ -90,10 +95,14 @@ impl SharedObjects {
 
     /// A copy of a saved value, to be placed at `depth` in the message.
     pub fn copy(&mut self, slot: usize, depth: usize) -> Result<PyValue, DecodeError> {
-        let index = slot.checked_sub(1).ok_or(DecodeError::BadReference)?;
-
-        let Some(Some(saved)) = self.saved.get(index) else {
+        // Slots are numbered from 1
+        if slot == 0 || slot > self.saved.len() {
             return Err(DecodeError::BadReference);
+        }
+
+        let saved = match &self.saved[slot - 1] {
+            Some(saved) => saved,
+            None => return Err(DecodeError::BadReference),
         };
 
         if depth + saved.height > MAX_DEPTH {
@@ -175,21 +184,26 @@ impl SharedDescriptors {
     }
 }
 
+/// An ObjectEx1 whose header starts with the token "blue.DBRowDescriptor".
 pub fn is_row_descriptor(value: &PyValue) -> bool {
-    let PyValue::PyObjectEx {
-        is_ex2: false,
-        header,
-        ..
-    } = value
-    else {
-        return false;
+    let header = match value {
+        PyValue::PyObjectEx {
+            is_ex2: false,
+            header,
+            ..
+        } => header,
+        _ => return false,
     };
 
-    let PyValue::PyTuple(items) = header.as_ref() else {
-        return false;
+    let items = match header.as_ref() {
+        PyValue::PyTuple(items) => items,
+        _ => return false,
     };
 
-    matches!(items.first(), Some(PyValue::PyToken(name)) if name == "blue.DBRowDescriptor")
+    match items.first() {
+        Some(PyValue::PyToken(name)) => name == "blue.DBRowDescriptor",
+        _ => false,
+    }
 }
 
 /// How many values are in `value`, counting itself, and how deeply they nest.

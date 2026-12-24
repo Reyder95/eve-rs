@@ -25,13 +25,13 @@ pub fn decode(bytes: &[u8]) -> Result<PyValue, DecodeError> {
     let shared_count = u32::from_le_bytes(header_reader.read_array()?) as usize;
     let rest = header_reader.rest();
 
-    let table_size = shared_count
-        .checked_mul(4)
-        .ok_or(DecodeError::BadSharedTable)?;
-    let value_size = rest
-        .len()
-        .checked_sub(table_size)
-        .ok_or(DecodeError::BadSharedTable)?;
+    // The table is 4 bytes per shared value, so it can't be bigger than what's left
+    if shared_count > rest.len() / 4 {
+        return Err(DecodeError::BadSharedTable);
+    }
+
+    let table_size = shared_count * 4;
+    let value_size = rest.len() - table_size;
 
     let mut reader = Reader::new(&rest[..value_size]);
     reader.shared = SharedObjects::from_table(shared_count, &rest[value_size..])?;
