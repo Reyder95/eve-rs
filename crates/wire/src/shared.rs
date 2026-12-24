@@ -26,7 +26,6 @@ pub struct SharedObjects {
     slots: Vec<usize>,
     next_slot: usize,
     saved: Vec<Option<Saved>>,
-    copied_values: usize,
 }
 
 impl SharedObjects {
@@ -35,7 +34,6 @@ impl SharedObjects {
             slots: Vec::new(),
             next_slot: 0,
             saved: Vec::new(),
-            copied_values: 0,
         }
     }
 
@@ -67,7 +65,6 @@ impl SharedObjects {
             slots,
             next_slot: 0,
             saved: vec![None; count],
-            copied_values: 0,
         })
     }
 
@@ -94,7 +91,15 @@ impl SharedObjects {
     }
 
     /// A copy of a saved value, to be placed at `depth` in the message.
-    pub fn copy(&mut self, slot: usize, depth: usize) -> Result<PyValue, DecodeError> {
+    ///
+    /// `copied_values` counts every value copied so far in the whole message, sub-streams
+    /// included, so the limit can't be dodged by splitting a message into many streams.
+    pub fn copy(
+        &self,
+        slot: usize,
+        depth: usize,
+        copied_values: &mut usize,
+    ) -> Result<PyValue, DecodeError> {
         // Slots are numbered from 1
         if slot == 0 || slot > self.saved.len() {
             return Err(DecodeError::BadReference);
@@ -109,9 +114,9 @@ impl SharedObjects {
             return Err(DecodeError::TooDeep);
         }
 
-        self.copied_values += saved.size;
+        *copied_values += saved.size;
 
-        if self.copied_values > MAX_COPIED_VALUES {
+        if *copied_values > MAX_COPIED_VALUES {
             return Err(DecodeError::TooBig);
         }
 
@@ -245,6 +250,7 @@ fn measure(value: &PyValue) -> (usize, usize) {
                 children.push(item);
             }
         }
+        PyValue::PySubStream(inner) => children.push(inner),
         _ => {}
     }
 

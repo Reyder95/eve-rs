@@ -22,8 +22,14 @@ pub fn decode(bytes: &[u8]) -> Result<PyValue, DecodeError> {
     decode_marshal(bytes)
 }
 
-/// Marshal header, then the value, then the shared object table.
 fn decode_marshal(bytes: &[u8]) -> Result<PyValue, DecodeError> {
+    let mut reader = stream_reader(bytes)?;
+    decode_value(&mut reader)
+}
+
+/// A stream is the marshal header, then the value, then the shared object table.
+/// This reads the header and the table, and returns a reader for the value.
+fn stream_reader(bytes: &[u8]) -> Result<Reader<'_>, DecodeError> {
     let mut header_reader = Reader::new(bytes);
 
     // Checks if it is EVE Marshal before proceeding
@@ -47,7 +53,23 @@ fn decode_marshal(bytes: &[u8]) -> Result<PyValue, DecodeError> {
     let mut reader = Reader::new(&rest[..value_size]);
     reader.shared = SharedObjects::from_table(shared_count, &rest[value_size..])?;
 
-    decode_value(&mut reader)
+    Ok(reader)
+}
+
+/// A whole stream inside the message. It has its own shared objects, but it carries on with
+/// the outer depth and copy count, so nesting streams can't get around either limit.
+fn decode_sub_stream(reader: &mut Reader) -> Result<PyValue, DecodeError> {
+    let size = read_size(reader)?;
+    let bytes = reader.read_bytes(size)?;
+
+    let mut inner = stream_reader(bytes)?;
+    inner.depth = reader.depth;
+    inner.copied_values = reader.copied_values;
+
+    let value = decode_value(&mut inner)?;
+    reader.copied_values = inner.copied_values;
+
+    Ok(PyValue::PySubStream(Box::new(value)))
 }
 
 fn decode_value(reader: &mut Reader) -> Result<PyValue, DecodeError> {
@@ -185,8 +207,12 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         // Shared objects
         opcode::PY_SAVED_STREAM_ELEMENT => {
             let saved_slot = read_size(reader)?;
-            reader.shared.copy(saved_slot, reader.depth)?
+            reader
+                .shared
+                .copy(saved_slot, reader.depth, &mut reader.copied_values)?
         }
+
+        opcode::PY_SUB_STREAM => decode_sub_stream(reader)?,
 
         _ => return Err(DecodeError::UnknownOpcode(raw)),
     };
@@ -707,5 +733,104 @@ mod tests {
 
         assert_eq!(decode(&once), Ok(PyValue::PyNone));
         assert_eq!(decode(&twice), Err(DecodeError::BadHeader(0x78)));
+    }
+
+    #[test]
+    fn decodes_a_sub_stream() {
+        use PyValue::*;
+
+        // From EveJS: a sub-stream holding (5, None)
+        let bytes = [
+            0x7e, 0x00, 0x00, 0x00, 0x00, 0x2b, 0x09, 0x7e, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x06,
+            0x05, 0x01,
+        ];
+
+        assert_eq!(
+            decode(&bytes),
+            Ok(PySubStream(Box::new(PyTuple(vec![PyInteger(5), PyNone]))))
+        );
+    }
+
+    #[test]
+    fn a_sub_stream_has_its_own_shared_objects() {
+        use PyValue::*;
+
+        // From EveJS: a row, then a sub-stream of two rows. The sub-stream writes the descriptor
+        // again and shares it with its own table, since it can't see the outer one.
+        let bytes = [
+            0x7e, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+            0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70,
+            0x74, 0x6f, 0x72, 0x25, 0x25, 0x2c, 0x11, 0x4a, 0x06, 0x03, 0x2d, 0x2d, 0x02, 0xb7,
+            0x05, 0x2b, 0x35, 0x7e, 0x01, 0x00, 0x00, 0x00, 0x2c, 0x2a, 0x62, 0x2c, 0x02, 0x14,
+            0x62, 0x6c, 0x75, 0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63,
+            0x72, 0x69, 0x70, 0x74, 0x6f, 0x72, 0x25, 0x25, 0x2c, 0x11, 0x4a, 0x06, 0x03, 0x2d,
+            0x2d, 0x02, 0xb7, 0x06, 0x2a, 0x1b, 0x01, 0x02, 0xb7, 0x07, 0x01, 0x00, 0x00, 0x00,
+        ];
+
+        let rows = PyTuple(vec![type_id_row(6), type_id_row(7)]);
+        let expected = PyTuple(vec![type_id_row(5), PySubStream(Box::new(rows))]);
+
+        assert_eq!(decode(&bytes), Ok(expected));
+    }
+
+    #[test]
+    fn a_reference_cannot_reach_into_a_sub_stream() {
+        // The sub-stream saves a value, then the outer stream tries to copy it
+        let bytes = [
+            0x7e, 0x01, 0, 0, 0, 0x2c, 0x2b, 0x0b, 0x7e, 0x01, 0, 0, 0, 0x42, 1, b'a', 1, 0, 0, 0,
+            0x1b, 1, 1, 0, 0, 0,
+        ];
+
+        assert_eq!(decode(&bytes), Err(DecodeError::BadSharedTable));
+    }
+
+    #[test]
+    fn sub_streams_cannot_nest_too_deep() {
+        let mut stream = vec![0x7e, 0, 0, 0, 0, 0x01];
+
+        for _ in 0..120 {
+            let mut outer = vec![0x7e, 0, 0, 0, 0, 0x2b];
+            outer.push(0xff);
+            outer.extend_from_slice(&(stream.len() as u32).to_le_bytes());
+            outer.extend_from_slice(&stream);
+            stream = outer;
+        }
+
+        assert_eq!(decode(&stream), Err(DecodeError::TooDeep));
+    }
+
+    #[test]
+    fn sub_streams_share_one_copy_limit() {
+        // Each sub-stream copies a 200 value list 200 times, about 40,000 values. That's fine
+        // on its own, and 20 of them is fine, but 30 of them goes over the limit for the message.
+        let mut inner = vec![0x7e, 1, 0, 0, 0, 0x2c];
+        inner.push(0x55);
+        inner.push(200);
+        inner.extend_from_slice(&[0x08; 200]);
+        inner.push(0x15);
+        inner.push(200);
+
+        for _ in 0..200 {
+            inner.push(0x1b);
+            inner.push(1);
+        }
+
+        inner.extend_from_slice(&[1, 0, 0, 0]);
+
+        let message_with = |count: u8| {
+            let mut bytes = vec![0x7e, 0, 0, 0, 0, 0x15, count];
+
+            for _ in 0..count {
+                bytes.push(0x2b);
+                bytes.push(0xff);
+                bytes.extend_from_slice(&(inner.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(&inner);
+            }
+
+            bytes
+        };
+
+        assert!(decode(&message_with(20)).is_ok());
+        assert_eq!(decode(&message_with(30)), Err(DecodeError::TooBig));
     }
 }

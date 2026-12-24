@@ -168,12 +168,12 @@ mod tests {
 
     #[test]
     fn describes_a_message_that_does_not() {
-        let message = [0x7e, 0, 0, 0, 0, 0x2b];
+        let message = [0x7e, 0, 0, 0, 0, 0x3f];
         let line = describe(0, &record(Direction::ToServer, &message), false);
 
         assert_eq!(
             line,
-            "#0           12 ms  client -> server  can't decode, UnknownOpcode(43): 6 bytes, starts 7e 00 00 00 00 2b"
+            "#0           12 ms  client -> server  can't decode, UnknownOpcode(63): 6 bytes, starts 7e 00 00 00 00 3f"
         );
     }
 

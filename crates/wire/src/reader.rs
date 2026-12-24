@@ -6,6 +6,7 @@ pub struct Reader<'a> {
     position: usize,
     pub depth: usize,
     pub shared: SharedObjects,
+    pub copied_values: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -15,6 +16,7 @@ impl<'a> Reader<'a> {
             position: 0,
             depth: 0,
             shared: SharedObjects::new(),
+            copied_values: 0,
         }
     }
 

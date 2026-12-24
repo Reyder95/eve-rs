@@ -26,4 +26,5 @@ pub enum PyValue {
         columns: Vec<Column>,
         values: Vec<PyValue>,
     },
+    PySubStream(Box<PyValue>),
 }

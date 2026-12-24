@@ -76,6 +76,7 @@ impl fmt::Display for PyValue {
 
                 write!(f, ")")
             }
+            PyValue::PySubStream(inner) => write!(f, "SubStream({inner})"),
         }
     }
 }
@@ -179,5 +180,11 @@ mod tests {
             values: vec![PyInteger(587), PyBool(true)],
         };
         assert_eq!(row.to_string(), "Row(typeID=587, flag=True)");
+    }
+
+    #[test]
+    fn sub_streams() {
+        let stream = PySubStream(Box::new(PyTuple(vec![PyInteger(5), PyNone])));
+        assert_eq!(stream.to_string(), "SubStream((5, None))");
     }
 }

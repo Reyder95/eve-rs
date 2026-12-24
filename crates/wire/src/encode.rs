@@ -55,6 +55,7 @@ fn encode_value(value: &PyValue, out: &mut Vec<u8>, shared: &mut SharedDescripto
             dict,
         } => encode_object_ex(*is_ex2, header, list, dict, out, shared),
         PyValue::PyPackedRow { columns, values } => encode_packed_row(columns, values, out, shared),
+        PyValue::PySubStream(inner) => encode_sub_stream(inner, out),
     }
 }
 
@@ -250,6 +251,15 @@ fn encode_packed_row(
             encode_value(value, out, shared);
         }
     }
+}
+
+/// A whole message inside this one, with its own header and its own sharing.
+fn encode_sub_stream(inner: &PyValue, out: &mut Vec<u8>) {
+    let stream = encode(inner);
+
+    out.push(opcode::PY_SUB_STREAM);
+    encode_size(stream.len(), out);
+    out.extend_from_slice(&stream);
 }
 
 #[cfg(test)]
@@ -538,6 +548,42 @@ mod tests {
 
         assert_eq!(encode(&rows), expected);
         assert_eq!(decode(&expected), Ok(rows));
+    }
+
+    #[test]
+    fn sub_streams_like_evejs() {
+        use PyValue::*;
+
+        let simple = PySubStream(Box::new(PyTuple(vec![PyInteger(5), PyNone])));
+        assert_eq!(
+            encode(&simple),
+            [
+                0x7e, 0x00, 0x00, 0x00, 0x00, 0x2b, 0x09, 0x7e, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x06,
+                0x05, 0x01
+            ]
+        );
+
+        // The sub-stream shares the descriptor with its own rows, not with the row outside it
+        let rows = PyTuple(vec![
+            row("typeID", DbType::I4, PyInteger(6)),
+            row("typeID", DbType::I4, PyInteger(7)),
+        ]);
+        let value = PyTuple(vec![
+            row("typeID", DbType::I4, PyInteger(5)),
+            PySubStream(Box::new(rows)),
+        ]);
+
+        let expected = [
+            0x7e, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
+            0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70,
+            0x74, 0x6f, 0x72, 0x25, 0x25, 0x2c, 0x11, 0x4a, 0x06, 0x03, 0x2d, 0x2d, 0x02, 0xb7,
+            0x05, 0x2b, 0x35, 0x7e, 0x01, 0x00, 0x00, 0x00, 0x2c, 0x2a, 0x62, 0x2c, 0x02, 0x14,
+            0x62, 0x6c, 0x75, 0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63,
+            0x72, 0x69, 0x70, 0x74, 0x6f, 0x72, 0x25, 0x25, 0x2c, 0x11, 0x4a, 0x06, 0x03, 0x2d,
+            0x2d, 0x02, 0xb7, 0x06, 0x2a, 0x1b, 0x01, 0x02, 0xb7, 0x07, 0x01, 0x00, 0x00, 0x00,
+        ];
+
+        assert_eq!(encode(&value), expected);
     }
 
     #[test]
