@@ -37,7 +37,6 @@ pub fn write_record(out: &mut impl Write, record: &Record) -> io::Result<()> {
 }
 
 /// Reads a whole recording, or `None` if the file isn't one or is cut short.
-#[allow(dead_code)] // Remove once the check reads recordings
 pub fn read_recording(bytes: &[u8]) -> Option<Vec<Record>> {
     let rest = bytes.strip_prefix(MAGIC)?;
     let mut records = Vec::new();
