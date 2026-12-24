@@ -3,9 +3,12 @@
 //! A shared value has the 0x40 flag on its opcode. Its slot number isn't next to it, but in a
 //! table after the value, one 4-byte entry for each flagged opcode in the order they're met.
 //! Later copies are written as PY_SAVED_STREAM_ELEMENT followed by that slot number.
+//!
+//! The decoder accepts any flagged value. The encoder only shares row descriptors, like EveJS.
 
 use crate::decode::MAX_DEPTH;
 use crate::error::DecodeError;
+use crate::opcode;
 use crate::value::PyValue;
 
 /// How many values one message may produce by copying saved ones. Without a limit, a few
@@ -105,6 +108,88 @@ impl SharedObjects {
 
         Ok(saved.value.clone())
     }
+}
+
+struct Written {
+    descriptor: PyValue,
+    position: usize,
+    slot: usize,
+}
+
+/// The row descriptors already written in a message, so the encoder can refer back to them.
+pub struct SharedDescriptors {
+    written: Vec<Written>,
+    shared_count: usize,
+}
+
+impl SharedDescriptors {
+    pub fn new() -> Self {
+        SharedDescriptors {
+            written: Vec::new(),
+            shared_count: 0,
+        }
+    }
+
+    /// The slot of a descriptor that was already written, if it was.
+    ///
+    /// The first time a descriptor is met again, it gets the next slot number, and the 0x40
+    /// flag is added to the opcode it was first written with.
+    pub fn slot_of(&mut self, descriptor: &PyValue, out: &mut [u8]) -> Option<usize> {
+        for written in &mut self.written {
+            if written.descriptor != *descriptor {
+                continue;
+            }
+
+            if written.slot == 0 {
+                self.shared_count += 1;
+                written.slot = self.shared_count;
+                out[written.position] |= opcode::SAVE_FLAG;
+            }
+
+            return Some(written.slot);
+        }
+
+        None
+    }
+
+    /// Remembers a descriptor that's about to be written, starting at `position` in the message.
+    pub fn remember(&mut self, descriptor: &PyValue, position: usize) {
+        self.written.push(Written {
+            descriptor: descriptor.clone(),
+            position,
+            slot: 0,
+        });
+    }
+
+    pub fn count(&self) -> usize {
+        self.shared_count
+    }
+
+    /// Writes the table: the slot of each shared descriptor, in the order they were written.
+    pub fn write_table(&self, out: &mut Vec<u8>) {
+        for written in &self.written {
+            if written.slot != 0 {
+                out.extend_from_slice(&(written.slot as u32).to_le_bytes());
+            }
+        }
+    }
+}
+
+pub fn is_row_descriptor(value: &PyValue) -> bool {
+    let PyValue::PyObjectEx {
+        is_ex2: false,
+        header,
+        ..
+    } = value
+    else {
+        return false;
+    };
+
+    let PyValue::PyTuple(items) = header.as_ref() else {
+        return false;
+    };
+
+    matches!(items.first(), Some(PyValue::PyToken(name)) if name == "blue.DBRowDescriptor")
 }
 
 /// How many values are in `value`, counting itself, and how deeply they nest.
