@@ -1,52 +1,74 @@
 //! Throwaway scale test for step 0.7 of the plan. Fake ships in solar system actors, to see how
 //! far the design goes before we build the real server on it.
 
+mod cluster;
 mod movement;
 mod random;
 mod ship;
+mod summary;
 mod system;
+mod usage;
 
 use std::env;
 use std::process;
-
-use tokio::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use crate::random::Random;
 use crate::ship::Ship;
-use crate::system::{Message, Report, SolarSystem};
+use crate::system::Message;
+use crate::usage::Sample;
 
 const USAGE: &str = "Usage:
-  scale [ships] [seconds]";
+  scale [pilots] [systems] [seconds]";
 
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = env::args().collect();
-    let ship_count = number_argument(&args, 1, 1_000);
-    let seconds = number_argument(&args, 2, 60);
+    let pilots = number_argument(&args, 1, 15_000);
+    let systems = number_argument(&args, 2, 3_000);
+    let seconds = number_argument(&args, 3, 60);
 
-    println!("{ship_count} ships in one system for {seconds} seconds");
+    if systems == 0 {
+        println!("{USAGE}");
+        process::exit(1);
+    }
 
-    let (sender, mailbox) = mpsc::channel(1_024);
-    let actor = tokio::spawn(system::run(SolarSystem::new(1), mailbox, seconds));
+    println!("{pilots} pilots in {systems} systems for {seconds} seconds");
 
-    let mut random = Random::new(2);
+    let before = usage::sample();
+    let mut random = Random::new(1);
+    let cluster = cluster::build(systems, &mut random);
 
-    for _ in 0..ship_count {
+    for _ in 0..pilots {
         let ship = Ship::new(&mut random);
+        let system = random.below(systems);
+        let _ = cluster.mailboxes[system].send(Message::Spawn(ship));
+    }
 
-        match sender.send(Message::Arrive(ship)).await {
-            Ok(()) => {}
-            Err(_) => {
-                println!("The system stopped before every ship arrived");
-                return;
-            }
+    let mut actors = Vec::new();
+
+    for (solar_system, mailbox) in cluster.systems {
+        actors.push(tokio::spawn(system::run(solar_system, mailbox, seconds)));
+    }
+
+    // Halfway through, while every system is busy
+    tokio::time::sleep(Duration::from_secs(seconds as u64) / 2).await;
+    let halfway = usage::sample();
+
+    let mut reports = Vec::new();
+
+    for actor in actors {
+        match actor.await {
+            Ok(report) => reports.push(report),
+            Err(error) => println!("A system crashed: {error}"),
         }
     }
 
-    match actor.await {
-        Ok(report) => print_report(&report),
-        Err(error) => println!("The system crashed: {error}"),
-    }
+    let after = usage::sample();
+
+    summary::print(&reports, seconds);
+    print_usage(before, halfway, after, pilots, seconds);
 }
 
 fn number_argument(args: &[String], index: usize, default: usize) -> usize {
@@ -62,27 +84,43 @@ fn number_argument(args: &[String], index: usize, default: usize) -> usize {
     }
 }
 
-fn print_report(report: &Report) {
-    let mut times = report.tick_times.clone();
-    times.sort();
+fn print_usage(
+    before: Option<Sample>,
+    halfway: Option<Sample>,
+    after: Option<Sample>,
+    pilots: usize,
+    seconds: usize,
+) {
+    let (before, halfway, after) = match (before, halfway, after) {
+        (Some(before), Some(halfway), Some(after)) => (before, halfway, after),
+        _ => {
+            println!("Couldn't read this process's memory and CPU use");
+            return;
+        }
+    };
 
-    if times.is_empty() {
-        println!("No ticks ran");
-        return;
+    let megabytes = halfway.memory_bytes as f64 / 1_048_576.0;
+    let grown = halfway.memory_bytes.saturating_sub(before.memory_bytes);
+
+    if pilots > 0 {
+        let per_pilot = grown as f64 / pilots as f64;
+        println!(
+            "Memory: {megabytes:.1} MB halfway through, about {per_pilot:.0} bytes per pilot with the systems included"
+        );
+    } else {
+        println!("Memory: {megabytes:.1} MB halfway through");
     }
 
-    let fastest = times[0];
-    let median = times[times.len() / 2];
-    let slowest = times[times.len() - 1];
-    let last = report.last_tick;
+    let cores = match thread::available_parallelism() {
+        Ok(count) => count.get(),
+        Err(_) => 1,
+    };
 
-    println!("Tick time: fastest {fastest:?}, median {median:?}, slowest {slowest:?} (budget 1s)");
-    println!(
-        "Last tick: {} at spots, {} in warp, {} pairs can see each other",
-        last.at_spots, last.warping, last.visible_pairs
-    );
-    println!(
-        "{} ships, {} view changes over the run",
-        report.ships, report.view_changes
-    );
+    if seconds > 0 {
+        let cpu_milliseconds = after.cpu_milliseconds - before.cpu_milliseconds;
+        let one_core_percent = cpu_milliseconds as f64 / (seconds as f64 * 1_000.0) * 100.0;
+        println!(
+            "CPU: {one_core_percent:.1}% of one core on average, with {cores} cores available"
+        );
+    };
 }
