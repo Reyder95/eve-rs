@@ -49,7 +49,7 @@ impl FrameBuffer {
             self.buffer[2],
             self.buffer[3],
         ];
-        
+
         let length = u32::from_le_bytes(length_bytes) as usize;
 
         if length == 0 || length > MAX_MESSAGE_SIZE {
