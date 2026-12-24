@@ -47,3 +47,6 @@ pub const PACKED_TERMINATOR: u8 = 0x2d;
 pub const PY_W_STRING_UTF8: u8 = 0x2e;
 pub const PY_VAR_INTEGER: u8 = 0x2f;
 pub const MARSHAL_HEADER: u8 = 0x7e;
+
+pub const SAVE_FLAG: u8 = 0x40;
+pub const OPCODE_MASK: u8 = 0x3f;

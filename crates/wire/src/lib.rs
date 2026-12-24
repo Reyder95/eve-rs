@@ -4,6 +4,7 @@ mod error;
 mod opcode;
 mod packed_row;
 mod reader;
+mod shared;
 mod string_table;
 mod value;
 mod zero_compression;

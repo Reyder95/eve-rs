@@ -2,26 +2,39 @@
 
 use crate::error::DecodeError;
 use crate::reader::Reader;
+use crate::shared::SharedObjects;
 use crate::string_table;
 use crate::value::PyValue;
 use crate::zero_compression;
 use crate::{opcode, packed_row};
 
 /// How many values may be nested inside each other.
-const MAX_DEPTH: usize = 100;
+pub const MAX_DEPTH: usize = 100;
 
-/// Decodes a complete message. Marshal header, then the value
+/// Decodes a complete message. Marshal header, then the value, then the shared object table.
 pub fn decode(bytes: &[u8]) -> Result<PyValue, DecodeError> {
-    let mut reader = Reader::new(bytes);
+    let mut header_reader = Reader::new(bytes);
 
     // Checks if it is EVE Marshal before proceeding
-    let header = reader.read_u8()?;
+    let header = header_reader.read_u8()?;
 
     if header != opcode::MARSHAL_HEADER {
         return Err(DecodeError::BadHeader(header));
     }
 
-    reader.read_bytes(4)?; // Shared object count, not supported yet
+    let shared_count = u32::from_le_bytes(header_reader.read_array()?) as usize;
+    let rest = header_reader.rest();
+
+    let table_size = shared_count
+        .checked_mul(4)
+        .ok_or(DecodeError::BadSharedTable)?;
+    let value_size = rest
+        .len()
+        .checked_sub(table_size)
+        .ok_or(DecodeError::BadSharedTable)?;
+
+    let mut reader = Reader::new(&rest[..value_size]);
+    reader.shared = SharedObjects::from_table(shared_count, &rest[value_size..])?;
 
     decode_value(&mut reader)
 }
@@ -41,7 +54,17 @@ fn decode_value(reader: &mut Reader) -> Result<PyValue, DecodeError> {
 }
 
 fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
-    let value = match reader.read_u8()? {
+    let raw = reader.read_u8()?;
+    let code = raw & opcode::OPCODE_MASK;
+    let is_saved = raw & opcode::SAVE_FLAG != 0;
+
+    let mut slot = None;
+
+    if is_saved && takes_slot_before_reading(code) {
+        slot = Some(reader.shared.take_slot()?);
+    }
+
+    let value = match code {
         opcode::PY_NONE => PyValue::PyNone,
 
         // Booleans
@@ -147,10 +170,47 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         opcode::PY_OBJECT_EX1 => decode_object_ex(reader, false)?,
         opcode::PY_OBJECT_EX2 => decode_object_ex(reader, true)?,
         opcode::PY_PACKED_ROW => decode_packed_row(reader)?,
-        unknown => return Err(DecodeError::UnknownOpcode(unknown)),
+
+        // Shared objects
+        opcode::PY_SAVED_STREAM_ELEMENT => {
+            let saved_slot = read_size(reader)?;
+            reader.shared.copy(saved_slot, reader.depth)?
+        }
+
+        _ => return Err(DecodeError::UnknownOpcode(raw)),
     };
 
+    if is_saved && takes_slot_after_reading(code) {
+        slot = Some(reader.shared.take_slot()?);
+    }
+
+    if let Some(slot) = slot {
+        reader.shared.save(slot, value.clone());
+    }
+
     Ok(value)
+}
+
+// The client's marshal code takes a container's slot before reading what's inside it, but a
+// token's or long string's after. Inner values can be flagged too, so this order decides which
+// table entry belongs to which value. Flags on any other opcode are ignored, as the client does.
+fn takes_slot_before_reading(code: u8) -> bool {
+    matches!(
+        code,
+        opcode::PY_ONE_TUPLE
+            | opcode::PY_TWO_TUPLE
+            | opcode::PY_TUPLE
+            | opcode::PY_ONE_LIST
+            | opcode::PY_LIST
+            | opcode::PY_DICT
+            | opcode::PY_OBJECT
+            | opcode::PY_OBJECT_EX1
+            | opcode::PY_OBJECT_EX2
+    )
+}
+
+fn takes_slot_after_reading(code: u8) -> bool {
+    matches!(code, opcode::PY_TOKEN | opcode::PY_LONG_STRING)
 }
 
 fn decode_utf8(bytes: &[u8]) -> Result<String, DecodeError> {
@@ -236,6 +296,7 @@ fn read_items(reader: &mut Reader, count: usize) -> Result<Vec<PyValue>, DecodeE
 mod tests {
     use super::*;
     use crate::encode::encode;
+    use crate::packed_row::{Column, DbType};
 
     fn assert_round_trip(value: PyValue) {
         assert_eq!(decode(&encode(&value)), Ok(value));
@@ -435,5 +496,171 @@ mod tests {
         // Header (), then one list item, then the message ends.
         let bytes = [0x7e, 0, 0, 0, 0, 0x22, 0x24, 0x09];
         assert_eq!(decode(&bytes), Err(DecodeError::UnexpectedEnd));
+    }
+
+    fn type_id_row(type_id: i64) -> PyValue {
+        PyValue::PyPackedRow {
+            columns: vec![Column {
+                name: "typeID".to_string(),
+                db_type: DbType::I4,
+            }],
+            values: vec![PyValue::PyInteger(type_id)],
+        }
+    }
+
+    #[test]
+    fn decodes_a_rowset_that_shares_its_descriptor() {
+        use PyValue::*;
+
+        // From EveJS: a CRowset of two rows. The descriptor is written once with the save flag
+        // (0x62), and each row refers back to it with 1b 01.
+        let bytes = [
+            0x7e, 0x01, 0x00, 0x00, 0x00, 0x23, 0x2c, 0x25, 0x02, 0x28, 0x63, 0x61, 0x72, 0x62,
+            0x6f, 0x6e, 0x2e, 0x63, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x2e, 0x73, 0x63, 0x72, 0x69,
+            0x70, 0x74, 0x2e, 0x73, 0x79, 0x73, 0x2e, 0x63, 0x72, 0x6f, 0x77, 0x73, 0x65, 0x74,
+            0x2e, 0x43, 0x52, 0x6f, 0x77, 0x73, 0x65, 0x74, 0x16, 0x01, 0x62, 0x2c, 0x02, 0x14,
+            0x62, 0x6c, 0x75, 0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63,
+            0x72, 0x69, 0x70, 0x74, 0x6f, 0x72, 0x25, 0x25, 0x2c, 0x11, 0x4a, 0x06, 0x03, 0x2d,
+            0x2d, 0x11, 0x24, 0x2a, 0x1b, 0x01, 0x03, 0xa6, 0x4b, 0x02, 0x2a, 0x1b, 0x01, 0x03,
+            0xa6, 0x4c, 0x02, 0x2d, 0x2d, 0x01, 0x00, 0x00, 0x00,
+        ];
+
+        let descriptor = packed_row::descriptor(&[Column {
+            name: "typeID".to_string(),
+            db_type: DbType::I4,
+        }]);
+
+        let expected = PyObjectEx {
+            is_ex2: true,
+            header: Box::new(PyTuple(vec![
+                PyTuple(vec![PyToken(
+                    "carbon.common.script.sys.crowset.CRowset".to_string(),
+                )]),
+                PyDict(vec![(PyString(b"header".to_vec()), descriptor)]),
+            ])),
+            list: vec![type_id_row(587), type_id_row(588)],
+            dict: vec![],
+        };
+
+        assert_eq!(decode(&bytes), Ok(expected));
+    }
+
+    #[test]
+    fn a_flagged_token_takes_its_slot_after_reading() {
+        use PyValue::*;
+
+        // (token "abc" saved, reference to it)
+        let bytes = [
+            0x7e, 1, 0, 0, 0, 0x2c, 0x42, 3, b'a', b'b', b'c', 0x1b, 1, 1, 0, 0, 0,
+        ];
+        let abc = PyToken("abc".to_string());
+
+        assert_eq!(decode(&bytes), Ok(PyTuple(vec![abc.clone(), abc])));
+    }
+
+    #[test]
+    fn containers_take_their_slot_before_what_is_inside() {
+        use PyValue::*;
+
+        // A saved tuple holding a saved token, then a reference to each. The tuple is met first
+        // and takes the first table entry (slot 2), then the token takes the second (slot 1).
+        let bytes = [
+            0x7e, 2, 0, 0, 0, 0x14, 3, 0x6c, 0x42, 2, b'a', b'b', 0x08, 0x1b, 1, 0x1b, 2, 2, 0, 0,
+            0, 1, 0, 0, 0,
+        ];
+        let ab = PyToken("ab".to_string());
+        let pair = PyTuple(vec![ab.clone(), PyInteger(0)]);
+
+        assert_eq!(decode(&bytes), Ok(PyTuple(vec![pair.clone(), ab, pair])));
+    }
+
+    #[test]
+    fn flags_on_other_opcodes_are_ignored() {
+        // A byte (0x06) with the save flag, and no table.
+        assert_eq!(
+            decode(&[0x7e, 0, 0, 0, 0, 0x46, 5]),
+            Ok(PyValue::PyInteger(5))
+        );
+    }
+
+    #[test]
+    fn bad_shared_tables() {
+        // Says there's one shared object, but there's no room for the table.
+        assert_eq!(
+            decode(&[0x7e, 1, 0, 0, 0, 0x01]),
+            Err(DecodeError::BadSharedTable)
+        );
+        // Slots are numbered from 1 up to the count.
+        assert_eq!(
+            decode(&[0x7e, 1, 0, 0, 0, 0x01, 0, 0, 0, 0]),
+            Err(DecodeError::BadSharedTable)
+        );
+        assert_eq!(
+            decode(&[0x7e, 1, 0, 0, 0, 0x01, 2, 0, 0, 0]),
+            Err(DecodeError::BadSharedTable)
+        );
+        // A flagged tuple, but no table entry for it.
+        assert_eq!(
+            decode(&[0x7e, 0, 0, 0, 0, 0x65, 0x01]),
+            Err(DecodeError::BadSharedTable)
+        );
+    }
+
+    #[test]
+    fn bad_references() {
+        // Nothing has been saved.
+        assert_eq!(
+            decode(&[0x7e, 0, 0, 0, 0, 0x1b, 1]),
+            Err(DecodeError::BadReference)
+        );
+        assert_eq!(
+            decode(&[0x7e, 1, 0, 0, 0, 0x2c, 0x42, 1, b'a', 0x1b, 0, 1, 0, 0, 0]),
+            Err(DecodeError::BadReference)
+        );
+        // A list that holds itself. Python allows it, but a PyValue can't contain itself.
+        assert_eq!(
+            decode(&[0x7e, 1, 0, 0, 0, 0x67, 0x1b, 1, 1, 0, 0, 0]),
+            Err(DecodeError::BadReference)
+        );
+    }
+
+    #[test]
+    fn references_cannot_copy_without_limit() {
+        // Slot 1: 200 zeros. Slot 2: 200 copies of slot 1. Slot 3: 200 copies of slot 2,
+        // which would be 8 million values from about 800 bytes.
+        let mut bytes = vec![0x7e, 3, 0, 0, 0, 0x14, 3];
+
+        bytes.push(0x55);
+        bytes.push(200);
+        bytes.extend_from_slice(&[0x08; 200]);
+
+        for slot in [1, 2] {
+            bytes.push(0x55);
+            bytes.push(200);
+            for _ in 0..200 {
+                bytes.push(0x1b);
+                bytes.push(slot);
+            }
+        }
+
+        bytes.extend_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0]);
+
+        assert_eq!(decode(&bytes), Err(DecodeError::TooBig));
+    }
+
+    #[test]
+    fn references_cannot_nest_too_deep() {
+        // A saved value 90 deep, then a copy of it placed 21 deep.
+        let mut bytes = vec![0x7e, 1, 0, 0, 0, 0x2c, 0x65];
+        bytes.extend_from_slice(&[0x25; 88]);
+        bytes.push(0x01);
+
+        bytes.extend_from_slice(&[0x25; 20]);
+        bytes.push(0x1b);
+        bytes.push(1);
+
+        bytes.extend_from_slice(&[1, 0, 0, 0]);
+
+        assert_eq!(decode(&bytes), Err(DecodeError::TooDeep));
     }
 }

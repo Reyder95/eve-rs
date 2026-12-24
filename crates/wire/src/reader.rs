@@ -1,9 +1,11 @@
 use crate::error::DecodeError;
+use crate::shared::SharedObjects;
 
 pub struct Reader<'a> {
     bytes: &'a [u8],
     position: usize,
     pub depth: usize,
+    pub shared: SharedObjects,
 }
 
 impl<'a> Reader<'a> {
@@ -12,7 +14,13 @@ impl<'a> Reader<'a> {
             bytes,
             position: 0,
             depth: 0,
+            shared: SharedObjects::new(),
         }
+    }
+
+    /// Everything that hasn't been read yet.
+    pub fn rest(&self) -> &'a [u8] {
+        &self.bytes[self.position..]
     }
 
     /// Takes the next 'count' bytes and moves past them.
