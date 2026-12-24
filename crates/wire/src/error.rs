@@ -10,6 +10,7 @@ pub enum DecodeError {
     BadReference,
     TooBig,
     BadCompression,
+    NumberTooBig,
     BadHeader(u8),
     UnknownOpcode(u8),
     UnknownString(u8),

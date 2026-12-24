@@ -77,6 +77,8 @@ impl fmt::Display for PyValue {
                 write!(f, ")")
             }
             PyValue::PySubStream(inner) => write!(f, "SubStream({inner})"),
+            PyValue::PyBuffer(bytes) => write!(f, "buffer(b\"{}\")", bytes.escape_ascii()),
+            PyValue::PySubStruct(inner) => write!(f, "SubStruct({inner})"),
         }
     }
 }
@@ -186,5 +188,14 @@ mod tests {
     fn sub_streams() {
         let stream = PySubStream(Box::new(PyTuple(vec![PyInteger(5), PyNone])));
         assert_eq!(stream.to_string(), "SubStream((5, None))");
+    }
+
+    #[test]
+    fn buffers_and_sub_structs() {
+        assert_eq!(PyBuffer(vec![b'a', 0]).to_string(), "buffer(b\"a\\x00\")");
+        assert_eq!(
+            PySubStruct(Box::new(PyInteger(5))).to_string(),
+            "SubStruct(5)"
+        );
     }
 }

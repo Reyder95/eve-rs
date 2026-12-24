@@ -251,6 +251,7 @@ fn measure(value: &PyValue) -> (usize, usize) {
             }
         }
         PyValue::PySubStream(inner) => children.push(inner),
+        PyValue::PySubStruct(inner) => children.push(inner),
         _ => {}
     }
 

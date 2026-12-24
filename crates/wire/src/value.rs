@@ -27,4 +27,6 @@ pub enum PyValue {
         values: Vec<PyValue>,
     },
     PySubStream(Box<PyValue>),
+    PyBuffer(Vec<u8>),
+    PySubStruct(Box<PyValue>),
 }

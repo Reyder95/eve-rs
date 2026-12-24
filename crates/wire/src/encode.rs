@@ -56,6 +56,11 @@ fn encode_value(value: &PyValue, out: &mut Vec<u8>, shared: &mut SharedDescripto
         } => encode_object_ex(*is_ex2, header, list, dict, out, shared),
         PyValue::PyPackedRow { columns, values } => encode_packed_row(columns, values, out, shared),
         PyValue::PySubStream(inner) => encode_sub_stream(inner, out),
+        PyValue::PyBuffer(bytes) => encode_buffer(bytes, out),
+        PyValue::PySubStruct(inner) => {
+            out.push(opcode::PY_SUB_STRUCT);
+            encode_value(inner, out, shared);
+        }
     }
 }
 
@@ -196,6 +201,12 @@ fn encode_token(string: &str, out: &mut Vec<u8>) {
     out.push(opcode::PY_TOKEN);
     encode_size(string.len(), out);
     out.extend_from_slice(string.as_bytes());
+}
+
+fn encode_buffer(bytes: &[u8], out: &mut Vec<u8>) {
+    out.push(opcode::PY_BUFFER);
+    encode_size(bytes.len(), out);
+    out.extend_from_slice(bytes);
 }
 
 fn encode_object_ex(
@@ -584,6 +595,20 @@ mod tests {
         ];
 
         assert_eq!(encode(&value), expected);
+    }
+
+    #[test]
+    fn buffers_and_sub_structs_like_evejs() {
+        use PyValue::*;
+
+        assert_eq!(
+            encode(&PyBuffer(vec![1, 2, 3])),
+            [0x7e, 0, 0, 0, 0, 0x0d, 3, 1, 2, 3]
+        );
+        assert_eq!(
+            encode(&PySubStruct(Box::new(PyTuple(vec![PyInteger(5), PyNone])))),
+            [0x7e, 0, 0, 0, 0, 0x19, 0x2c, 0x06, 0x05, 0x01]
+        );
     }
 
     #[test]

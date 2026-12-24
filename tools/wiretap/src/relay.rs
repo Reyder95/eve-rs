@@ -38,11 +38,25 @@ pub fn handle_connection(client: TcpStream, target: &str, path: &Path) -> io::Re
     let to_client =
         thread::spawn(move || relay(server, client, Direction::ToClient, started, sender));
 
+    // Some connections close without a single message, so wait for one before making a file.
+    // This gives an error once both relays have finished and dropped their senders.
+    let first = match receiver.recv() {
+        Ok(record) => record,
+        Err(_) => {
+            let _ = to_server.join();
+            let _ = to_client.join();
+
+            println!("Nothing recorded, so no file for {}", path.display());
+            return Ok(());
+        }
+    };
+
     let mut file = BufWriter::new(File::create(path)?);
     recording::write_header(&mut file)?;
-    let mut count = 0;
+    recording::write_record(&mut file, &first)?;
+    file.flush()?;
+    let mut count = 1;
 
-    // Ends once both relays have finished and dropped their senders.
     for record in receiver {
         recording::write_record(&mut file, &record)?;
         file.flush()?;
@@ -177,5 +191,38 @@ mod tests {
         assert_eq!(records[0].message, b"hello");
         assert_eq!(records[1].direction, Direction::ToClient);
         assert_eq!(records[1].message, b"world");
+    }
+
+    #[test]
+    fn a_connection_with_no_messages_makes_no_file() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server_address = server.local_addr().unwrap().to_string();
+
+        let fake_server = thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            let mut nothing = Vec::new();
+            socket.read_to_end(&mut nothing).unwrap();
+        });
+
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_address = proxy.local_addr().unwrap();
+        let path =
+            std::env::temp_dir().join(format!("wiretap-test-empty-{}.wiretap", std::process::id()));
+
+        let wiretap = thread::spawn({
+            let path = path.clone();
+            move || {
+                let (client, _) = proxy.accept().unwrap();
+                handle_connection(client, &server_address, &path).unwrap();
+            }
+        });
+
+        let client = TcpStream::connect(proxy_address).unwrap();
+        drop(client);
+
+        wiretap.join().unwrap();
+        fake_server.join().unwrap();
+
+        assert!(!path.exists());
     }
 }

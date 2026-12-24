@@ -114,6 +114,7 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         }
         opcode::PY_LONG => PyValue::PyInteger(i32::from_le_bytes(reader.read_array()?).into()),
         opcode::PY_LONG_LONG => PyValue::PyInteger(i64::from_le_bytes(reader.read_array()?)),
+        opcode::PY_VAR_INTEGER => PyValue::PyInteger(read_var_integer(reader)?),
 
         // Floats
         opcode::PY_ZERO_REAL => PyValue::PyFloat(0.0),
@@ -129,6 +130,10 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         opcode::PY_LONG_STRING => {
             let size = read_size(reader)?;
             PyValue::PyString(reader.read_bytes(size)?.to_vec())
+        }
+        opcode::PY_BUFFER => {
+            let size = read_size(reader)?;
+            PyValue::PyBuffer(reader.read_bytes(size)?.to_vec())
         }
         opcode::PY_STRING_TABLE_ITEM => {
             let index = reader.read_u8()?;
@@ -213,6 +218,7 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         }
 
         opcode::PY_SUB_STREAM => decode_sub_stream(reader)?,
+        opcode::PY_SUB_STRUCT => PyValue::PySubStruct(Box::new(decode_value(reader)?)),
 
         _ => return Err(DecodeError::UnknownOpcode(raw)),
     };
@@ -229,7 +235,7 @@ fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
 }
 
 // The client's marshal code takes a container's slot before reading what's inside it, but a
-// token's or long string's after. Inner values can be flagged too, so this order decides which
+// token's, long string's, buffer's or var-int's after. Inner values can be flagged too, so this order decides which
 // table entry belongs to which value. Flags on any other opcode are ignored, as the client does.
 fn takes_slot_before_reading(code: u8) -> bool {
     matches!(
@@ -247,7 +253,10 @@ fn takes_slot_before_reading(code: u8) -> bool {
 }
 
 fn takes_slot_after_reading(code: u8) -> bool {
-    matches!(code, opcode::PY_TOKEN | opcode::PY_LONG_STRING)
+    matches!(
+        code,
+        opcode::PY_TOKEN | opcode::PY_LONG_STRING | opcode::PY_BUFFER | opcode::PY_VAR_INTEGER
+    )
 }
 
 fn decode_utf8(bytes: &[u8]) -> Result<String, DecodeError> {
@@ -318,6 +327,32 @@ fn read_size(reader: &mut Reader) -> Result<usize, DecodeError> {
     } else {
         Ok(byte.into())
     }
+}
+
+/// A whole number of any length, little-endian. The top bit of the last byte is the sign.
+fn read_var_integer(reader: &mut Reader) -> Result<i64, DecodeError> {
+    let size = read_size(reader)?;
+
+    if size > 8 {
+        return Err(DecodeError::NumberTooBig);
+    }
+
+    let bytes = reader.read_bytes(size)?;
+
+    if size == 0 {
+        return Ok(0);
+    }
+
+    // Fill the rest with 0xff for a negative number, so it stays negative at 8 bytes
+    let mut full = [0_u8; 8];
+
+    if bytes[size - 1] & 0x80 != 0 {
+        full = [0xff; 8];
+    }
+
+    full[..size].copy_from_slice(bytes);
+
+    Ok(i64::from_le_bytes(full))
 }
 
 fn read_items(reader: &mut Reader, count: usize) -> Result<Vec<PyValue>, DecodeError> {
@@ -832,5 +867,51 @@ mod tests {
 
         assert!(decode(&message_with(20)).is_ok());
         assert_eq!(decode(&message_with(30)), Err(DecodeError::TooBig));
+    }
+
+    #[test]
+    fn buffers_and_sub_structs() {
+        use PyValue::*;
+
+        assert_round_trip(PyBuffer(vec![1, 2, 3]));
+        assert_round_trip(PyBuffer(vec![0; 300]));
+        assert_round_trip(PySubStruct(Box::new(PyTuple(vec![PyInteger(5), PyNone]))));
+    }
+
+    #[test]
+    fn var_integers() {
+        let cases: [(&[u8], i64); 6] = [
+            (&[0], 0),
+            (&[1, 0x05], 5),
+            (&[1, 0xff], -1),
+            (&[2, 0x10, 0x27], 10_000),
+            // From EveJS
+            (&[3, 0x01, 0x00, 0x80], -8_388_607),
+            (&[8, 0, 0, 0, 0, 0, 0, 0, 0x80], i64::MIN),
+        ];
+
+        for (data, expected) in cases {
+            let mut bytes = vec![0x7e, 0, 0, 0, 0, 0x2f];
+            bytes.extend_from_slice(data);
+            assert_eq!(decode(&bytes), Ok(PyValue::PyInteger(expected)));
+        }
+
+        let too_long = [0x7e, 0, 0, 0, 0, 0x2f, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(decode(&too_long), Err(DecodeError::NumberTooBig));
+    }
+
+    #[test]
+    fn a_flagged_var_integer_can_be_referenced() {
+        use PyValue::*;
+
+        // From EveJS: (10000 saved, reference to it)
+        let bytes = [
+            0x7e, 1, 0, 0, 0, 0x2c, 0x6f, 2, 0x10, 0x27, 0x1b, 1, 1, 0, 0, 0,
+        ];
+
+        assert_eq!(
+            decode(&bytes),
+            Ok(PyTuple(vec![PyInteger(10_000), PyInteger(10_000)]))
+        );
     }
 }
