@@ -1,7 +1,7 @@
 //! Reading recordings back: checking they decode, and showing what was said.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 use wire::DecodeError;
@@ -69,9 +69,17 @@ pub fn check(path: &Path) -> io::Result<()> {
 /// Prints every message in order, decoded where possible.
 pub fn show(path: &Path, full: bool) -> io::Result<()> {
     let records = load(path)?;
+    let mut out = io::stdout().lock();
 
     for (index, record) in records.iter().enumerate() {
-        println!("{}", describe(index, record, full));
+        let line = describe(index, record, full);
+
+        // Whatever we're printing to stopped reading, like `Select-Object -First 20` does
+        match writeln!(out, "{line}") {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+            Err(error) => return Err(error),
+        }
     }
 
     Ok(())

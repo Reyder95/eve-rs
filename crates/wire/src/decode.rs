@@ -6,13 +6,24 @@ use crate::shared::SharedObjects;
 use crate::string_table;
 use crate::value::PyValue;
 use crate::zero_compression;
+use crate::zlib;
 use crate::{opcode, packed_row};
 
 /// How many values may be nested inside each other.
 pub const MAX_DEPTH: usize = 100;
 
-/// Decodes a complete message. Marshal header, then the value, then the shared object table.
+/// Decodes a complete message, decompressing it first if it was compressed.
 pub fn decode(bytes: &[u8]) -> Result<PyValue, DecodeError> {
+    if bytes.first() == Some(&zlib::ZLIB_HEADER) {
+        let decompressed = zlib::decompress(bytes)?;
+        return decode_marshal(&decompressed);
+    }
+
+    decode_marshal(bytes)
+}
+
+/// Marshal header, then the value, then the shared object table.
+fn decode_marshal(bytes: &[u8]) -> Result<PyValue, DecodeError> {
     let mut header_reader = Reader::new(bytes);
 
     // Checks if it is EVE Marshal before proceeding
@@ -662,5 +673,39 @@ mod tests {
         bytes.extend_from_slice(&[1, 0, 0, 0]);
 
         assert_eq!(decode(&bytes), Err(DecodeError::TooDeep));
+    }
+
+    #[test]
+    fn decodes_a_compressed_message() {
+        use PyValue::*;
+
+        // (5, "abc"), compressed by Node's zlib
+        let bytes = [
+            0x78, 0x01, 0xab, 0x63, 0x60, 0x60, 0x60, 0xd0, 0x61, 0x63, 0x15, 0x60, 0x4e, 0x4c,
+            0x4a, 0x06, 0x00, 0x0a, 0xc1, 0x01, 0xef,
+        ];
+
+        assert_eq!(
+            decode(&bytes),
+            Ok(PyTuple(vec![PyInteger(5), PyString(b"abc".to_vec())]))
+        );
+    }
+
+    #[test]
+    fn a_message_is_only_decompressed_once() {
+        use flate2::Compression;
+        use flate2::write::ZlibEncoder;
+        use std::io::Write;
+
+        let mut once = ZlibEncoder::new(Vec::new(), Compression::fast());
+        once.write_all(&[0x7e, 0, 0, 0, 0, 0x01]).unwrap();
+        let once = once.finish().unwrap();
+
+        let mut twice = ZlibEncoder::new(Vec::new(), Compression::fast());
+        twice.write_all(&once).unwrap();
+        let twice = twice.finish().unwrap();
+
+        assert_eq!(decode(&once), Ok(PyValue::PyNone));
+        assert_eq!(decode(&twice), Err(DecodeError::BadHeader(0x78)));
     }
 }

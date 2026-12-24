@@ -9,6 +9,7 @@ pub enum DecodeError {
     BadSharedTable,
     BadReference,
     TooBig,
+    BadCompression,
     BadHeader(u8),
     UnknownOpcode(u8),
     UnknownString(u8),

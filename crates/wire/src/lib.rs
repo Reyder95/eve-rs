@@ -10,6 +10,7 @@ mod shared;
 mod string_table;
 mod value;
 mod zero_compression;
+mod zlib;
 
 pub use decode::decode;
 pub use encode::encode;
