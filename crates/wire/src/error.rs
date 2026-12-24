@@ -13,3 +13,9 @@ pub enum DecodeError {
     UnknownOpcode(u8),
     UnknownString(u8),
 }
+
+/// Why a message could not be framed or unframed
+#[derive(Debug, Clone, PartialEq)]
+pub enum FrameError {
+    BadLength(usize),
+}
