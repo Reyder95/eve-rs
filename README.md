@@ -2,6 +2,8 @@
 
 A re-implementation of the Eve Online server in rust. Entirely meant for research purposes only. (utilizing EveJS as a base)
 
+**Please check out the Github wiki for in-depth details on everything currently built thus far!**
+
 ## Why?
 
 I wanted to build a space simulation using bots within an eve world to play around with in single player. EveJS and the bot addons took up heaps of resources and RAM, and even just 500 - 1000 bots caused problems. 
