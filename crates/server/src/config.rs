@@ -18,6 +18,9 @@ use serde_json::{Map, Value};
 
 pub const CONFIG_FOLDER: &str = "config";
 
+/// Where the server keeps what it saves, like the database.
+pub const DATA_FOLDER: &str = "data";
+
 /// `config/server.json`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -39,14 +42,14 @@ pub fn server_file(folder: &Path) -> PathBuf {
     folder.join("server.json")
 }
 
-/// The `config` folder beside the server's exe. Going by the exe rather than the folder the
-/// server was started from means a shortcut or the launcher finds the same files.
-pub fn default_folder() -> io::Result<PathBuf> {
+/// A folder beside the server's exe, like `config` or `data`. Going by the exe rather than the
+/// folder the server was started from means a shortcut or the launcher finds the same files.
+pub fn beside_exe(folder: &str) -> io::Result<PathBuf> {
     let exe = env::current_exe()?;
 
     match exe.parent() {
-        Some(exe_folder) => Ok(exe_folder.join(CONFIG_FOLDER)),
-        None => Ok(PathBuf::from(CONFIG_FOLDER)),
+        Some(exe_folder) => Ok(exe_folder.join(folder)),
+        None => Ok(PathBuf::from(folder)),
     }
 }
 
@@ -194,6 +197,7 @@ fn io_error(path: &Path, error: io::Error) -> ConfigError {
 #[derive(Debug, Default, PartialEq)]
 pub struct Arguments {
     pub config_folder: Option<PathBuf>,
+    pub data_folder: Option<PathBuf>,
     pub address: Option<IpAddr>,
     pub port: Option<u16>,
 }
@@ -222,6 +226,10 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
             "--config" => {
                 let value = value_after(args, index)?;
                 arguments.config_folder = Some(PathBuf::from(value));
+            }
+            "--data" => {
+                let value = value_after(args, index)?;
+                arguments.data_folder = Some(PathBuf::from(value));
             }
             "--address" => {
                 let value = value_after(args, index)?;
@@ -397,6 +405,8 @@ mod tests {
         let args = strings(&[
             "--config",
             "my settings",
+            "--data",
+            "my saves",
             "--address",
             "0.0.0.0",
             "--port",
@@ -409,6 +419,7 @@ mod tests {
             arguments,
             Arguments {
                 config_folder: Some(PathBuf::from("my settings")),
+                data_folder: Some(PathBuf::from("my saves")),
                 address: Some(IpAddr::from([0, 0, 0, 0])),
                 port: Some(1),
             }
@@ -416,10 +427,10 @@ mod tests {
     }
 
     #[test]
-    fn the_default_folder_is_beside_the_exe() {
+    fn folders_are_beside_the_exe() {
         let exe = env::current_exe().unwrap();
 
-        let folder = default_folder().unwrap();
+        let folder = beside_exe(CONFIG_FOLDER).unwrap();
 
         assert_eq!(folder, exe.parent().unwrap().join("config"));
     }
@@ -429,6 +440,7 @@ mod tests {
         let bad = [
             (vec!["--port"], "--port needs a value after it"),
             (vec!["--config"], "--config needs a value after it"),
+            (vec!["--data"], "--data needs a value after it"),
             (vec!["--port", "lots"], "--port lots isn't a port number"),
             (
                 vec!["--address", "home"],

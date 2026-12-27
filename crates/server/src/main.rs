@@ -2,12 +2,14 @@
 
 mod config;
 mod connection;
+mod database;
 mod handshake;
 mod text;
 
 use std::env;
 use std::io;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process;
 
 use tokio::net::TcpListener;
@@ -17,9 +19,10 @@ use crate::config::ServerConfig;
 use crate::connection::Connection;
 use crate::handshake::{Handshake, Outcome};
 
-const USAGE: &str = "Usage: server [--config <folder>] [--address <ip>] [--port <number>]
-Settings given here win over config/server.json. The config folder is beside the server
-unless --config says otherwise.";
+const USAGE: &str =
+    "Usage: server [--config <folder>] [--data <folder>] [--address <ip>] [--port <number>]
+Settings given here win over config/server.json. The config and data folders are beside the
+server unless --config or --data say otherwise.";
 
 /// How much of a decoded message goes in the log.
 const LOGGED_CHARACTERS: usize = 300;
@@ -40,19 +43,9 @@ async fn main() {
         }
     };
 
-    let folder = match &arguments.config_folder {
-        Some(folder) => folder.clone(),
-        None => match config::default_folder() {
-            Ok(folder) => folder,
-            Err(error) => {
-                println!("Couldn't work out where the server is installed: {error}");
-                println!("Use --config to say where the config folder is.");
-                process::exit(1);
-            }
-        },
-    };
+    let config_folder = choose_folder(&arguments.config_folder, config::CONFIG_FOLDER, "--config");
 
-    let mut config: ServerConfig = match config::load(&config::server_file(&folder)) {
+    let mut config: ServerConfig = match config::load(&config::server_file(&config_folder)) {
         Ok(config) => config,
         Err(error) => {
             println!("{error}");
@@ -61,6 +54,42 @@ async fn main() {
     };
 
     arguments.apply(&mut config);
+
+    let data_folder = choose_folder(&arguments.data_folder, config::DATA_FOLDER, "--data");
+    let database_file = database::file(&data_folder);
+
+    let mut database = match database::open(&data_folder) {
+        Ok(database) => database,
+        Err(error) => {
+            println!(
+                "Couldn't open the database at {}: {error}",
+                database_file.display()
+            );
+            process::exit(1);
+        }
+    };
+
+    let versions = match database::migrate(&mut database, database::MIGRATIONS) {
+        Ok(versions) => versions,
+        Err(error) => {
+            println!(
+                "Couldn't update the database at {}: {error}",
+                database_file.display()
+            );
+            process::exit(1);
+        }
+    };
+
+    if versions.before == 0 {
+        println!("Created the database at {}", database_file.display());
+    } else if versions.before < versions.after {
+        println!(
+            "Updated the database at {} from version {} to {}",
+            database_file.display(),
+            versions.before,
+            versions.after
+        );
+    }
 
     let address = SocketAddr::new(config.address, config.port);
 
@@ -105,6 +134,21 @@ async fn main() {
         println!("Connection {number} from {peer}");
         tokio::spawn(handle_connection(connection, number));
         number += 1;
+    }
+}
+
+/// The folder given when the server started, or the one with that name beside the exe.
+fn choose_folder(given: &Option<PathBuf>, name: &str, argument: &str) -> PathBuf {
+    match given {
+        Some(folder) => folder.clone(),
+        None => match config::beside_exe(name) {
+            Ok(folder) => folder,
+            Err(error) => {
+                println!("Couldn't work out where the server is installed: {error}");
+                println!("Use {argument} to say where the {name} folder is.");
+                process::exit(1);
+            }
+        },
     }
 }
 

@@ -1,0 +1,244 @@
+//! The server's SQLite database: one file in the `data` folder.
+//!
+//! The database remembers how many migrations it has had, in SQLite's own `user_version`. When
+//! the server starts, any newer ones run in order, so a database made by an older version of the
+//! server catches up without losing anything.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+
+pub const DATABASE_FILE: &str = "eve-rs.db";
+
+/// Each step takes the database up one version. Steps are only ever added to the end. Once a
+/// step is released it never changes, because databases out there have already run it.
+pub const MIGRATIONS: &[&str] = &[
+    // 1. Accounts. Names match whatever their case, and an id is never given out twice.
+    "CREATE TABLE accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        password_hash BLOB NOT NULL,
+        created_at INTEGER NOT NULL
+    );",
+];
+
+#[derive(Debug)]
+pub enum DatabaseError {
+    Folder(io::Error),
+    Sqlite(rusqlite::Error),
+    TooNew { version: usize, known: usize },
+}
+
+impl fmt::Display for DatabaseError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            DatabaseError::Folder(error) => write!(f, "{error}"),
+            DatabaseError::Sqlite(error) => write!(f, "{error}"),
+            DatabaseError::TooNew { version, known } => write!(
+                f,
+                "it was made by a newer version of the server (database version {version}, \
+                 this server knows up to {known}). Use the newer server, or a backup"
+            ),
+        }
+    }
+}
+
+/// The database's version before and after migrating.
+#[derive(Debug, PartialEq)]
+pub struct Versions {
+    pub before: usize,
+    pub after: usize,
+}
+
+pub fn file(folder: &Path) -> PathBuf {
+    folder.join(DATABASE_FILE)
+}
+
+/// Opens the database in the folder, creating both if they don't exist yet.
+pub fn open(folder: &Path) -> Result<Connection, DatabaseError> {
+    if let Err(error) = fs::create_dir_all(folder) {
+        return Err(DatabaseError::Folder(error));
+    }
+
+    let database = match Connection::open(file(folder)) {
+        Ok(database) => database,
+        Err(error) => return Err(DatabaseError::Sqlite(error)),
+    };
+
+    // Write-ahead logging lets reading carry on while something is being saved
+    let settings = "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;";
+
+    match database.execute_batch(settings) {
+        Ok(()) => Ok(database),
+        Err(error) => Err(DatabaseError::Sqlite(error)),
+    }
+}
+
+/// Runs every step the database hasn't had yet, in order.
+pub fn migrate(database: &mut Connection, migrations: &[&str]) -> Result<Versions, DatabaseError> {
+    let before = match version(database) {
+        Ok(version) => version,
+        Err(error) => return Err(DatabaseError::Sqlite(error)),
+    };
+
+    if before > migrations.len() {
+        return Err(DatabaseError::TooNew {
+            version: before,
+            known: migrations.len(),
+        });
+    }
+
+    for (index, step) in migrations.iter().enumerate() {
+        if index < before {
+            continue;
+        }
+
+        if let Err(error) = run_step(database, step, index + 1) {
+            return Err(DatabaseError::Sqlite(error));
+        }
+    }
+
+    Ok(Versions {
+        before,
+        after: migrations.len(),
+    })
+}
+
+/// The step and its new version number are saved together, so a step that fails leaves the
+/// database exactly as it was.
+fn run_step(database: &mut Connection, step: &str, version: usize) -> rusqlite::Result<()> {
+    let transaction = database.transaction()?;
+    transaction.execute_batch(step)?;
+    transaction.pragma_update(None, "user_version", version as u32)?;
+    transaction.commit()
+}
+
+fn version(database: &Connection) -> rusqlite::Result<usize> {
+    let version: u32 = database.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    Ok(version as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn has_table(database: &Connection, name: &str) -> bool {
+        let query = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1";
+        let count: i64 = database.query_row(query, [name], |row| row.get(0)).unwrap();
+
+        count == 1
+    }
+
+    #[test]
+    fn a_new_database_gets_every_step() {
+        let mut database = Connection::open_in_memory().unwrap();
+
+        let versions = migrate(&mut database, MIGRATIONS).unwrap();
+
+        assert_eq!(
+            versions,
+            Versions {
+                before: 0,
+                after: MIGRATIONS.len()
+            }
+        );
+
+        assert!(has_table(&database, "accounts"));
+    }
+
+    #[test]
+    fn running_again_changes_nothing() {
+        let mut database = Connection::open_in_memory().unwrap();
+        migrate(&mut database, MIGRATIONS).unwrap();
+
+        let versions = migrate(&mut database, MIGRATIONS).unwrap();
+
+        assert_eq!(versions.before, versions.after);
+    }
+
+    #[test]
+    fn an_old_database_only_gets_the_new_steps() {
+        let steps = ["CREATE TABLE first (x);", "CREATE TABLE second (y);"];
+        let mut database = Connection::open_in_memory().unwrap();
+        migrate(&mut database, &steps[..1]).unwrap();
+
+        let versions = migrate(&mut database, &steps).unwrap();
+
+        assert_eq!(
+            versions,
+            Versions {
+                before: 1,
+                after: 2
+            }
+        );
+
+        assert!(has_table(&database, "first"));
+        assert!(has_table(&database, "second"));
+    }
+
+    #[test]
+    fn a_failed_step_leaves_no_trace() {
+        let steps = [
+            "CREATE TABLE first (x);",
+            "CREATE TABLE second (y); NOT SQL;",
+        ];
+
+        let mut database = Connection::open_in_memory().unwrap();
+
+        match migrate(&mut database, &steps) {
+            Err(DatabaseError::Sqlite(_)) => {}
+            other => panic!("expected an SQLite error, got {other:?}"),
+        }
+
+        assert_eq!(version(&database).unwrap(), 1);
+        assert!(has_table(&database, "first"));
+        assert!(!has_table(&database, "second"));
+    }
+
+    #[test]
+    fn a_newer_database_is_refused() {
+        let steps = ["CREATE TABLE first (x);", "CREATE TABLE second (y);"];
+        let mut database = Connection::open_in_memory().unwrap();
+        migrate(&mut database, &steps).unwrap();
+
+        let error = match migrate(&mut database, &steps[..1]) {
+            Err(error) => error,
+            Ok(versions) => panic!("a newer database was accepted: {versions:?}"),
+        };
+
+        assert_eq!(
+            error.to_string(),
+            "it was made by a newer version of the server (database version 2, \
+             this server knows up to 1). Use the newer server, or a backup"
+        );
+    }
+
+    #[test]
+    fn account_names_match_whatever_their_case() {
+        let mut database = Connection::open_in_memory().unwrap();
+        migrate(&mut database, MIGRATIONS).unwrap();
+
+        let insert = "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, x'00', 0)";
+
+        database.execute(insert, ["Scarlet"]).unwrap();
+
+        assert!(database.execute(insert, ["scarlet"]).is_err());
+    }
+
+    #[test]
+    fn open_creates_the_folder_and_the_file() {
+        let folder = std::env::temp_dir()
+            .join(format!("eve-rs-database-{}", std::process::id()))
+            .join("data");
+
+        let _ = fs::remove_dir_all(&folder);
+
+        let database = open(&folder).unwrap();
+        drop(database);
+
+        assert!(file(&folder).exists());
+    }
+}
