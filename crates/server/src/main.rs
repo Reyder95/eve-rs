@@ -69,6 +69,7 @@ async fn main() {
         Err(error) => {
             if error.kind() == io::ErrorKind::AddrInUse {
                 println!("Couldn't listen on {address}: something else is already using it.");
+
                 println!(
                     "Stop the other server, or pick another port in config/server.json or with --port."
                 );
@@ -79,6 +80,7 @@ async fn main() {
             process::exit(1);
         }
     };
+
     println!("Listening on {address}");
 
     let mut number = 0;
@@ -137,6 +139,7 @@ async fn handle_connection(mut connection: Connection, number: usize) {
                     message.len(),
                     text::hex_start(&message)
                 );
+
                 return;
             }
         };

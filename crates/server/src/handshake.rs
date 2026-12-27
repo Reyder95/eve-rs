@@ -77,6 +77,7 @@ impl Handshake {
                 "the client isn't EVE Online: it sent {} where EVE sends {BIRTHDAY}",
                 items[0]
             );
+
             return Outcome::Reject(reason);
         }
 
@@ -86,6 +87,7 @@ impl Handshake {
                  Use client build {BUILD}",
                 items[1]
             );
+
             return Outcome::Reject(reason);
         }
 
@@ -94,6 +96,7 @@ impl Handshake {
                 "the client is build {}, but this server needs build {BUILD}",
                 items[4]
             );
+
             return Outcome::Reject(reason);
         }
 
@@ -149,6 +152,7 @@ impl Handshake {
                  Set cryptopack=Placebo in the client's start.ini",
                 name.escape_ascii()
             );
+
             return Outcome::Reject(reason);
         }
 
@@ -240,10 +244,12 @@ mod tests {
             handshake.handle(&client_version(), 0),
             Outcome::Reply(vec![])
         );
+
         assert_eq!(
             handshake.handle(&queue_check(), 0),
             Outcome::Reply(vec![PyInteger(0), version(0)])
         );
+
         assert_eq!(handshake.expecting(), Expecting::Version);
 
         // Then logs in on the same connection
@@ -251,11 +257,14 @@ mod tests {
             handshake.handle(&client_version(), 0),
             Outcome::Reply(vec![])
         );
+
         assert_eq!(handshake.handle(&vk(), 0), Outcome::Reply(vec![]));
+
         assert_eq!(
             handshake.handle(&placebo(), 0),
             Outcome::Reply(vec![PyString(b"OK CC".to_vec())])
         );
+
         assert_eq!(handshake.expecting(), Expecting::Login);
     }
 
@@ -268,9 +277,11 @@ mod tests {
         if let PyTuple(items) = &mut wrong_build {
             items[4] = PyInteger(3800000);
         }
+
         if let PyTuple(items) = &mut wrong_protocol {
             items[1] = PyInteger(500);
         }
+
         if let PyTuple(items) = &mut not_eve {
             items[0] = PyInteger(1);
         }
@@ -279,11 +290,13 @@ mod tests {
             rejected(Handshake::new().handle(&wrong_build, 0)),
             "the client is build 3800000, but this server needs build 3724492"
         );
+
         assert_eq!(
             rejected(Handshake::new().handle(&wrong_protocol, 0)),
             "the client speaks protocol version 500, but this server needs 496. \
              Use client build 3724492"
         );
+
         assert_eq!(
             rejected(Handshake::new().handle(&not_eve, 0)),
             "the client isn't EVE Online: it sent 1 where EVE sends 170472"

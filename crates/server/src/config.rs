@@ -156,6 +156,7 @@ fn save(path: &Path, settings: &Map<String, Value>) -> Result<(), ConfigError> {
         Ok(text) => text,
         Err(error) => return Err(invalid(path, error)),
     };
+
     text.push('\n');
 
     match write_file(path, &text) {
@@ -295,6 +296,7 @@ mod tests {
         let config: ServerConfig = load(&path).unwrap();
 
         assert_eq!(config, ServerConfig::default());
+
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "{\n  \"address\": \"127.0.0.1\",\n  \"port\": 26000\n}\n"
@@ -311,6 +313,7 @@ mod tests {
 
         assert_eq!(config.port, 26100);
         assert_eq!(config.address, ServerConfig::default().address);
+
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "{\n  \"port\": 26100,\n  \"address\": \"127.0.0.1\"\n}\n"
@@ -380,6 +383,7 @@ mod tests {
             address: IpAddr::from([10, 0, 0, 1]),
             port: 26000,
         };
+
         let args = strings(&["--port", "26100"]);
 
         parse_arguments(&args).unwrap().apply(&mut config);
