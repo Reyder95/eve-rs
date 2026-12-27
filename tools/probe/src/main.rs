@@ -10,9 +10,13 @@ use wire::{FrameBuffer, PyValue};
 
 const USAGE: &str = "Usage:
   probe hello [server address]        connect, send one message, and print what comes back
-  probe handshake [server address]    go through the handshake like the real client, up to the login";
+  probe handshake [server address]    go through the handshake like the real client, up to the login
+  probe login [server address] [account name] [password]
+                                      go through the handshake, then log in";
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:26000";
+const DEFAULT_NAME: &str = "ProbePilot";
+const DEFAULT_PASSWORD: &str = "probe";
 
 /// How long the server can stay quiet before the probe stops waiting for it.
 const QUIET_TIME: Duration = Duration::from_secs(2);
@@ -52,9 +56,20 @@ fn main() {
         None => DEFAULT_ADDRESS.to_string(),
     };
 
+    let name = match args.get(3) {
+        Some(name) => name.clone(),
+        None => DEFAULT_NAME.to_string(),
+    };
+
+    let password = match args.get(4) {
+        Some(password) => password.clone(),
+        None => DEFAULT_PASSWORD.to_string(),
+    };
+
     let result = match scenario {
         "hello" => hello(&address),
         "handshake" => handshake(&address),
+        "login" => login(&address, &name, &password),
         _ => {
             println!("{USAGE}");
             return;
@@ -94,12 +109,72 @@ fn hello(address: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// The same messages the real client sends, in the same order: a queue check first, like the
-/// login screen, then the login itself on the same connection.
 fn handshake(address: &str) -> io::Result<()> {
     let mut stream = TcpStream::connect(address)?;
     println!("Connected to {address}");
 
+    run_handshake(&mut stream)?;
+
+    println!("The handshake reached the login");
+    Ok(())
+}
+
+/// Logs in after the handshake. The real client sends a hash of the password, and how it makes
+/// that hash isn't known yet, so the probe sends the password's own bytes in its place.
+fn login(address: &str, name: &str, password: &str) -> io::Result<()> {
+    let mut stream = TcpStream::connect(address)?;
+    println!("Connected to {address}");
+
+    run_handshake(&mut stream)?;
+
+    let key = |name: &str| PyValue::PyString(name.as_bytes().to_vec());
+
+    let details = vec![
+        (key("boot_version"), PyValue::PyFloat(24.02)),
+        (key("boot_region"), PyValue::PyString(b"ccp".to_vec())),
+        (key("user_sso_token"), PyValue::PyNone),
+        (key("user_password"), PyValue::PyNone),
+        (
+            key("user_password_hash"),
+            PyValue::PyString(password.as_bytes().to_vec()),
+        ),
+        (key("boot_codename"), PyValue::PyString(b"V24.02".to_vec())),
+        (
+            key("user_languageid"),
+            PyValue::PyUnicodeString("EN".to_string()),
+        ),
+        (key("user_affiliateid"), PyValue::PyInteger(0)),
+        (key("macho_version"), PyValue::PyInteger(MACHO_VERSION)),
+        (key("boot_build"), PyValue::PyInteger(BUILD)),
+        (key("user_name"), PyValue::PyUnicodeString(name.to_string())),
+    ];
+
+    let message = PyValue::PyTuple(vec![
+        PyValue::PyString(vec![0; 64]),
+        PyValue::PyDict(details),
+    ]);
+
+    send(&mut stream, &message)?;
+    println!("probe -> server  the login for {name}");
+
+    let replies = read_replies(&mut stream, QUIET_TIME)?;
+
+    for message in &replies.messages {
+        println!("server -> probe  {}", describe(message));
+    }
+
+    if replies.server_hung_up {
+        println!("The server closed the connection. Until step 1.4 it always does after a login");
+    } else {
+        println!("Nothing more from the server, hanging up");
+    }
+
+    Ok(())
+}
+
+/// The same messages the real client sends, in the same order: a queue check first, like the
+/// login screen, then the start of a login on the same connection.
+fn run_handshake(stream: &mut TcpStream) -> io::Result<()> {
     let client_version = PyValue::PyTuple(vec![
         PyValue::PyInteger(BIRTHDAY),
         PyValue::PyInteger(MACHO_VERSION),
@@ -125,18 +200,17 @@ fn handshake(address: &str) -> io::Result<()> {
     let queue_position = Expected::Value(PyValue::PyInteger(0));
     let crypto_accepted = Expected::Value(PyValue::PyString(b"OK CC".to_vec()));
 
-    step(&mut stream, None, &[Expected::Version])?;
-    step(&mut stream, Some(&client_version), &[])?;
+    step(stream, None, &[Expected::Version])?;
+    step(stream, Some(&client_version), &[])?;
     step(
-        &mut stream,
+        stream,
         Some(&queue_check),
         &[queue_position, Expected::Version],
     )?;
-    step(&mut stream, Some(&client_version), &[])?;
-    step(&mut stream, Some(&vk), &[])?;
-    step(&mut stream, Some(&placebo), &[crypto_accepted])?;
+    step(stream, Some(&client_version), &[])?;
+    step(stream, Some(&vk), &[])?;
+    step(stream, Some(&placebo), &[crypto_accepted])?;
 
-    println!("The handshake reached the login");
     Ok(())
 }
 

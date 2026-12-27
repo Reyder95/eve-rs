@@ -1,5 +1,6 @@
 //! The eve-rs server.
 
+mod accounts;
 mod config;
 mod connection;
 mod database;
@@ -11,10 +12,12 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process;
+use std::sync::{Arc, Mutex};
 
 use tokio::net::TcpListener;
 use wire::PyValue;
 
+use crate::accounts::LoggedIn;
 use crate::config::ServerConfig;
 use crate::connection::Connection;
 use crate::handshake::{Handshake, Outcome};
@@ -29,6 +32,12 @@ const LOGGED_CHARACTERS: usize = 300;
 
 /// Shown on the login screen. Stays 0 until players can log in.
 const PLAYERS_ONLINE: i64 = 0;
+
+/// What every connection shares.
+struct Server {
+    config: ServerConfig,
+    database: Mutex<rusqlite::Connection>,
+}
 
 #[tokio::main]
 async fn main() {
@@ -112,6 +121,11 @@ async fn main() {
 
     println!("Listening on {address}");
 
+    let server = Arc::new(Server {
+        config,
+        database: Mutex::new(database),
+    });
+
     let mut number = 0;
 
     loop {
@@ -132,7 +146,7 @@ async fn main() {
         };
 
         println!("Connection {number} from {peer}");
-        tokio::spawn(handle_connection(connection, number));
+        tokio::spawn(handle_connection(connection, number, server.clone()));
         number += 1;
     }
 }
@@ -153,7 +167,7 @@ fn choose_folder(given: &Option<PathBuf>, name: &str, argument: &str) -> PathBuf
 }
 
 /// Returning from here drops the connection, which closes it.
-async fn handle_connection(mut connection: Connection, number: usize) {
+async fn handle_connection(mut connection: Connection, number: usize, server: Arc<Server>) {
     let mut handshake = Handshake::new();
 
     // The server speaks first
@@ -188,12 +202,44 @@ async fn handle_connection(mut connection: Connection, number: usize) {
             }
         };
 
-        println!("Connection {number} received: {}", shown(&value));
+        let outcome = handshake.handle(&value, PLAYERS_ONLINE);
 
-        let replies = match handshake.handle(&value, PLAYERS_ONLINE) {
+        // The login holds the password hash, so it stays out of the log
+        match &outcome {
+            Outcome::LogIn { name, .. } => {
+                println!("Connection {number} received a login for {name}")
+            }
+            _ => println!("Connection {number} received: {}", shown(&value)),
+        }
+
+        let replies = match outcome {
             Outcome::Reply(replies) => replies,
             Outcome::Reject(reason) => {
                 println!("Connection {number} rejected: {reason}");
+                return;
+            }
+            Outcome::LogIn {
+                name,
+                password_hash,
+            } => {
+                match log_in(&server, &name, &password_hash) {
+                    Ok(logged_in) => {
+                        let id = logged_in.account.id;
+                        let name = logged_in.account.name;
+
+                        if logged_in.created {
+                            println!("Connection {number} logged in as {name} (new account {id})");
+                        } else {
+                            println!("Connection {number} logged in as {name} (account {id})");
+                        }
+                    }
+                    Err(reason) => println!("Connection {number} rejected: {reason}"),
+                }
+
+                println!(
+                    "Connection {number} closed by the server: the rest of the login comes in step 1.4"
+                );
+
                 return;
             }
         };
@@ -203,6 +249,20 @@ async fn handle_connection(mut connection: Connection, number: usize) {
                 return;
             }
         }
+    }
+}
+
+/// Checks the login against the database. Only one connection can use the database at a time,
+/// and this is quick, so the others wait for it.
+fn log_in(server: &Server, name: &str, password_hash: &[u8]) -> Result<LoggedIn, String> {
+    let database = match server.database.lock() {
+        Ok(database) => database,
+        Err(_) => return Err("the database is unusable after an earlier failure".to_string()),
+    };
+
+    match accounts::log_in(&database, name, password_hash, &server.config) {
+        Ok(logged_in) => Ok(logged_in),
+        Err(refused) => Err(refused.to_string()),
     }
 }
 

@@ -27,6 +27,10 @@ pub const DATA_FOLDER: &str = "data";
 pub struct ServerConfig {
     pub address: IpAddr,
     pub port: u16,
+    /// Logging in with a name nobody has used yet makes that account.
+    pub auto_create_accounts: bool,
+    /// Turned off, any password works for any account.
+    pub check_passwords: bool,
 }
 
 impl Default for ServerConfig {
@@ -34,6 +38,8 @@ impl Default for ServerConfig {
         ServerConfig {
             address: IpAddr::from([127, 0, 0, 1]),
             port: 26000,
+            auto_create_accounts: true,
+            check_passwords: true,
         }
     }
 }
@@ -307,7 +313,8 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "{\n  \"address\": \"127.0.0.1\",\n  \"port\": 26000\n}\n"
+            "{\n  \"address\": \"127.0.0.1\",\n  \"port\": 26000,\n  \
+             \"autoCreateAccounts\": true,\n  \"checkPasswords\": true\n}\n"
         );
     }
 
@@ -324,7 +331,8 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "{\n  \"port\": 26100,\n  \"address\": \"127.0.0.1\"\n}\n"
+            "{\n  \"port\": 26100,\n  \"address\": \"127.0.0.1\",\n  \
+             \"autoCreateAccounts\": true,\n  \"checkPasswords\": true\n}\n"
         );
     }
 
@@ -332,12 +340,17 @@ mod tests {
     fn a_complete_file_is_left_alone() {
         let path = test_file("complete");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let text = "{\"address\": \"0.0.0.0\", \"port\": 26100}";
+
+        let text = "{\"address\": \"0.0.0.0\", \"port\": 26100, \
+                    \"autoCreateAccounts\": false, \"checkPasswords\": false}";
+
         fs::write(&path, text).unwrap();
 
         let config: ServerConfig = load(&path).unwrap();
 
         assert_eq!(config.address, IpAddr::from([0, 0, 0, 0]));
+        assert!(!config.auto_create_accounts);
+        assert!(!config.check_passwords);
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 
@@ -389,7 +402,7 @@ mod tests {
     fn arguments_win_over_the_file() {
         let mut config = ServerConfig {
             address: IpAddr::from([10, 0, 0, 1]),
-            port: 26000,
+            ..ServerConfig::default()
         };
 
         let args = strings(&["--port", "26100"]);
