@@ -44,6 +44,18 @@ impl fmt::Display for Refused {
     }
 }
 
+impl Refused {
+    /// The code the client shows a dialog for. A database failure is the server's fault, not the
+    /// player's, so it has none: the log has the reason.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Refused::UnknownAccount(_) => Some("LoginAuthFailed"),
+            Refused::WrongPassword(_) => Some("LoginAuthFailed"),
+            Refused::Database(_) => None,
+        }
+    }
+}
+
 /// The account with this name, whatever its case.
 pub fn find(database: &Connection, name: &str) -> rusqlite::Result<Option<Account>> {
     let query = "SELECT id, name, password_hash FROM accounts WHERE name = ?1";

@@ -5,6 +5,11 @@
 //! answers and starts over. "VK" starts a real login: the client asks for "placebo" crypto,
 //! meaning none, and the server says "OK CC". Then the client sends the account name and a hash
 //! of the password, which the connection checks against the database.
+//!
+//! If the account is refused, the server says why and closes. If it's accepted, the server sends
+//! its own details and a "signed function", a bit of Python the client runs. The client answers
+//! with what the function printed, and the server finishes with the session: who the player is,
+//! and the IDs this connection goes by from now on.
 
 use wire::PyValue;
 
@@ -22,6 +27,37 @@ const SHOWN_CHARACTERS: usize = 200;
 
 const LONGEST_ACCOUNT_NAME: usize = 64;
 
+/// The server's node, as the client sees it. Client IDs end in it. The value is EveJS's.
+pub const NODE_ID: i64 = 65450;
+
+/// What the client asks for its password to be sent as: 2 means hashed.
+const PASSWORD_VERSION: i64 = 2;
+
+/// The signed function: Python's marshal format for the code `None`, which does nothing.
+const SIGNED_FUNCTION: &[u8] = b"t\x04\x00\x00\x00None";
+
+/// From CCP's code, as EveJS sends them. The client answers the challenge with its own number,
+/// and nothing checks either.
+const CHALLENGE: &[u8] = b"55087";
+const BOOT_CODENAME: &[u8] = b"V24.02";
+const BOOT_REGION: &[u8] = b"ccp";
+
+/// A player's roles. These are EveJS's base session roles, with no GM roles on top.
+const PLAYER_ROLE: i64 = 0x6000_0000_8000_0000;
+
+/// 30 is a normal player account. 5 is a game session.
+const USER_TYPE: i64 = 30;
+const SESSION_TYPE: i64 = 5;
+const SESSION_INIT_TYPE: i64 = 18;
+
+const COUNTRY_CODE: &[u8] = b"GB";
+const DEFAULT_LANGUAGE: &str = "EN";
+
+/// Where the client sends bug reports. Nothing listens here, so reports never reach CCP. Left
+/// out, the client would use CCP's own address.
+const BUG_REPORT_SERVER: &[u8] = b"http://127.0.0.1:26004/api";
+const IMAGE_SERVER: &[u8] = b"http://127.0.0.1:26001/";
+
 /// The message the handshake is waiting for next.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Expecting {
@@ -29,6 +65,21 @@ pub enum Expecting {
     Command,
     Crypto,
     Login,
+    /// The database's answer, through `accept` or `refuse`. Nothing from the client is expected.
+    Account,
+    FunctionResult,
+    /// The handshake is over.
+    Nothing,
+}
+
+/// Who this connection is, once the account has been accepted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub user_id: i64,
+    pub client_id: i64,
+    pub session_id: i64,
+    /// The client's IP address, as text.
+    pub address: String,
 }
 
 /// What the connection should do after a message.
@@ -44,16 +95,22 @@ pub enum Outcome {
         name: String,
         password_hash: Vec<u8>,
     },
+    /// The handshake is over: send these, and the client is logged in.
+    LoggedIn(Vec<PyValue>),
 }
 
 pub struct Handshake {
     expecting: Expecting,
+    language: String,
+    session: Option<Session>,
 }
 
 impl Handshake {
     pub fn new() -> Handshake {
         Handshake {
             expecting: Expecting::Version,
+            language: DEFAULT_LANGUAGE.to_string(),
+            session: None,
         }
     }
 
@@ -68,7 +125,21 @@ impl Handshake {
             Expecting::Command => self.handle_command(message, players_online),
             Expecting::Crypto => self.handle_crypto(message),
             Expecting::Login => self.handle_login(message),
+            Expecting::Account => unexpected("nothing until the account is checked", message),
+            Expecting::FunctionResult => self.handle_function_result(message),
+            Expecting::Nothing => unexpected("nothing, the handshake is over", message),
         }
+    }
+
+    /// The account is fine: send the server's details and the signed function.
+    pub fn accept(&mut self, session: Session, players_online: i64) -> Vec<PyValue> {
+        self.session = Some(session);
+        self.expecting = Expecting::FunctionResult;
+
+        vec![
+            PyValue::PyInteger(PASSWORD_VERSION),
+            server_handshake(players_online),
+        ]
     }
 
     fn handle_version(&mut self, message: &PyValue) -> Outcome {
@@ -170,7 +241,7 @@ impl Handshake {
     }
 
     /// The login is a tuple: 64 bytes the placebo crypto doesn't use, then a dict of details.
-    fn handle_login(&self, message: &PyValue) -> Outcome {
+    fn handle_login(&mut self, message: &PyValue) -> Outcome {
         let items = match message {
             PyValue::PyTuple(items) => items,
             _ => return unexpected("the login", message),
@@ -205,11 +276,197 @@ impl Handshake {
             }
         };
 
+        // Only used for the session, so a strange one is replaced instead of refused
+        if let Some(PyValue::PyUnicodeString(language)) = dict_get(details, b"user_languageid") {
+            let count = language.chars().count();
+
+            if (2..=8).contains(&count) && language.chars().all(|c| c.is_ascii_alphanumeric()) {
+                self.language = language.clone();
+            }
+        }
+
+        self.expecting = Expecting::Account;
+
         Outcome::LogIn {
             name,
             password_hash,
         }
     }
+
+    /// The client ran the signed function, and sends back what it printed and returned.
+    fn handle_function_result(&mut self, message: &PyValue) -> Outcome {
+        let items = match message {
+            PyValue::PyTuple(items) => items,
+            _ => return unexpected("the signed function's result", message),
+        };
+
+        if items.len() != 3 {
+            return unexpected("the signed function's result", message);
+        }
+
+        let session = match &self.session {
+            Some(session) => session,
+            None => return Outcome::Reject("the account was never accepted".to_string()),
+        };
+
+        let replies = vec![
+            acknowledgement(session, &self.language),
+            session_start(session, &self.language),
+        ];
+
+        self.expecting = Expecting::Nothing;
+        Outcome::LoggedIn(replies)
+    }
+}
+
+/// The account is refused: say why, and the client shows it in a dialog. The connection closes
+/// after this. `code` is one the client knows, such as "LoginAuthFailed".
+pub fn refuse(code: &str) -> Vec<PyValue> {
+    vec![PyValue::PyInteger(PASSWORD_VERSION), transport_closed(code)]
+}
+
+/// The client turns this into a GPSTransportClosed exception and reads the code from it.
+fn transport_closed(code: &str) -> PyValue {
+    let name = "carbon.common.script.net.GPSExceptions.GPSTransportClosed";
+
+    let arguments = PyValue::PyTuple(vec![
+        PyValue::PyString(code.as_bytes().to_vec()),
+        PyValue::PyString(code.as_bytes().to_vec()),
+        PyValue::PyDict(Vec::new()),
+    ]);
+
+    PyValue::PyObjectEx {
+        is_ex2: false,
+        header: Box::new(PyValue::PyTuple(vec![
+            PyValue::PyToken(name.to_string()),
+            arguments,
+        ])),
+        list: Vec::new(),
+        dict: Vec::new(),
+    }
+}
+
+/// The server's details, with the signed function for the client to run.
+fn server_handshake(players_online: i64) -> PyValue {
+    let signed_function = PyValue::PyTuple(vec![
+        PyValue::PyBuffer(SIGNED_FUNCTION.to_vec()),
+        PyValue::PyInteger(0),
+    ]);
+
+    // Settings for the client. Telemetry is left out on purpose: the client only starts it
+    // when its key is here.
+    let config_values = PyValue::PyDict(vec![
+        (
+            key("bugReporting_BugReportServer"),
+            bytes(BUG_REPORT_SERVER),
+        ),
+        (key("imageserverurl"), bytes(IMAGE_SERVER)),
+        (key("defaultPortraitSaveSize"), PyValue::PyInteger(1024)),
+        (key("air_npe_enabled"), PyValue::PyInteger(0)),
+    ]);
+
+    let details = PyValue::PyDict(vec![
+        (key("challenge_responsehash"), bytes(CHALLENGE)),
+        (key("macho_version"), PyValue::PyInteger(MACHO_VERSION)),
+        (key("boot_version"), PyValue::PyFloat(VERSION)),
+        (key("boot_build"), PyValue::PyInteger(BUILD)),
+        (key("boot_codename"), bytes(BOOT_CODENAME)),
+        (key("boot_region"), bytes(BOOT_REGION)),
+        (key("cluster_usercount"), PyValue::PyInteger(players_online)),
+        (key("proxy_nodeid"), PyValue::PyInteger(NODE_ID)),
+        (key("user_logonqueueposition"), PyValue::PyInteger(1)),
+        (key("config_vals"), config_values),
+    ]);
+
+    PyValue::PyTuple(vec![
+        bytes(b""),
+        signed_function,
+        PyValue::PyDict(Vec::new()),
+        details,
+    ])
+}
+
+/// The last handshake message: the client is logged in after this.
+fn acknowledgement(session: &Session, language: &str) -> PyValue {
+    let session_init = PyValue::PyDict(vec![
+        (key("languageID"), bytes(language.as_bytes())),
+        (key("countryCode"), bytes(COUNTRY_CODE)),
+        (key("userid"), PyValue::PyInteger(session.user_id)),
+        (key("maxSessionTime"), PyValue::PyNone),
+        (key("userType"), PyValue::PyInteger(USER_TYPE)),
+        (key("role"), PyValue::PyInteger(PLAYER_ROLE)),
+        (key("address"), bytes(session.address.as_bytes())),
+        (key("inDetention"), PyValue::PyNone),
+    ]);
+
+    PyValue::PyDict(vec![
+        (key("live_updates"), PyValue::PyList(Vec::new())),
+        (key("session_init"), session_init),
+        (key("sessionID"), PyValue::PyInteger(session.session_id)),
+        (key("client_hash"), PyValue::PyNone),
+        (key("access_token"), PyValue::PyNone),
+        (key("computer_hash"), PyValue::PyNone),
+        (key("user_clientid"), PyValue::PyInteger(session.client_id)),
+    ])
+}
+
+/// The session's starting state. The client waits for this before it calls anything.
+fn session_start(session: &Session, language: &str) -> PyValue {
+    let state = PyValue::PyDict(vec![
+        (key("userid"), PyValue::PyInteger(session.user_id)),
+        (key("userType"), PyValue::PyInteger(USER_TYPE)),
+        (key("role"), PyValue::PyInteger(PLAYER_ROLE)),
+        (key("address"), bytes(session.address.as_bytes())),
+        (key("languageID"), bytes(language.as_bytes())),
+        (key("countryCode"), bytes(COUNTRY_CODE)),
+    ]);
+
+    let payload = PyValue::PyTuple(vec![
+        PyValue::PyInteger(session.session_id),
+        PyValue::PyInteger(SESSION_TYPE),
+        state,
+    ]);
+
+    // A machoNet packet: its type, where it's from, where it's going, the user, the payload,
+    // named payload, then eight fields nothing uses yet
+    let mut packet = vec![
+        PyValue::PyInteger(SESSION_INIT_TYPE),
+        machonet_address(1, NODE_ID),
+        machonet_address(2, session.client_id),
+        PyValue::PyInteger(session.user_id),
+        payload,
+        PyValue::PyDict(Vec::new()),
+    ];
+
+    for _ in 0..8 {
+        packet.push(PyValue::PyNone);
+    }
+
+    PyValue::PyObject {
+        name: "carbon.common.script.net.machoNetPacket.SessionInitialStateNotification".to_string(),
+        args: Box::new(PyValue::PyTuple(packet)),
+    }
+}
+
+/// `kind` 1 is a server node, 2 is a client.
+fn machonet_address(kind: i64, id: i64) -> PyValue {
+    PyValue::PyObject {
+        name: "carbon.common.script.net.machoNetPacket.MachoAddress".to_string(),
+        args: Box::new(PyValue::PyTuple(vec![
+            PyValue::PyInteger(kind),
+            PyValue::PyInteger(id),
+            PyValue::PyNone,
+            PyValue::PyNone,
+        ])),
+    }
+}
+
+fn key(name: &str) -> PyValue {
+    PyValue::PyString(name.as_bytes().to_vec())
+}
+
+fn bytes(value: &[u8]) -> PyValue {
+    PyValue::PyString(value.to_vec())
 }
 
 /// The value for a key in a dict whose keys are byte strings, like the login's.
@@ -493,5 +750,252 @@ mod tests {
             rejected(handshake.handle(&PyNone, 0)),
             "expected the login, got None"
         );
+    }
+
+    // The IDs and address from the recording, so the replies can be checked against it
+    fn recorded_session() -> Session {
+        Session {
+            user_id: 505,
+            client_id: 20000065450,
+            session_id: 26971395421240,
+            address: "172.19.0.1".to_string(),
+        }
+    }
+
+    fn function_result() -> PyValue {
+        PyTuple(vec![
+            PyString(b"44596".to_vec()),
+            PyString(Vec::new()),
+            PyNone,
+        ])
+    }
+
+    fn accepted() -> Handshake {
+        let mut handshake = at_the_login();
+        handshake.handle(&login(recorded_details()), 0);
+        handshake.accept(recorded_session(), 0);
+        handshake
+    }
+
+    fn logged_in(outcome: Outcome) -> Vec<PyValue> {
+        match outcome {
+            Outcome::LoggedIn(replies) => replies,
+            other => panic!("expected the login to finish, got {other:?}"),
+        }
+    }
+
+    fn get<'a>(dict: &'a PyValue, name: &str) -> Option<&'a PyValue> {
+        match dict {
+            PyDict(pairs) => dict_get(pairs, name.as_bytes()),
+            _ => panic!("expected a dict, got {dict}"),
+        }
+    }
+
+    #[test]
+    fn the_login_waits_for_the_account_check() {
+        let mut handshake = at_the_login();
+        handshake.handle(&login(recorded_details()), 0);
+
+        assert_eq!(handshake.expecting(), Expecting::Account);
+
+        assert_eq!(
+            rejected(handshake.handle(&PyNone, 0)),
+            "expected nothing until the account is checked, got None"
+        );
+    }
+
+    #[test]
+    fn an_accepted_account_gets_the_server_handshake() {
+        let mut handshake = at_the_login();
+        handshake.handle(&login(recorded_details()), 0);
+
+        let replies = handshake.accept(recorded_session(), 3);
+
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0], PyInteger(2));
+        assert_eq!(handshake.expecting(), Expecting::FunctionResult);
+
+        let items = match &replies[1] {
+            PyTuple(items) => items,
+            other => panic!("expected a tuple, got {other}"),
+        };
+
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[0], PyString(Vec::new()));
+
+        assert_eq!(
+            items[1],
+            PyTuple(vec![
+                PyBuffer(b"t\x04\x00\x00\x00None".to_vec()),
+                PyInteger(0)
+            ])
+        );
+
+        assert_eq!(items[2], PyDict(vec![]));
+        assert_eq!(get(&items[3], "cluster_usercount"), Some(&PyInteger(3)));
+        assert_eq!(get(&items[3], "proxy_nodeid"), Some(&PyInteger(65450)));
+    }
+
+    #[test]
+    fn the_client_never_reports_to_ccp() {
+        let replies = at_the_login().accept(recorded_session(), 0);
+
+        let details = match &replies[1] {
+            PyTuple(items) => &items[3],
+            other => panic!("expected a tuple, got {other}"),
+        };
+
+        let config_values = get(details, "config_vals").unwrap();
+
+        assert_eq!(
+            get(config_values, "bugReporting_BugReportServer"),
+            Some(&PyString(b"http://127.0.0.1:26004/api".to_vec()))
+        );
+
+        assert_eq!(
+            get(config_values, "monolith_honeycomb_public_write_key"),
+            None
+        );
+    }
+
+    #[test]
+    fn the_function_result_finishes_the_login_like_the_recording() {
+        let mut handshake = accepted();
+
+        let replies = logged_in(handshake.handle(&function_result(), 0));
+
+        // The recording's #13, with a player's role and no access token
+        let recorded_acknowledgement = PyDict(vec![
+            (key("live_updates"), PyList(vec![])),
+            (
+                key("session_init"),
+                PyDict(vec![
+                    (key("languageID"), PyString(b"EN".to_vec())),
+                    (key("countryCode"), PyString(b"GB".to_vec())),
+                    (key("userid"), PyInteger(505)),
+                    (key("maxSessionTime"), PyNone),
+                    (key("userType"), PyInteger(30)),
+                    (key("role"), PyInteger(PLAYER_ROLE)),
+                    (key("address"), PyString(b"172.19.0.1".to_vec())),
+                    (key("inDetention"), PyNone),
+                ]),
+            ),
+            (key("sessionID"), PyInteger(26971395421240)),
+            (key("client_hash"), PyNone),
+            (key("access_token"), PyNone),
+            (key("computer_hash"), PyNone),
+            (key("user_clientid"), PyInteger(20000065450)),
+        ]);
+
+        let address = |kind: i64, id: i64| PyObject {
+            name: "carbon.common.script.net.machoNetPacket.MachoAddress".to_string(),
+            args: Box::new(PyTuple(vec![
+                PyInteger(kind),
+                PyInteger(id),
+                PyNone,
+                PyNone,
+            ])),
+        };
+
+        // And #14, with a player's role
+        let recorded_session_start = PyObject {
+            name: "carbon.common.script.net.machoNetPacket.SessionInitialStateNotification"
+                .to_string(),
+            args: Box::new(PyTuple(vec![
+                PyInteger(18),
+                address(1, 65450),
+                address(2, 20000065450),
+                PyInteger(505),
+                PyTuple(vec![
+                    PyInteger(26971395421240),
+                    PyInteger(5),
+                    PyDict(vec![
+                        (key("userid"), PyInteger(505)),
+                        (key("userType"), PyInteger(30)),
+                        (key("role"), PyInteger(PLAYER_ROLE)),
+                        (key("address"), PyString(b"172.19.0.1".to_vec())),
+                        (key("languageID"), PyString(b"EN".to_vec())),
+                        (key("countryCode"), PyString(b"GB".to_vec())),
+                    ]),
+                ]),
+                PyDict(vec![]),
+                PyNone,
+                PyNone,
+                PyNone,
+                PyNone,
+                PyNone,
+                PyNone,
+                PyNone,
+                PyNone,
+            ])),
+        };
+
+        assert_eq!(
+            replies,
+            vec![recorded_acknowledgement, recorded_session_start]
+        );
+        assert_eq!(handshake.expecting(), Expecting::Nothing);
+    }
+
+    #[test]
+    fn the_session_uses_the_clients_language() {
+        let mut details = recorded_details();
+        details[6].1 = PyUnicodeString("DE".to_string());
+
+        let mut handshake = at_the_login();
+        handshake.handle(&login(details), 0);
+        handshake.accept(recorded_session(), 0);
+
+        let replies = logged_in(handshake.handle(&function_result(), 0));
+        let session_init = get(&replies[0], "session_init").unwrap();
+
+        assert_eq!(
+            get(session_init, "languageID"),
+            Some(&PyString(b"DE".to_vec()))
+        );
+    }
+
+    #[test]
+    fn a_refused_account_is_told_why() {
+        let replies = refuse("LoginAuthFailed");
+
+        let closed = PyObjectEx {
+            is_ex2: false,
+            header: Box::new(PyTuple(vec![
+                PyToken("carbon.common.script.net.GPSExceptions.GPSTransportClosed".to_string()),
+                PyTuple(vec![
+                    PyString(b"LoginAuthFailed".to_vec()),
+                    PyString(b"LoginAuthFailed".to_vec()),
+                    PyDict(vec![]),
+                ]),
+            ])),
+            list: vec![],
+            dict: vec![],
+        };
+
+        assert_eq!(replies, vec![PyInteger(2), closed]);
+    }
+
+    #[test]
+    fn anything_after_the_handshake_is_unexpected() {
+        let mut handshake = accepted();
+        handshake.handle(&function_result(), 0);
+
+        assert_eq!(
+            rejected(handshake.handle(&PyNone, 0)),
+            "expected nothing, the handshake is over, got None"
+        );
+    }
+
+    #[test]
+    fn the_replies_can_be_encoded() {
+        let mut handshake = accepted();
+        let mut replies = refuse("LoginAuthFailed");
+        replies.extend(at_the_login().accept(recorded_session(), 0));
+        replies.extend(logged_in(handshake.handle(&function_result(), 0)));
+
+        for reply in &replies {
+            assert_eq!(&wire::decode(&wire::encode(reply)).unwrap(), reply);
+        }
     }
 }

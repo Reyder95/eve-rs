@@ -157,19 +157,94 @@ fn login(address: &str, name: &str, password: &str) -> io::Result<()> {
     send(&mut stream, &message)?;
     println!("probe -> server  the login for {name}");
 
-    let replies = read_replies(&mut stream, QUIET_TIME)?;
+    // 2, then either the server's handshake or the reason the login was refused
+    let values = read_values(&mut stream)?;
+
+    if values.len() != 2 || values[0] != PyValue::PyInteger(2) {
+        return Err(io::Error::other(
+            "expected 2, then the server's handshake or a refusal",
+        ));
+    }
+
+    if let PyValue::PyObjectEx { header, .. } = &values[1] {
+        println!("The login was refused: {header}");
+        return Ok(());
+    }
+
+    // What the real client answers after running the signed function
+    let function_result = PyValue::PyTuple(vec![
+        PyValue::PyString(b"44596".to_vec()),
+        PyValue::PyString(Vec::new()),
+        PyValue::PyNone,
+    ]);
+
+    send(&mut stream, &function_result)?;
+    println!("probe -> server  {function_result}");
+
+    // The acknowledgement with the session, then the session's starting state
+    let values = read_values(&mut stream)?;
+
+    if values.len() != 2 {
+        return Err(io::Error::other(
+            "expected the acknowledgement and the session's start",
+        ));
+    }
+
+    let user_id = match find_in_session(&values[0], b"userid") {
+        Some(user_id) => user_id,
+        None => return Err(io::Error::other("the acknowledgement has no user ID")),
+    };
+
+    println!("Logged in as {name}, user ID {user_id}");
+    Ok(())
+}
+
+/// Reads the server's replies and decodes them. The server hanging up is an error here.
+fn read_values(stream: &mut TcpStream) -> io::Result<Vec<PyValue>> {
+    let replies = read_replies(stream, QUIET_TIME)?;
+    let mut values = Vec::new();
 
     for message in &replies.messages {
         println!("server -> probe  {}", describe(message));
+
+        match wire::decode(message) {
+            Ok(value) => values.push(value),
+            Err(error) => {
+                let reason = format!("the server sent a message that can't be decoded: {error:?}");
+                return Err(io::Error::other(reason));
+            }
+        }
     }
 
-    if replies.server_hung_up {
-        println!("The server closed the connection. Until step 1.4 it always does after a login");
-    } else {
-        println!("Nothing more from the server, hanging up");
+    // A refused login is followed by the server closing, which is what it should do
+    if replies.server_hung_up && values.is_empty() {
+        return Err(io::Error::other("the server closed the connection"));
     }
 
-    Ok(())
+    Ok(values)
+}
+
+/// A value from the acknowledgement's `session_init`.
+fn find_in_session(acknowledgement: &PyValue, key: &[u8]) -> Option<PyValue> {
+    match dict_value(acknowledgement, b"session_init") {
+        Some(session_init) => dict_value(&session_init, key),
+        None => None,
+    }
+}
+
+fn dict_value(dict: &PyValue, key: &[u8]) -> Option<PyValue> {
+    let pairs = match dict {
+        PyValue::PyDict(pairs) => pairs,
+        _ => return None,
+    };
+
+    for (name, value) in pairs {
+        if *name == PyValue::PyString(key.to_vec()) {
+            return Some(value.clone());
+        }
+    }
+
+    None
 }
 
 /// The same messages the real client sends, in the same order: a queue check first, like the
@@ -487,6 +562,24 @@ mod tests {
 
         assert_eq!(expected_text(&expected), "0, then the server's version");
         assert_eq!(expected_text(&[]), "no reply");
+    }
+
+    #[test]
+    fn finds_values_in_the_session() {
+        let key = |name: &str| PyValue::PyString(name.as_bytes().to_vec());
+
+        let acknowledgement = PyValue::PyDict(vec![(
+            key("session_init"),
+            PyValue::PyDict(vec![(key("userid"), PyValue::PyInteger(505))]),
+        )]);
+
+        assert_eq!(
+            find_in_session(&acknowledgement, b"userid"),
+            Some(PyValue::PyInteger(505))
+        );
+
+        assert_eq!(find_in_session(&acknowledgement, b"role"), None);
+        assert_eq!(find_in_session(&PyValue::PyNone, b"userid"), None);
     }
 
     #[test]

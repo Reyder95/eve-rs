@@ -13,14 +13,15 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::net::TcpListener;
 use wire::PyValue;
 
-use crate::accounts::LoggedIn;
+use crate::accounts::{LoggedIn, Refused};
 use crate::config::ServerConfig;
 use crate::connection::Connection;
-use crate::handshake::{Handshake, Outcome};
+use crate::handshake::{Handshake, Outcome, Session};
 
 const USAGE: &str =
     "Usage: server [--config <folder>] [--data <folder>] [--address <ip>] [--port <number>]
@@ -33,10 +34,16 @@ const LOGGED_CHARACTERS: usize = 300;
 /// Shown on the login screen. Stays 0 until players can log in.
 const PLAYERS_ONLINE: i64 = 0;
 
+/// CCP's client IDs count connections in steps of this, plus the node ID.
+const CLIENT_ID_STEP: i64 = 10_000_000_000;
+
 /// What every connection shares.
 struct Server {
     config: ServerConfig,
     database: Mutex<rusqlite::Connection>,
+    /// Connection N gets session ID this + N. It comes from the time the server started, so a
+    /// restarted server doesn't hand out the same IDs again.
+    first_session_id: i64,
 }
 
 #[tokio::main]
@@ -124,6 +131,7 @@ async fn main() {
     let server = Arc::new(Server {
         config,
         database: Mutex::new(database),
+        first_session_id: first_session_id(),
     });
 
     let mut number = 0;
@@ -146,7 +154,7 @@ async fn main() {
         };
 
         println!("Connection {number} from {peer}");
-        tokio::spawn(handle_connection(connection, number, server.clone()));
+        tokio::spawn(handle_connection(connection, number, peer, server.clone()));
         number += 1;
     }
 }
@@ -167,39 +175,53 @@ fn choose_folder(given: &Option<PathBuf>, name: &str, argument: &str) -> PathBuf
 }
 
 /// Returning from here drops the connection, which closes it.
-async fn handle_connection(mut connection: Connection, number: usize, server: Arc<Server>) {
+async fn handle_connection(
+    mut connection: Connection,
+    number: usize,
+    peer: SocketAddr,
+    server: Arc<Server>,
+) {
+    let name = match run_handshake(&mut connection, number, peer, &server).await {
+        Some(name) => name,
+        None => return,
+    };
+
+    println!("Connection {number} is logged in as {name}");
+
+    // The client starts calling services now. Those come in step 1.5, so for now the server
+    // only shows what it was asked, and the client waits
+    loop {
+        let value = match receive(&mut connection, number).await {
+            Some(value) => value,
+            None => return,
+        };
+
+        println!(
+            "Connection {number} sent {}, which waits for step 1.5",
+            shown(&value)
+        );
+    }
+}
+
+/// Runs the handshake, and gives the account's name once the client is logged in.
+async fn run_handshake(
+    connection: &mut Connection,
+    number: usize,
+    peer: SocketAddr,
+    server: &Server,
+) -> Option<String> {
     let mut handshake = Handshake::new();
+    let mut account_name = String::new();
 
     // The server speaks first
-    if !send(&mut connection, number, &handshake::version(PLAYERS_ONLINE)).await {
-        return;
+    if !send(connection, number, &handshake::version(PLAYERS_ONLINE)).await {
+        return None;
     }
 
     loop {
-        let message = match connection.next_message().await {
-            Ok(Some(message)) => message,
-            Ok(None) => {
-                println!("Connection {number} closed");
-                return;
-            }
-            Err(error) => {
-                println!("Connection {number} dropped: {error}");
-                return;
-            }
-        };
-
-        let value = match wire::decode(&message) {
-            Ok(value) => value,
-            Err(error) => {
-                println!(
-                    "Connection {number} rejected: its message couldn't be decoded ({error:?}), \
-                     {} bytes starting {}",
-                    message.len(),
-                    text::hex_start(&message)
-                );
-
-                return;
-            }
+        let value = match receive(connection, number).await {
+            Some(value) => value,
+            None => return None,
         };
 
         let outcome = handshake.handle(&value, PLAYERS_ONLINE);
@@ -216,53 +238,119 @@ async fn handle_connection(mut connection: Connection, number: usize, server: Ar
             Outcome::Reply(replies) => replies,
             Outcome::Reject(reason) => {
                 println!("Connection {number} rejected: {reason}");
-                return;
+                return None;
+            }
+            Outcome::LoggedIn(replies) => {
+                for reply in &replies {
+                    if !send(connection, number, reply).await {
+                        return None;
+                    }
+                }
+
+                return Some(account_name);
             }
             Outcome::LogIn {
                 name,
                 password_hash,
-            } => {
-                match log_in(&server, &name, &password_hash) {
-                    Ok(logged_in) => {
-                        let id = logged_in.account.id;
-                        let name = logged_in.account.name;
+            } => match log_in(server, &name, &password_hash) {
+                Ok(logged_in) => {
+                    let account = logged_in.account;
 
-                        if logged_in.created {
-                            println!("Connection {number} logged in as {name} (new account {id})");
-                        } else {
-                            println!("Connection {number} logged in as {name} (account {id})");
+                    if logged_in.created {
+                        println!(
+                            "Connection {number} is {} (new account {})",
+                            account.name, account.id
+                        );
+                    } else {
+                        println!(
+                            "Connection {number} is {} (account {})",
+                            account.name, account.id
+                        );
+                    }
+
+                    let session = Session {
+                        user_id: account.id,
+                        client_id: (number as i64 + 1) * CLIENT_ID_STEP + handshake::NODE_ID,
+                        session_id: server.first_session_id + number as i64,
+                        address: peer.ip().to_string(),
+                    };
+
+                    account_name = account.name;
+                    handshake.accept(session, PLAYERS_ONLINE)
+                }
+                Err(refused) => {
+                    println!("Connection {number} rejected: {refused}");
+
+                    if let Some(code) = refused.code() {
+                        for reply in &handshake::refuse(code) {
+                            if !send(connection, number, reply).await {
+                                return None;
+                            }
                         }
                     }
-                    Err(reason) => println!("Connection {number} rejected: {reason}"),
+
+                    return None;
                 }
-
-                println!(
-                    "Connection {number} closed by the server: the rest of the login comes in step 1.4"
-                );
-
-                return;
-            }
+            },
         };
 
         for reply in &replies {
-            if !send(&mut connection, number, reply).await {
-                return;
+            if !send(connection, number, reply).await {
+                return None;
             }
+        }
+    }
+}
+
+/// Waits for the next message and decodes it. None means the connection is over, and why has
+/// been logged.
+async fn receive(connection: &mut Connection, number: usize) -> Option<PyValue> {
+    let message = match connection.next_message().await {
+        Ok(Some(message)) => message,
+        Ok(None) => {
+            println!("Connection {number} closed");
+            return None;
+        }
+        Err(error) => {
+            println!("Connection {number} dropped: {error}");
+            return None;
+        }
+    };
+
+    match wire::decode(&message) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            println!(
+                "Connection {number} rejected: its message couldn't be decoded ({error:?}), \
+                 {} bytes starting {}",
+                message.len(),
+                text::hex_start(&message)
+            );
+
+            None
         }
     }
 }
 
 /// Checks the login against the database. Only one connection can use the database at a time,
 /// and this is quick, so the others wait for it.
-fn log_in(server: &Server, name: &str, password_hash: &[u8]) -> Result<LoggedIn, String> {
+fn log_in(server: &Server, name: &str, password_hash: &[u8]) -> Result<LoggedIn, Refused> {
+    // A poisoned lock means a connection panicked while using the database. SQLite rolls back
+    // whatever it was doing, so the database itself is still fine to use
     let database = match server.database.lock() {
         Ok(database) => database,
-        Err(_) => return Err("the database is unusable after an earlier failure".to_string()),
+        Err(poisoned) => poisoned.into_inner(),
     };
 
-    match accounts::log_in(&database, name, password_hash, &server.config) {
-        Ok(logged_in) => Ok(logged_in),
-        Err(refused) => Err(refused.to_string()),
+    accounts::log_in(&database, name, password_hash, &server.config)
+}
+
+/// Milliseconds since 1970, times 100,000, so 100,000 connections fit before the next
+/// millisecond's IDs.
+fn first_session_id() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(time) => time.as_millis() as i64 * 100_000,
+        Err(_) => 0,
     }
 }
 
