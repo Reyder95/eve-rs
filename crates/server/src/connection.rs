@@ -3,9 +3,9 @@
 use std::fmt;
 use std::io;
 
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use wire::{FrameBuffer, FrameError};
+use wire::{FrameBuffer, FrameError, PyValue};
 
 /// How much is read from the socket at a time. It lives inside each connection's task, so it's
 /// kept small. Bigger messages just take a few reads.
@@ -65,12 +65,24 @@ impl Connection {
             self.frames.push(&chunk[..count]);
         }
     }
+
+    /// Encodes the value and sends it as one message.
+    pub async fn send(&mut self, value: &PyValue) -> Result<(), ConnectionError> {
+        let framed = match wire::frame(&wire::encode(value)) {
+            Ok(framed) => framed,
+            Err(error) => return Err(ConnectionError::Frame(error)),
+        };
+
+        match self.socket.write_all(&framed).await {
+            Ok(()) => Ok(()),
+            Err(error) => Err(ConnectionError::Io(error)),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::AsyncWriteExt;
     use tokio::net::TcpListener;
 
     async fn connected() -> (Connection, TcpStream) {
@@ -99,6 +111,20 @@ mod tests {
 
         assert_eq!(first, Some(b"hello".to_vec()));
         assert_eq!(second, Some(b"world".to_vec()));
+    }
+
+    #[tokio::test]
+    async fn sent_values_arrive_encoded_and_framed() {
+        let (mut connection, mut client) = connected().await;
+        let value = PyValue::PyString(b"OK CC".to_vec());
+
+        connection.send(&value).await.unwrap();
+        drop(connection);
+
+        let mut received = Vec::new();
+        client.read_to_end(&mut received).await.unwrap();
+
+        assert_eq!(received, wire::frame(&wire::encode(&value)).unwrap());
     }
 
     #[tokio::test]

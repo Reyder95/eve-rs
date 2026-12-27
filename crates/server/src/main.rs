@@ -2,6 +2,8 @@
 
 mod config;
 mod connection;
+mod handshake;
+mod text;
 
 use std::env;
 use std::io;
@@ -9,9 +11,11 @@ use std::net::SocketAddr;
 use std::process;
 
 use tokio::net::TcpListener;
+use wire::PyValue;
 
 use crate::config::ServerConfig;
 use crate::connection::Connection;
+use crate::handshake::{Handshake, Outcome};
 
 const USAGE: &str = "Usage: server [--config <folder>] [--address <ip>] [--port <number>]
 Settings given here win over config/server.json. The config folder is beside the server
@@ -19,6 +23,9 @@ unless --config says otherwise.";
 
 /// How much of a decoded message goes in the log.
 const LOGGED_CHARACTERS: usize = 300;
+
+/// Shown on the login screen. Stays 0 until players can log in.
+const PLAYERS_ONLINE: i64 = 0;
 
 #[tokio::main]
 async fn main() {
@@ -99,10 +106,18 @@ async fn main() {
     }
 }
 
+/// Returning from here drops the connection, which closes it.
 async fn handle_connection(mut connection: Connection, number: usize) {
+    let mut handshake = Handshake::new();
+
+    // The server speaks first
+    if !send(&mut connection, number, &handshake::version(PLAYERS_ONLINE)).await {
+        return;
+    }
+
     loop {
-        match connection.next_message().await {
-            Ok(Some(message)) => log_message(number, &message),
+        let message = match connection.next_message().await {
+            Ok(Some(message)) => message,
             Ok(None) => {
                 println!("Connection {number} closed");
                 return;
@@ -111,38 +126,53 @@ async fn handle_connection(mut connection: Connection, number: usize) {
                 println!("Connection {number} dropped: {error}");
                 return;
             }
+        };
+
+        let value = match wire::decode(&message) {
+            Ok(value) => value,
+            Err(error) => {
+                println!(
+                    "Connection {number} rejected: its message couldn't be decoded ({error:?}), \
+                     {} bytes starting {}",
+                    message.len(),
+                    text::hex_start(&message)
+                );
+                return;
+            }
+        };
+
+        println!("Connection {number} received: {}", shown(&value));
+
+        let replies = match handshake.handle(&value, PLAYERS_ONLINE) {
+            Outcome::Reply(replies) => replies,
+            Outcome::Reject(reason) => {
+                println!("Connection {number} rejected: {reason}");
+                return;
+            }
+        };
+
+        for reply in &replies {
+            if !send(&mut connection, number, reply).await {
+                return;
+            }
         }
     }
 }
 
-fn log_message(number: usize, message: &[u8]) {
-    let text = match wire::decode(message) {
-        Ok(value) => value.to_string(),
-        Err(error) => format!("can't decode, {error:?}"),
-    };
-
-    println!(
-        "Connection {number} sent {} bytes: {}",
-        message.len(),
-        shorten(&text)
-    );
+/// Sends one value, and says whether the connection is still there.
+async fn send(connection: &mut Connection, number: usize, value: &PyValue) -> bool {
+    match connection.send(value).await {
+        Ok(()) => {
+            println!("Connection {number} replied: {}", shown(value));
+            true
+        }
+        Err(error) => {
+            println!("Connection {number} dropped: {error}");
+            false
+        }
+    }
 }
 
-fn shorten(text: &str) -> String {
-    let length = text.chars().count();
-
-    if length <= LOGGED_CHARACTERS {
-        return text.to_string();
-    }
-
-    let mut start = String::new();
-
-    for character in text.chars().take(LOGGED_CHARACTERS) {
-        start.push(character);
-    }
-
-    format!(
-        "{start}... ({} more characters)",
-        length - LOGGED_CHARACTERS
-    )
+fn shown(value: &PyValue) -> String {
+    text::shorten(&value.to_string(), LOGGED_CHARACTERS)
 }
