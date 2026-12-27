@@ -13,15 +13,39 @@ use tokio::net::TcpListener;
 use crate::config::ServerConfig;
 use crate::connection::Connection;
 
-const USAGE: &str = "Usage: server [--address <ip>] [--port <number>]
-Settings given here win over config/server.json.";
+const USAGE: &str = "Usage: server [--config <folder>] [--address <ip>] [--port <number>]
+Settings given here win over config/server.json. The config folder is beside the server
+unless --config says otherwise.";
 
 /// How much of a decoded message goes in the log.
 const LOGGED_CHARACTERS: usize = 300;
 
 #[tokio::main]
 async fn main() {
-    let mut config: ServerConfig = match config::load(&config::server_file()) {
+    let args: Vec<String> = env::args().skip(1).collect();
+
+    let arguments = match config::parse_arguments(&args) {
+        Ok(arguments) => arguments,
+        Err(error) => {
+            println!("{error}");
+            println!("{USAGE}");
+            process::exit(1);
+        }
+    };
+
+    let folder = match &arguments.config_folder {
+        Some(folder) => folder.clone(),
+        None => match config::default_folder() {
+            Ok(folder) => folder,
+            Err(error) => {
+                println!("Couldn't work out where the server is installed: {error}");
+                println!("Use --config to say where the config folder is.");
+                process::exit(1);
+            }
+        },
+    };
+
+    let mut config: ServerConfig = match config::load(&config::server_file(&folder)) {
         Ok(config) => config,
         Err(error) => {
             println!("{error}");
@@ -29,13 +53,7 @@ async fn main() {
         }
     };
 
-    let args: Vec<String> = env::args().skip(1).collect();
-
-    if let Err(error) = config::apply_arguments(&mut config, &args) {
-        println!("{error}");
-        println!("{USAGE}");
-        process::exit(1);
-    }
+    arguments.apply(&mut config);
 
     let address = SocketAddr::new(config.address, config.port);
 

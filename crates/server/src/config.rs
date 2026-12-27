@@ -1,10 +1,11 @@
 //! Settings people can change without touching the code.
 //!
-//! Each area of the server has its own JSON file in `config/`. A setting comes from, in order:
-//! an argument when the server starts, the file, or the default written here. A missing file
-//! is created, and settings missing from a file are added to it, so the files always show
-//! everything that can be changed.
+//! Each area of the server has its own JSON file in a `config` folder beside the server's exe,
+//! or wherever `--config` points. A setting comes from, in order: an argument when the server
+//! starts, the file, or the default written here. A missing file is created, and settings
+//! missing from a file are added to it, so the files always show everything that can be changed.
 
+use std::env;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -34,8 +35,19 @@ impl Default for ServerConfig {
     }
 }
 
-pub fn server_file() -> PathBuf {
-    Path::new(CONFIG_FOLDER).join("server.json")
+pub fn server_file(folder: &Path) -> PathBuf {
+    folder.join("server.json")
+}
+
+/// The `config` folder beside the server's exe. Going by the exe rather than the folder the
+/// server was started from means a shortcut or the launcher finds the same files.
+pub fn default_folder() -> io::Result<PathBuf> {
+    let exe = env::current_exe()?;
+
+    match exe.parent() {
+        Some(exe_folder) => Ok(exe_folder.join(CONFIG_FOLDER)),
+        None => Ok(PathBuf::from(CONFIG_FOLDER)),
+    }
 }
 
 #[derive(Debug)]
@@ -177,19 +189,44 @@ fn io_error(path: &Path, error: io::Error) -> ConfigError {
     }
 }
 
-/// Arguments win over the file, like `--address 0.0.0.0 --port 26100`.
-pub fn apply_arguments(config: &mut ServerConfig, args: &[String]) -> Result<(), ConfigError> {
+/// What was given when the server started, like `--port 26100`. Each one wins over the files.
+#[derive(Debug, Default, PartialEq)]
+pub struct Arguments {
+    pub config_folder: Option<PathBuf>,
+    pub address: Option<IpAddr>,
+    pub port: Option<u16>,
+}
+
+impl Arguments {
+    pub fn apply(&self, config: &mut ServerConfig) {
+        if let Some(address) = self.address {
+            config.address = address;
+        }
+
+        if let Some(port) = self.port {
+            config.port = port;
+        }
+    }
+}
+
+/// Read before any file, because `--config` decides which files are read.
+pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
+    let mut arguments = Arguments::default();
     let mut index = 0;
 
     while index < args.len() {
         let name = args[index].as_str();
 
         match name {
+            "--config" => {
+                let value = value_after(args, index)?;
+                arguments.config_folder = Some(PathBuf::from(value));
+            }
             "--address" => {
                 let value = value_after(args, index)?;
 
                 match value.parse() {
-                    Ok(address) => config.address = address,
+                    Ok(address) => arguments.address = Some(address),
                     Err(_) => {
                         let message = format!("--address {value} isn't an IP address");
                         return Err(ConfigError::BadArgument(message));
@@ -200,7 +237,7 @@ pub fn apply_arguments(config: &mut ServerConfig, args: &[String]) -> Result<(),
                 let value = value_after(args, index)?;
 
                 match value.parse() {
-                    Ok(port) => config.port = port,
+                    Ok(port) => arguments.port = Some(port),
                     Err(_) => {
                         let message = format!("--port {value} isn't a port number");
                         return Err(ConfigError::BadArgument(message));
@@ -216,7 +253,7 @@ pub fn apply_arguments(config: &mut ServerConfig, args: &[String]) -> Result<(),
         index += 2;
     }
 
-    Ok(())
+    Ok(arguments)
 }
 
 fn value_after(args: &[String], index: usize) -> Result<&str, ConfigError> {
@@ -339,19 +376,55 @@ mod tests {
 
     #[test]
     fn arguments_win_over_the_file() {
-        let mut config = ServerConfig::default();
-        let args = strings(&["--port", "26100", "--address", "0.0.0.0"]);
+        let mut config = ServerConfig {
+            address: IpAddr::from([10, 0, 0, 1]),
+            port: 26000,
+        };
+        let args = strings(&["--port", "26100"]);
 
-        apply_arguments(&mut config, &args).unwrap();
+        parse_arguments(&args).unwrap().apply(&mut config);
 
         assert_eq!(config.port, 26100);
-        assert_eq!(config.address, IpAddr::from([0, 0, 0, 0]));
+        assert_eq!(config.address, IpAddr::from([10, 0, 0, 1]));
+    }
+
+    #[test]
+    fn every_argument_is_read() {
+        let args = strings(&[
+            "--config",
+            "my settings",
+            "--address",
+            "0.0.0.0",
+            "--port",
+            "1",
+        ]);
+
+        let arguments = parse_arguments(&args).unwrap();
+
+        assert_eq!(
+            arguments,
+            Arguments {
+                config_folder: Some(PathBuf::from("my settings")),
+                address: Some(IpAddr::from([0, 0, 0, 0])),
+                port: Some(1),
+            }
+        );
+    }
+
+    #[test]
+    fn the_default_folder_is_beside_the_exe() {
+        let exe = env::current_exe().unwrap();
+
+        let folder = default_folder().unwrap();
+
+        assert_eq!(folder, exe.parent().unwrap().join("config"));
     }
 
     #[test]
     fn bad_arguments_are_errors() {
         let bad = [
             (vec!["--port"], "--port needs a value after it"),
+            (vec!["--config"], "--config needs a value after it"),
             (vec!["--port", "lots"], "--port lots isn't a port number"),
             (
                 vec!["--address", "home"],
@@ -364,12 +437,9 @@ mod tests {
         ];
 
         for (args, expected) in bad {
-            let mut config = ServerConfig::default();
-            let result = apply_arguments(&mut config, &strings(&args));
-
-            match result {
+            match parse_arguments(&strings(&args)) {
                 Err(error) => assert_eq!(error.to_string(), expected),
-                Ok(()) => panic!("{args:?} was accepted"),
+                Ok(arguments) => panic!("{args:?} was accepted as {arguments:?}"),
             }
         }
     }
