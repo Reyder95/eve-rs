@@ -9,17 +9,34 @@ use std::time::Duration;
 use wire::{FrameBuffer, PyValue};
 
 const USAGE: &str = "Usage:
-  probe hello [server address]    connect, send one message, and print what comes back";
+  probe hello [server address]        connect, send one message, and print what comes back
+  probe handshake [server address]    go through the handshake like the real client, up to the login";
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:26000";
 
 /// How long the server can stay quiet before the probe stops waiting for it.
 const QUIET_TIME: Duration = Duration::from_secs(2);
 
+/// How long each handshake step waits for replies. A step that expects none has to wait this
+/// long to be sure, so it's kept short.
+const STEP_QUIET_TIME: Duration = Duration::from_millis(500);
+
+// The real client's values, from a wiretap recording
+const BIRTHDAY: i64 = 170472;
+const MACHO_VERSION: i64 = 496;
+const BUILD: i64 = 3724492;
+
 /// Everything the server sent, and whether it closed the connection itself.
 struct Replies {
     messages: Vec<Vec<u8>>,
     server_hung_up: bool,
+}
+
+/// What a handshake step expects back from the server.
+enum Expected {
+    /// The server's version. The number of players online in it can be anything.
+    Version,
+    Value(PyValue),
 }
 
 fn main() {
@@ -37,6 +54,7 @@ fn main() {
 
     let result = match scenario {
         "hello" => hello(&address),
+        "handshake" => handshake(&address),
         _ => {
             println!("{USAGE}");
             return;
@@ -74,6 +92,145 @@ fn hello(address: &str) -> io::Result<()> {
     }
 
     Ok(())
+}
+
+/// The same messages the real client sends, in the same order: a queue check first, like the
+/// login screen, then the login itself on the same connection.
+fn handshake(address: &str) -> io::Result<()> {
+    let mut stream = TcpStream::connect(address)?;
+    println!("Connected to {address}");
+
+    let client_version = PyValue::PyTuple(vec![
+        PyValue::PyInteger(BIRTHDAY),
+        PyValue::PyInteger(MACHO_VERSION),
+        PyValue::PyInteger(0),
+        PyValue::PyFloat(24.02),
+        PyValue::PyInteger(BUILD),
+        PyValue::PyString(b"V24.02@ccp".to_vec()),
+    ]);
+
+    let queue_check = PyValue::PyTuple(vec![PyValue::PyNone, PyValue::PyString(b"QC".to_vec())]);
+
+    let vk = PyValue::PyTuple(vec![
+        PyValue::PyNone,
+        PyValue::PyString(b"VK".to_vec()),
+        PyValue::PyString(b"57423".to_vec()),
+    ]);
+
+    let placebo = PyValue::PyTuple(vec![
+        PyValue::PyString(b"placebo".to_vec()),
+        PyValue::PyDict(Vec::new()),
+    ]);
+
+    let queue_position = Expected::Value(PyValue::PyInteger(0));
+    let crypto_accepted = Expected::Value(PyValue::PyString(b"OK CC".to_vec()));
+
+    step(&mut stream, None, &[Expected::Version])?;
+    step(&mut stream, Some(&client_version), &[])?;
+    step(
+        &mut stream,
+        Some(&queue_check),
+        &[queue_position, Expected::Version],
+    )?;
+    step(&mut stream, Some(&client_version), &[])?;
+    step(&mut stream, Some(&vk), &[])?;
+    step(&mut stream, Some(&placebo), &[crypto_accepted])?;
+
+    println!("The handshake reached the login");
+    Ok(())
+}
+
+/// Sends a message, if there is one, then checks that the server's replies are the ones expected.
+fn step(
+    stream: &mut TcpStream,
+    message: Option<&PyValue>,
+    expected: &[Expected],
+) -> io::Result<()> {
+    if let Some(message) = message {
+        send(stream, message)?;
+        println!("probe -> server  {message}");
+    }
+
+    let replies = read_replies(stream, STEP_QUIET_TIME)?;
+    let mut values = Vec::new();
+
+    for message in &replies.messages {
+        println!("server -> probe  {}", describe(message));
+
+        match wire::decode(message) {
+            Ok(value) => values.push(value),
+            Err(error) => {
+                let reason = format!("the server sent a message that can't be decoded: {error:?}");
+                return Err(io::Error::other(reason));
+            }
+        }
+    }
+
+    if !all_as_expected(&values, expected) {
+        let mut reason = format!("expected {}", expected_text(expected));
+
+        if replies.server_hung_up {
+            reason.push_str(", but the server closed the connection");
+        }
+
+        return Err(io::Error::other(reason));
+    }
+
+    if replies.server_hung_up {
+        return Err(io::Error::other("the server closed the connection"));
+    }
+
+    Ok(())
+}
+
+fn all_as_expected(values: &[PyValue], expected: &[Expected]) -> bool {
+    if values.len() != expected.len() {
+        return false;
+    }
+
+    for index in 0..values.len() {
+        let value = &values[index];
+
+        let matched = match &expected[index] {
+            Expected::Version => is_server_version(value),
+            Expected::Value(expected_value) => value == expected_value,
+        };
+
+        if !matched {
+            return false;
+        }
+    }
+
+    true
+}
+
+fn is_server_version(value: &PyValue) -> bool {
+    let items = match value {
+        PyValue::PyTuple(items) => items,
+        _ => return false,
+    };
+
+    items.len() == 7
+        && items[0] == PyValue::PyInteger(BIRTHDAY)
+        && items[1] == PyValue::PyInteger(MACHO_VERSION)
+        && items[4] == PyValue::PyInteger(BUILD)
+}
+
+fn expected_text(expected: &[Expected]) -> String {
+    if expected.is_empty() {
+        return "no reply".to_string();
+    }
+
+    let mut parts = Vec::new();
+
+    for item in expected {
+        match item {
+            Expected::Version => parts.push("the server's version".to_string()),
+            Expected::Value(value) => parts.push(value.to_string()),
+        }
+    }
+
+    parts.join(", then ")
 }
 
 fn send(stream: &mut TcpStream, value: &PyValue) -> io::Result<()> {
@@ -211,6 +368,51 @@ mod tests {
 
         assert_eq!(replies.messages, vec![b"one".to_vec()]);
         assert!(!replies.server_hung_up);
+    }
+
+    fn server_version(players_online: i64) -> PyValue {
+        PyValue::PyTuple(vec![
+            PyValue::PyInteger(BIRTHDAY),
+            PyValue::PyInteger(MACHO_VERSION),
+            PyValue::PyInteger(players_online),
+            PyValue::PyFloat(24.02),
+            PyValue::PyInteger(BUILD),
+            PyValue::PyString(b"V24.02@ccp".to_vec()),
+            PyValue::PyNone,
+        ])
+    }
+
+    #[test]
+    fn any_number_of_players_is_a_version() {
+        assert!(is_server_version(&server_version(0)));
+        assert!(is_server_version(&server_version(65)));
+        assert!(!is_server_version(&PyValue::PyInteger(0)));
+    }
+
+    #[test]
+    fn replies_must_match_in_order() {
+        let expected = [Expected::Value(PyValue::PyInteger(0)), Expected::Version];
+
+        assert!(all_as_expected(
+            &[PyValue::PyInteger(0), server_version(3)],
+            &expected
+        ));
+
+        assert!(!all_as_expected(
+            &[server_version(3), PyValue::PyInteger(0)],
+            &expected
+        ));
+
+        assert!(!all_as_expected(&[PyValue::PyInteger(0)], &expected));
+        assert!(all_as_expected(&[], &[]));
+    }
+
+    #[test]
+    fn says_what_it_expected() {
+        let expected = [Expected::Value(PyValue::PyInteger(0)), Expected::Version];
+
+        assert_eq!(expected_text(&expected), "0, then the server's version");
+        assert_eq!(expected_text(&[]), "no reply");
     }
 
     #[test]
