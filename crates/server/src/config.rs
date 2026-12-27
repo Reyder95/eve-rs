@@ -39,7 +39,7 @@ impl Default for ServerConfig {
             address: IpAddr::from([127, 0, 0, 1]),
             port: 26000,
             auto_create_accounts: true,
-            check_passwords: true,
+            check_passwords: false,
         }
     }
 }
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "{\n  \"address\": \"127.0.0.1\",\n  \"port\": 26000,\n  \
-             \"autoCreateAccounts\": true,\n  \"checkPasswords\": true\n}\n"
+             \"autoCreateAccounts\": true,\n  \"checkPasswords\": false\n}\n"
         );
     }
 
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "{\n  \"port\": 26100,\n  \"address\": \"127.0.0.1\",\n  \
-             \"autoCreateAccounts\": true,\n  \"checkPasswords\": true\n}\n"
+             \"autoCreateAccounts\": true,\n  \"checkPasswords\": false\n}\n"
         );
     }
 
@@ -342,7 +342,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
 
         let text = "{\"address\": \"0.0.0.0\", \"port\": 26100, \
-                    \"autoCreateAccounts\": false, \"checkPasswords\": false}";
+                    \"autoCreateAccounts\": false, \"checkPasswords\": true}";
 
         fs::write(&path, text).unwrap();
 
@@ -350,7 +350,7 @@ mod tests {
 
         assert_eq!(config.address, IpAddr::from([0, 0, 0, 0]));
         assert!(!config.auto_create_accounts);
-        assert!(!config.check_passwords);
+        assert!(config.check_passwords);
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 

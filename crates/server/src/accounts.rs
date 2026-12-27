@@ -186,7 +186,12 @@ mod tests {
     #[test]
     fn the_first_password_is_the_one_that_counts() {
         let database = new_database();
-        let config = ServerConfig::default();
+
+        let config = ServerConfig {
+            check_passwords: true,
+            ..ServerConfig::default()
+        };
+
         log_in(&database, "Scarlet", b"first", &config).unwrap();
 
         assert_eq!(
@@ -198,14 +203,9 @@ mod tests {
     }
 
     #[test]
-    fn any_password_works_when_passwords_are_not_checked() {
+    fn any_password_works_by_default() {
         let database = new_database();
-
-        let config = ServerConfig {
-            check_passwords: false,
-            ..ServerConfig::default()
-        };
-
+        let config = ServerConfig::default();
         log_in(&database, "Scarlet", b"first", &config).unwrap();
 
         assert!(log_in(&database, "Scarlet", b"second", &config).is_ok());
