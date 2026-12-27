@@ -20,7 +20,7 @@ Settings given here win over config/server.json.";
 const LOGGED_CHARACTERS: usize = 300;
 
 #[tokio::main]
-async fn main() -> io::Result<()> {
+async fn main() {
     let mut config: ServerConfig = match config::load(&config::server_file()) {
         Ok(config) => config,
         Err(error) => {
@@ -38,7 +38,22 @@ async fn main() -> io::Result<()> {
     }
 
     let address = SocketAddr::new(config.address, config.port);
-    let listener = TcpListener::bind(address).await?;
+
+    let listener = match TcpListener::bind(address).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            if error.kind() == io::ErrorKind::AddrInUse {
+                println!("Couldn't listen on {address}: something else is already using it.");
+                println!(
+                    "Stop the other server, or pick another port in config/server.json or with --port."
+                );
+            } else {
+                println!("Couldn't listen on {address}: {error}");
+            }
+
+            process::exit(1);
+        }
+    };
     println!("Listening on {address}");
 
     let mut number = 0;
