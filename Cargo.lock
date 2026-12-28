@@ -76,6 +76,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "config"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -589,12 +597,11 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
+ "config",
  "http-body-util",
  "hyper",
  "hyper-util",
  "rusqlite",
- "serde",
- "serde_json",
  "tokio",
  "tokio-rustls",
  "wire",

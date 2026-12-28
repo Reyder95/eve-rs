@@ -2,7 +2,6 @@
 
 mod accounts;
 mod clock;
-mod config;
 mod connection;
 mod database;
 mod flags;
@@ -23,12 +22,12 @@ use std::process;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use config::ServerConfig;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use wire::PyValue;
 
 use crate::accounts::{LoggedIn, Refused};
-use crate::config::ServerConfig;
 use crate::connection::Connection;
 use crate::handshake::{Handshake, Outcome, Session};
 use crate::packet::Packet;

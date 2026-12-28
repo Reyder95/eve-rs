@@ -6,9 +6,8 @@
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use config::ServerConfig;
 use rusqlite::{Connection, Row};
-
-use crate::config::ServerConfig;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
