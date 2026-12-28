@@ -1,4 +1,4 @@
-# Builds the programs and makes the zip that players download, in target\zips.
+# Builds the programs and makes the two zips that players pick from, in target\zips.
 #
 #   powershell -ExecutionPolicy Bypass -File release\build.ps1
 
@@ -16,44 +16,71 @@ if ($LASTEXITCODE -ne 0) {
 $versionLine = Select-String -Path "crates\server\Cargo.toml" -Pattern '^version = "(.+)"'
 $version = $versionLine.Matches[0].Groups[1].Value
 
-$name = "eve-rs-native-$version"
 $zips = "$repo\target\zips"
-$folder = "$zips\$name"
-$zip = "$zips\$name.zip"
 
-# Left over from last time
-foreach ($old in $folder, $zip) {
-    if (Test-Path $old) {
-        Remove-Item -Recurse -Force $old
+function New-Zip($name, $files) {
+    $folder = "$zips\$name"
+    $zip = "$zips\$name.zip"
+
+    # Left over from last time
+    foreach ($old in $folder, $zip) {
+        if (Test-Path $old) {
+            Remove-Item -Recurse -Force $old
+        }
     }
+
+    New-Item -ItemType Directory -Force $folder | Out-Null
+
+    foreach ($file in $files) {
+        Copy-Item $file $folder
+    }
+
+    # Notepad opens it on a double click with this name
+    Rename-Item "$folder\LICENSE" "LICENSE.txt"
+
+    # Only the Docker zip has one
+    $compose = "$folder\compose.yaml"
+
+    if (Test-Path $compose) {
+        $text = [IO.File]::ReadAllText($compose)
+        [IO.File]::WriteAllText($compose, $text.Replace("eve-rs:VERSION", "eve-rs:$version"))
+    }
+
+    Compress-Archive -Path $folder -DestinationPath $zip
+    Remove-Item -Recurse -Force $folder
+
+    $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+
+    Write-Host ""
+    Write-Host "Made $zip"
+    Write-Host "SHA-256: $hash"
 }
 
-New-Item -ItemType Directory -Force $folder | Out-Null
-
 # Every file is named here, so settings, certificates and recordings can't end up in a zip
-$files = @(
-    "target\release\server.exe"
+$both = @(
     "target\release\start.exe"
     "target\release\patcher.exe"
     "release\both\Patch.bat"
     "release\both\Start.bat"
-    "release\native\Server.bat"
-    "release\native\README.txt"
     "LICENSE"
 )
 
-foreach ($file in $files) {
-    Copy-Item $file $folder
-}
+$native = @(
+    "target\release\server.exe"
+    "release\native\Server.bat"
+    "release\native\README.txt"
+)
 
-# Notepad opens it on a double click with this name
-Rename-Item "$folder\LICENSE" "LICENSE.txt"
+$docker = @(
+    "release\docker\compose.yaml"
+    "release\docker\Server.bat"
+    "release\docker\Stop.bat"
+    "release\docker\README.txt"
+)
 
-Compress-Archive -Path $folder -DestinationPath $zip
-Remove-Item -Recurse -Force $folder
-
-$hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+New-Zip "eve-rs-native-$version" ($both + $native)
+New-Zip "eve-rs-docker-$version" ($both + $docker)
 
 Write-Host ""
-Write-Host "Made $zip"
-Write-Host "SHA-256: $hash"
+Write-Host "The Docker zip needs its image, which is built with:"
+Write-Host "  docker build -t ghcr.io/reyder95/eve-rs:$version ."

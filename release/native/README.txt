@@ -47,9 +47,9 @@ Settings:
 They're in the config folder, which appears the first time you run the server.
 
 config\server.json
-  checkPasswords       Default: False | Checks the password upon logging in.
-  autoCreateAccounts   Default: True | When a new name is entered, creates a new account.
-  alphaClones          Default: False | Upon new account creation, makes users alpha clones.
+  checkPasswords       Default: false | Checks the password upon logging in.
+  autoCreateAccounts   Default: true | When a new name is entered, creates a new account.
+  alphaClones          Default: false | Upon new account creation, makes users alpha clones.
 
 config\start.json
   clientFolder         Default: "" | The source client Start.bat uses. Automatically filled in via Patch.bat

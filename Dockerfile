@@ -14,6 +14,10 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # The image itself: a small Linux with only the server on it
 FROM debian:trixie-slim
 
+# GitHub shows the image on this repo's page because of the first one
+LABEL org.opencontainers.image.source="https://github.com/Reyder95/eve-rs" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
 RUN useradd --uid 1000 eve && \
     mkdir /config /data && \
     chown eve /config /data
