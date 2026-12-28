@@ -3,7 +3,6 @@
 //! The client reads where to send its web requests, crash reports and game file requests from
 //! what it's started with, so all of it is set here.
 
-use std::fs::{self, File};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -85,40 +84,19 @@ fn game_files_folder(client_folder: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// Starts the client with no console window, its output going to the file at `log` instead.
-/// Closing a console window closes the client too.
+/// Starts the client with no console window. Closing a console window closes the client too.
 ///
-/// The client opens a console of its own unless it's told `/noconsole`.
-pub fn hide_console(command: &mut Command, log: &Path) -> Result<(), String> {
-    let folder = match log.parent() {
-        Some(folder) => folder,
-        None => return Err(format!("{} isn't in a folder", log.display())),
-    };
-
-    if let Err(error) = fs::create_dir_all(folder) {
-        return Err(format!("couldn't make {}: {error}", folder.display()));
-    }
-
-    let output = match File::create(log) {
-        Ok(output) => output,
-        Err(error) => return Err(format!("couldn't make {}: {error}", log.display())),
-    };
-
-    let errors = match output.try_clone() {
-        Ok(errors) => errors,
-        Err(error) => return Err(format!("couldn't share {}: {error}", log.display())),
-    };
-
+/// The client opens a console of its own unless it's told `/noconsole`, and then writes nothing
+/// to its output, so that goes nowhere.
+pub fn hide_console(command: &mut Command) {
     command.arg("/noconsole");
     command.stdin(Stdio::null());
-    command.stdout(output);
-    command.stderr(errors);
+    command.stdout(Stdio::null());
+    command.stderr(Stdio::null());
 
     // Windows' own switch for a console that's never shown, in case one is made for it anyway
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
-
-    Ok(())
 }
 
 /// Starts the client. It carries on by itself, so this returns as soon as it's running.
@@ -235,16 +213,11 @@ mod tests {
     }
 
     #[test]
-    fn a_hidden_client_writes_to_its_log() {
-        let client = pretend_client("log");
+    fn a_hidden_client_is_told_not_to_open_a_console() {
+        let client = pretend_client("hidden");
         let mut command = command(&client, &this_computer()).unwrap();
 
-        let log = client.parent().unwrap().join("logs").join("client-1.log");
-        let _ = fs::remove_file(&log);
-
-        hide_console(&mut command, &log).unwrap();
-
-        assert!(log.is_file());
+        hide_console(&mut command);
 
         let args: Vec<&OsStr> = command.get_args().collect();
         assert!(args.contains(&OsStr::new("/noconsole")), "{args:?}");

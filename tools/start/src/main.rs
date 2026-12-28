@@ -18,9 +18,6 @@ Checks the client, waits for the server, then starts the client and closes.
 /// How long to wait for the server to be up, so it can be started at the same time.
 const SERVER_WAIT: Duration = Duration::from_secs(30);
 
-/// Where each client's output goes, beside the exe.
-const LOGS_FOLDER: &str = "logs";
-
 /// The gap between starting one client and the next, so they don't all load at once.
 const BETWEEN_CLIENTS: Duration = Duration::from_secs(2);
 
@@ -127,11 +124,6 @@ fn start_clients(options: &Options) -> Result<(), String> {
         proxy_port: server_config.proxy_port,
     };
 
-    let logs_folder = match config::beside_exe(LOGS_FOLDER) {
-        Ok(folder) => folder,
-        Err(error) => return Err(format!("couldn't find the logs folder: {error}")),
-    };
-
     let mut children = Vec::new();
 
     for number in 1..=options.clients {
@@ -143,8 +135,7 @@ fn start_clients(options: &Options) -> Result<(), String> {
 
         // With --wait the client's console is kept, to watch what it prints
         if !options.wait {
-            let log = logs_folder.join(format!("client-{number}.log"));
-            start::hide_console(&mut command, &log)?;
+            start::hide_console(&mut command);
         }
 
         let child = start::start(command)?;
