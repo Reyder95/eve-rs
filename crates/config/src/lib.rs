@@ -249,12 +249,17 @@ fn io_error(path: &Path, error: io::Error) -> ConfigError {
 pub struct Arguments {
     pub config_folder: Option<PathBuf>,
     pub data_folder: Option<PathBuf>,
+    pub certificates_folder: Option<PathBuf>,
     pub address: Option<IpAddr>,
     pub port: Option<u16>,
 }
 
 impl Arguments {
     pub fn apply(&self, config: &mut ServerConfig) {
+        if let Some(folder) = &self.certificates_folder {
+            config.certificates_folder = folder.clone();
+        }
+
         if let Some(address) = self.address {
             config.address = address;
         }
@@ -281,6 +286,10 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
             "--data" => {
                 let value = value_after(args, index)?;
                 arguments.data_folder = Some(PathBuf::from(value));
+            }
+            "--certificates" => {
+                let value = value_after(args, index)?;
+                arguments.certificates_folder = Some(PathBuf::from(value));
             }
             "--address" => {
                 let value = value_after(args, index)?;
@@ -487,11 +496,12 @@ mod tests {
             ..ServerConfig::default()
         };
 
-        let args = strings(&["--port", "26100"]);
+        let args = strings(&["--port", "26100", "--certificates", "/certificates"]);
 
         parse_arguments(&args).unwrap().apply(&mut config);
 
         assert_eq!(config.port, 26100);
+        assert_eq!(config.certificates_folder, PathBuf::from("/certificates"));
         assert_eq!(config.address, IpAddr::from([10, 0, 0, 1]));
     }
 
@@ -502,6 +512,8 @@ mod tests {
             "my settings",
             "--data",
             "my saves",
+            "--certificates",
+            "my certificates",
             "--address",
             "0.0.0.0",
             "--port",
@@ -515,6 +527,7 @@ mod tests {
             Arguments {
                 config_folder: Some(PathBuf::from("my settings")),
                 data_folder: Some(PathBuf::from("my saves")),
+                certificates_folder: Some(PathBuf::from("my certificates")),
                 address: Some(IpAddr::from([0, 0, 0, 0])),
                 port: Some(1),
             }

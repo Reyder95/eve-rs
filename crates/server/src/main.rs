@@ -33,8 +33,8 @@ use crate::handshake::{Handshake, Outcome, Session};
 use crate::packet::Packet;
 use crate::services::{Answer, Caller};
 
-const USAGE: &str =
-    "Usage: server [--config <folder>] [--data <folder>] [--address <ip>] [--port <number>]
+const USAGE: &str = "Usage: server [--config <folder>] [--data <folder>] [--certificates <folder>]
+              [--address <ip>] [--port <number>]
 Settings given here win over config/server.json. The config and data folders are beside the
 server unless --config or --data say otherwise.";
 
