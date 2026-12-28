@@ -19,7 +19,7 @@ mod tests {
 
     #[test]
     fn the_clock_is_past_the_recording() {
-        // What EveJS's GetTime gave in the recording, a few days before this was written
+        // GetTime's answer in the recording, a few days before this was written
         let recorded = 134425666296450000;
 
         assert!(now() > recorded);

@@ -27,7 +27,7 @@ const ANY_ADDRESS: i64 = 8;
 const SHOWN_CHARACTERS: usize = 200;
 
 /// What each server along the way adds to a ping. A proxy passes it to a server and back again,
-/// and this server is both, so it adds all six. The names are EveJS's.
+/// and this server is both, so it adds all six. The names are the ones in the recording.
 const PING_STAGES: [&str; 6] = [
     "proxy::handle_message",
     "proxy::writing",

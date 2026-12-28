@@ -6,9 +6,9 @@ use crate::clock;
 use crate::packet::Call;
 use crate::services::Answer;
 
-/// Every service the client may call, as EveJS lists them. Most can be called from anywhere. The
-/// rest live with something in the session, such as the station the player is docked in, and
-/// the client sends those calls to the node that has it.
+/// Every service the client may call, as the recording lists them. Most can be called from
+/// anywhere. The rest live with something in the session, such as the station the player is
+/// docked in, and the client sends those calls to the node that has it.
 const SERVICES: &[(&str, Option<&str>)] = &[
     ("machoNet", None),
     ("config", None),

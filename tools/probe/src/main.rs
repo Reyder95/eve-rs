@@ -3,9 +3,16 @@
 use std::env;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
+use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{WebPkiSupportedAlgorithms, aws_lc_rs};
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use wire::{FrameBuffer, PyValue};
 
 const USAGE: &str = "Usage:
@@ -16,11 +23,19 @@ const USAGE: &str = "Usage:
   probe calls [server address] [account name] [password]
                                       log in, then call services and ping like the real client
   probe proxy [proxy address]         check the proxy lets nothing leave this computer
-  probe images [images address]       ask for a portrait";
+  probe images [images address]       ask for a portrait
+  probe flags <certificate> [flags address]
+                                      ask for feature flags over TLS, accepting only the
+                                      certificate in the file given, such as
+                                      gateway-dns-cert.pem";
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:26000";
 const DEFAULT_PROXY_ADDRESS: &str = "127.0.0.1:26002";
 const DEFAULT_IMAGES_ADDRESS: &str = "127.0.0.1:26001";
+const DEFAULT_FLAGS_ADDRESS: &str = "127.0.0.1:443";
+
+/// The name the patched client asks the flags server for, which its certificate has to match.
+const FLAGS_SERVER_NAME: &str = "localhost";
 const DEFAULT_NAME: &str = "ProbePilot";
 const DEFAULT_PASSWORD: &str = "probe";
 
@@ -98,6 +113,22 @@ fn main() {
             };
 
             images(&images_address)
+        }
+        "flags" => {
+            let certificate = match args.get(2) {
+                Some(certificate) => PathBuf::from(certificate),
+                None => {
+                    println!("{USAGE}");
+                    return;
+                }
+            };
+
+            let flags_address = match args.get(3) {
+                Some(address) => address.clone(),
+                None => DEFAULT_FLAGS_ADDRESS.to_string(),
+            };
+
+            flags(&certificate, &flags_address)
         }
         _ => {
             println!("{USAGE}");
@@ -231,7 +262,7 @@ fn proxy(address: &str) -> io::Result<()> {
         ),
     ];
 
-    if !all_as_answered(address, &requests)? {
+    if !all_as_answered(&requests, &|request| status_line(address, request))? {
         return Err(io::Error::other("the proxy didn't answer as expected"));
     }
 
@@ -246,7 +277,7 @@ fn images(address: &str) -> io::Result<()> {
         "HTTP/1.1 404 Not Found",
     )];
 
-    if !all_as_answered(address, &requests)? {
+    if !all_as_answered(&requests, &|request| status_line(address, request))? {
         let reason = "the images server didn't answer as expected";
         return Err(io::Error::other(reason));
     }
@@ -255,8 +286,159 @@ fn images(address: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Sends each request and prints its answer. Says whether every answer was the one expected.
-fn all_as_answered(address: &str, requests: &[(&str, &str)]) -> io::Result<bool> {
+/// Asks for feature flags the way the patched client does, over TLS to "localhost". The server
+/// has to show exactly the certificate in the file.
+fn flags(certificate: &Path, address: &str) -> io::Result<()> {
+    let config = match tls_config(certificate) {
+        Ok(config) => config,
+        Err(reason) => return Err(io::Error::other(reason)),
+    };
+
+    let requests = [
+        (
+            "GET /msdk/evalx/contexts/eyJraW5kIjoidXNlciJ9 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            "HTTP/1.1 200 OK",
+        ),
+        (
+            "GET /meval/eyJraW5k HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n",
+            "HTTP/1.1 200 OK",
+        ),
+        (
+            "POST /mobile/events/bulk HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n[]",
+            "HTTP/1.1 202 Accepted",
+        ),
+        (
+            "GET /something-else HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            "HTTP/1.1 404 Not Found",
+        ),
+    ];
+
+    let ask = |request: &str| tls_status_line(&config, address, request);
+
+    if !all_as_answered(&requests, &ask)? {
+        let reason = "the feature flags server didn't answer as expected";
+        return Err(io::Error::other(reason));
+    }
+
+    println!("The feature flags server answered over TLS, with the certificate in the file");
+    Ok(())
+}
+
+/// A TLS setup that accepts only the certificate in the file.
+fn tls_config(certificate: &Path) -> Result<Arc<ClientConfig>, String> {
+    let expected = match CertificateDer::from_pem_file(certificate) {
+        Ok(expected) => expected,
+        Err(error) => return Err(format!("couldn't read {}: {error}", certificate.display())),
+    };
+
+    let provider = aws_lc_rs::default_provider();
+
+    let pinned = PinnedCertificate {
+        expected,
+        algorithms: provider.signature_verification_algorithms,
+    };
+
+    let with_provider = ClientConfig::builder_with_provider(Arc::new(provider));
+
+    let builder = match with_provider.with_safe_default_protocol_versions() {
+        Ok(builder) => builder,
+        Err(error) => return Err(format!("couldn't set up TLS: {error}")),
+    };
+
+    let config = builder
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(pinned))
+        .with_no_client_auth();
+
+    Ok(Arc::new(config))
+}
+
+/// Accepts a server only if it shows this exact certificate and holds its key.
+///
+/// The usual check would follow the certificate up to whoever signed it. The client can do that,
+/// but rustls can't: the certificate authority limits which names it signs for, in a way rustls
+/// always refuses.
+#[derive(Debug)]
+struct PinnedCertificate {
+    expected: CertificateDer<'static>,
+    algorithms: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for PinnedCertificate {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        if end_entity.as_ref() != self.expected.as_ref() {
+            let reason = "the server's certificate isn't the one in the file".to_string();
+            return Err(rustls::Error::General(reason));
+        }
+
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, certificate, signature, &self.algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, certificate, signature, &self.algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algorithms.supported_schemes()
+    }
+}
+
+/// Like `status_line`, over TLS.
+fn tls_status_line(config: &Arc<ClientConfig>, address: &str, request: &str) -> io::Result<String> {
+    let name = match ServerName::try_from(FLAGS_SERVER_NAME) {
+        Ok(name) => name,
+        Err(error) => return Err(io::Error::other(error)),
+    };
+
+    let connection = match ClientConnection::new(config.clone(), name) {
+        Ok(connection) => connection,
+        Err(error) => return Err(io::Error::other(format!("couldn't start TLS: {error}"))),
+    };
+
+    let socket = TcpStream::connect(address)?;
+    socket.set_read_timeout(Some(QUIET_TIME))?;
+
+    // TLS is set up during the first write, so a wrong certificate fails here
+    let mut stream = StreamOwned::new(connection, socket);
+    stream.write_all(request.as_bytes())?;
+
+    let mut answer = [0_u8; 1024];
+    let count = stream.read(&mut answer)?;
+    let text = String::from_utf8_lossy(&answer[..count]).to_string();
+
+    match text.split_once("\r\n") {
+        Some((first_line, _)) => Ok(first_line.to_string()),
+        None => Ok(text),
+    }
+}
+
+/// Sends each request with `ask` and prints its answer. Says whether every answer was the one
+/// expected.
+fn all_as_answered(
+    requests: &[(&str, &str)],
+    ask: &dyn Fn(&str) -> io::Result<String>,
+) -> io::Result<bool> {
     let mut all_right = true;
 
     for (request, expected) in requests {
@@ -265,7 +447,7 @@ fn all_as_answered(address: &str, requests: &[(&str, &str)]) -> io::Result<bool>
             None => request,
         };
 
-        let answer = status_line(address, request)?;
+        let answer = ask(request)?;
 
         if answer == *expected {
             println!("{first_line}  ->  {answer}");

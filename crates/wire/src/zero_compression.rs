@@ -36,7 +36,7 @@ pub fn decompress(packed: &[u8], length: usize) -> Vec<u8> {
     out
 }
 
-/// Compresses bytes the same way EveJS does.
+/// Compresses bytes the way the client expects them.
 pub fn compress(data: &[u8]) -> Vec<u8> {
     let mut position = 0;
     let mut out = Vec::new();
@@ -92,7 +92,7 @@ pub fn compress(data: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// (data, compressed), from EveJS's compressor.
+    /// (data, compressed), known-good pairs.
     const EXAMPLES: [(&[u8], &[u8]); 10] = [
         (&[], &[]),
         (&[5], &[0x07, 0x05]),
@@ -124,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn compresses_like_evejs() {
+    fn compresses_into_known_good_bytes() {
         for (data, compressed) in EXAMPLES {
             assert_eq!(compress(data), compressed, "compressing {data:02x?}");
         }

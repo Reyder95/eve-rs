@@ -27,7 +27,8 @@ const SHOWN_CHARACTERS: usize = 200;
 
 const LONGEST_ACCOUNT_NAME: usize = 64;
 
-/// The server's node, as the client sees it. Client IDs end in it. The value is EveJS's.
+/// The server's node, as the client sees it. Client IDs end in it. The client accepts any
+/// number, and this one matches the recording.
 pub const NODE_ID: i64 = 65450;
 
 /// What the client asks for its password to be sent as: 2 means hashed.
@@ -36,13 +37,13 @@ const PASSWORD_VERSION: i64 = 2;
 /// The signed function: Python's marshal format for the code `None`, which does nothing.
 const SIGNED_FUNCTION: &[u8] = b"t\x04\x00\x00\x00None";
 
-/// From CCP's code, as EveJS sends them. The client answers the challenge with its own number,
-/// and nothing checks either.
+/// From CCP's code, as the recording has them. The client answers the challenge with its own
+/// number, and nothing checks either.
 const CHALLENGE: &[u8] = b"55087";
 const BOOT_CODENAME: &[u8] = b"V24.02";
 const BOOT_REGION: &[u8] = b"ccp";
 
-/// A player's roles. These are EveJS's base session roles, with no GM roles on top.
+/// A player's roles: the base roles every session has, with no GM roles on top.
 const PLAYER_ROLE: i64 = 0x6000_0000_8000_0000;
 
 /// 30 is a normal player account. 5 is a game session.
@@ -512,7 +513,7 @@ mod tests {
     use super::*;
     use wire::PyValue::*;
 
-    // What the real client sent, from a wiretap recording of EveJS
+    // What the real client sent, from a wiretap recording
 
     fn client_version() -> PyValue {
         PyTuple(vec![
@@ -588,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn the_version_matches_what_evejs_sent() {
+    fn the_version_matches_the_recording() {
         let recorded = PyTuple(vec![
             PyInteger(170472),
             PyInteger(496),

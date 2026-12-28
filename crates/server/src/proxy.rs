@@ -35,6 +35,8 @@ pub enum Decision {
     MissingResource,
     /// For this server's pictures, which the proxy answers itself.
     Picture,
+    /// A crash report, which the client patch sends here instead of to Sentry. Thrown away.
+    CrashReport,
     /// Bound for somewhere other than this computer.
     Blocked,
     /// Meant for this server, which has nothing there.
@@ -75,6 +77,11 @@ async fn answer(
 
     let (status, text) = match decision {
         Decision::Picture => return Ok(images::picture(uri.path())),
+        Decision::CrashReport => {
+            let path = uri.path();
+            println!("Proxy: {method} {path} is a crash report, thrown away");
+            (StatusCode::OK, "{}")
+        }
         Decision::Gateway => {
             println!("Proxy: {method} {uri} is for the gateway, which comes in step 1.6d");
 
@@ -92,8 +99,8 @@ async fn answer(
         Decision::Blocked => {
             println!("Proxy: {method} {uri} blocked");
 
-            // A plain request gets an empty answer instead, which EveJS found the client
-            // takes more calmly
+            // A plain request gets an empty answer instead, which the client takes more
+            // calmly than an error
             if *method == Method::CONNECT {
                 let text = "Blocked: nothing leaves this computer";
                 (StatusCode::FORBIDDEN, text)
@@ -141,7 +148,25 @@ pub fn decide(method: &Method, uri: &Uri, image_port: u16) -> Decision {
         return Decision::MissingResource;
     }
 
+    if is_crash_report(uri.path()) {
+        return Decision::CrashReport;
+    }
+
     Decision::NotFound
+}
+
+/// Sentry's addresses for crash reports: "/api/", a project number, then the kind of report.
+fn is_crash_report(path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+
+    if parts.len() != 3 || parts[0] != "api" {
+        return false;
+    }
+
+    let project_is_a_number = !parts[1].is_empty() && parts[1].chars().all(|c| c.is_ascii_digit());
+    let kind = parts[2];
+
+    project_is_a_number && (kind == "minidump" || kind == "store" || kind == "envelope")
 }
 
 fn is_this_computer(host: &str) -> bool {
@@ -218,11 +243,29 @@ mod tests {
     #[test]
     fn anything_else_for_this_server_is_not_found() {
         assert_eq!(decided(Method::GET, "/"), Decision::NotFound);
-        assert_eq!(decided(Method::POST, "/api/1/store"), Decision::NotFound);
+        assert_eq!(decided(Method::POST, "/api/1/settings"), Decision::NotFound);
+        assert_eq!(decided(Method::POST, "/api/one/store"), Decision::NotFound);
 
         assert_eq!(
             decided(Method::GET, "http://127.0.0.1:26005/"),
             Decision::NotFound
+        );
+    }
+
+    #[test]
+    fn crash_reports_are_thrown_away_here() {
+        // Where the client patch sends its crash dumps
+        let minidump = "/api/1/minidump/?offline=000000000000000000000000000000000000";
+        assert_eq!(decided(Method::POST, minidump), Decision::CrashReport);
+
+        assert_eq!(
+            decided(Method::POST, "http://127.0.0.1:26002/api/1434648/envelope/"),
+            Decision::CrashReport
+        );
+
+        assert_eq!(
+            decided(Method::POST, "https://sentry.io/api/1434648/store/"),
+            Decision::Blocked
         );
     }
 

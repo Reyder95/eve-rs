@@ -584,8 +584,8 @@ mod tests {
     fn decodes_a_rowset_that_shares_its_descriptor() {
         use PyValue::*;
 
-        // From EveJS: a CRowset of two rows. The descriptor is written once with the save flag
-        // (0x62), and each row refers back to it with 1b 01.
+        // Known-good bytes: a CRowset of two rows. The descriptor is written once with the save
+        // flag (0x62), and each row refers back to it with 1b 01.
         let bytes = [
             0x7e, 0x01, 0x00, 0x00, 0x00, 0x23, 0x2c, 0x25, 0x02, 0x28, 0x63, 0x61, 0x72, 0x62,
             0x6f, 0x6e, 0x2e, 0x63, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x2e, 0x73, 0x63, 0x72, 0x69,
@@ -774,7 +774,7 @@ mod tests {
     fn decodes_a_sub_stream() {
         use PyValue::*;
 
-        // From EveJS: a sub-stream holding (5, None)
+        // Known-good bytes: a sub-stream holding (5, None)
         let bytes = [
             0x7e, 0x00, 0x00, 0x00, 0x00, 0x2b, 0x09, 0x7e, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x06,
             0x05, 0x01,
@@ -790,8 +790,8 @@ mod tests {
     fn a_sub_stream_has_its_own_shared_objects() {
         use PyValue::*;
 
-        // From EveJS: a row, then a sub-stream of two rows. The sub-stream writes the descriptor
-        // again and shares it with its own table, since it can't see the outer one.
+        // Known-good bytes: a row, then a sub-stream of two rows. The sub-stream writes the
+        // descriptor again and shares it with its own table, since it can't see the outer one.
         let bytes = [
             0x7e, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75,
             0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70,
@@ -885,7 +885,7 @@ mod tests {
             (&[1, 0x05], 5),
             (&[1, 0xff], -1),
             (&[2, 0x10, 0x27], 10_000),
-            // From EveJS
+            // Known-good bytes
             (&[3, 0x01, 0x00, 0x80], -8_388_607),
             (&[8, 0, 0, 0, 0, 0, 0, 0, 0x80], i64::MIN),
         ];
@@ -904,7 +904,7 @@ mod tests {
     fn a_flagged_var_integer_can_be_referenced() {
         use PyValue::*;
 
-        // From EveJS: (10000 saved, reference to it)
+        // Known-good bytes: (10000 saved, reference to it)
         let bytes = [
             0x7e, 1, 0, 0, 0, 0x2c, 0x6f, 2, 0x10, 0x27, 0x1b, 1, 1, 0, 0, 0,
         ];

@@ -35,6 +35,12 @@ pub struct ServerConfig {
     pub proxy_port: u16,
     /// Portraits, logos and icons.
     pub image_port: u16,
+    /// Where the client asks which of CCP's features are switched on. It's HTTPS, so it needs
+    /// `certificates_folder`.
+    pub feature_flags_port: u16,
+    /// The certificates made when the client was set up, which it already trusts. Empty means
+    /// none, and the HTTPS side servers don't start.
+    pub certificates_folder: PathBuf,
 }
 
 impl Default for ServerConfig {
@@ -46,6 +52,8 @@ impl Default for ServerConfig {
             check_passwords: false,
             proxy_port: 26002,
             image_port: 26001,
+            feature_flags_port: 443,
+            certificates_folder: PathBuf::new(),
         }
     }
 }
@@ -321,7 +329,8 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             "{\n  \"address\": \"127.0.0.1\",\n  \"port\": 26000,\n  \
              \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
-             \"proxyPort\": 26002,\n  \"imagePort\": 26001\n}\n"
+             \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
+             \"featureFlagsPort\": 443,\n  \"certificatesFolder\": \"\"\n}\n"
         );
     }
 
@@ -340,7 +349,8 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             "{\n  \"port\": 26100,\n  \"address\": \"127.0.0.1\",\n  \
              \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
-             \"proxyPort\": 26002,\n  \"imagePort\": 26001\n}\n"
+             \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
+             \"featureFlagsPort\": 443,\n  \"certificatesFolder\": \"\"\n}\n"
         );
     }
 
@@ -351,7 +361,8 @@ mod tests {
 
         let text = "{\"address\": \"0.0.0.0\", \"port\": 26100, \
                     \"autoCreateAccounts\": false, \"checkPasswords\": true, \
-                    \"proxyPort\": 26102, \"imagePort\": 26101}";
+                    \"proxyPort\": 26102, \"imagePort\": 26101, \
+                    \"featureFlagsPort\": 26443, \"certificatesFolder\": \"C:/certs\"}";
 
         fs::write(&path, text).unwrap();
 
@@ -362,6 +373,8 @@ mod tests {
         assert!(config.check_passwords);
         assert_eq!(config.proxy_port, 26102);
         assert_eq!(config.image_port, 26101);
+        assert_eq!(config.feature_flags_port, 26443);
+        assert_eq!(config.certificates_folder, PathBuf::from("C:/certs"));
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 
