@@ -120,11 +120,14 @@ fn start_clients(options: &Options) -> Result<Vec<Started>, String> {
         Err(error) => return Err(error.to_string()),
     };
 
-    if server_config.certificates_folder.as_os_str().is_empty() {
-        let reason = "certificatesFolder isn't set in config/server.json, so the server's \
-                      feature flags and gateway are off. Set it, then start the server again";
+    let certificates = server_config.certificates_in(&config_folder);
 
-        return Err(reason.to_string());
+    if !certificates.join(config::CERTIFICATE_FILE).exists() {
+        return Err(format!(
+            "there are no certificates in {}, so the server's feature flags and gateway are off. \
+             Set certificatesFolder in config/server.json, then start the server again",
+            certificates.display()
+        ));
     }
 
     let client_folder = start_config.client_folder;

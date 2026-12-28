@@ -17,7 +17,7 @@ mod tls;
 use std::env;
 use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -142,7 +142,7 @@ async fn main() {
 
     // Without the certificates the client's HTTPS requests fail on this computer, so it's
     // still kept in, just with more errors in its own log
-    match https_certificates(&config) {
+    match https_certificates(&config.certificates_in(&config_folder)) {
         Some(acceptor) => {
             let flags_address = SocketAddr::new(config.address, config.feature_flags_port);
             let flags_setting = "featureFlagsPort in config/server.json";
@@ -196,19 +196,19 @@ async fn main() {
 }
 
 /// The certificate for the HTTPS side servers, or None after saying why there isn't one.
-fn https_certificates(config: &ServerConfig) -> Option<TlsAcceptor> {
-    if config.certificates_folder.as_os_str().is_empty() {
-        println!("certificatesFolder isn't set in config/server.json.");
+fn https_certificates(folder: &Path) -> Option<TlsAcceptor> {
+    if !folder.join(config::CERTIFICATE_FILE).exists() {
+        println!("There are no certificates in {}.", folder.display());
 
         println!(
-            "Set it to the folder of certificates the client was set up to trust, holding \
-             gateway-dns-cert.pem and gateway-dns-key.pem"
+            "They're made when the client is set up. If they're somewhere else, set \
+             certificatesFolder in config/server.json"
         );
 
         return None;
     }
 
-    match tls::acceptor(&config.certificates_folder, &["http/1.1"]) {
+    match tls::acceptor(folder, &["http/1.1"]) {
         Ok(acceptor) => Some(acceptor),
         Err(error) => {
             println!("Couldn't use the certificates: {error}");

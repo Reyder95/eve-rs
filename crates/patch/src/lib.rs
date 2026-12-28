@@ -1,8 +1,9 @@
 //! What has to change in a clean client of build 3724492 for it to talk to this server.
 //!
-//! Six files change: three programs, and three text files. Everything here works on a file's
-//! contents and gives back new contents, so nothing on disk is touched.
+//! Six files change: three programs, and three text files. The changes are worked out on a file's
+//! contents and given back as new contents, so nothing in the client is touched here.
 
+pub mod certificates;
 pub mod program;
 pub mod text;
 

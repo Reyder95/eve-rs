@@ -9,14 +9,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use config::{CERTIFICATE_FILE, KEY_FILE};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer};
-
-const CERTIFICATE_FILE: &str = "gateway-dns-cert.pem";
-const KEY_FILE: &str = "gateway-dns-key.pem";
 
 /// Reads the certificate and its key from `folder`. `protocols` are what the server offers to
 /// speak inside TLS, such as "http/1.1".
@@ -95,6 +93,61 @@ pub fn speaking(acceptor: &TlsAcceptor, protocols: &[&str]) -> TlsAcceptor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio_rustls::TlsConnector;
+    use tokio_rustls::rustls::pki_types::ServerName;
+    use tokio_rustls::rustls::{ClientConfig, RootCertStore};
+
+    /// Connects by `name`, trusting only the authority given, the way the client does.
+    async fn connect(acceptor: &TlsAcceptor, authority: &str, name: &str) -> Result<(), String> {
+        let authority = CertificateDer::from_pem_slice(authority.as_bytes()).unwrap();
+        let mut trusted = RootCertStore::empty();
+        trusted.add(authority).unwrap();
+
+        let provider = Arc::new(aws_lc_rs::default_provider());
+
+        let config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(trusted)
+            .with_no_client_auth();
+
+        let connector = TlsConnector::from(Arc::new(config));
+        let name = ServerName::try_from(name.to_string()).unwrap();
+
+        let (client_end, server_end) = tokio::io::duplex(16 * 1024);
+        let acceptor = acceptor.clone();
+        tokio::spawn(async move { acceptor.accept(server_end).await });
+
+        match connector.connect(name, client_end).await {
+            Ok(_) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_certificates_we_make_are_trusted_for_our_names_only() {
+        let folder = std::env::temp_dir().join("eve-rs-made-certificates");
+        let made = patch::certificates::make().unwrap();
+        patch::certificates::save(&made, &folder).unwrap();
+
+        let acceptor = acceptor(&folder, &[]).unwrap();
+
+        for name in [
+            "localhost",
+            "public-gateway.evetech.net",
+            "dev-public-gateway.evetech.net",
+        ] {
+            let connected = connect(&acceptor, &made.authority, name).await;
+            assert_eq!(connected, Ok(()), "{name}");
+        }
+
+        let other_name = connect(&acceptor, &made.authority, "example.com").await;
+        assert!(other_name.is_err());
+
+        let other_authority = patch::certificates::make().unwrap().authority;
+        let not_trusted = connect(&acceptor, &other_authority, "localhost").await;
+        assert!(not_trusted.is_err());
+    }
 
     #[test]
     fn a_folder_without_certificates_says_which_file_is_missing() {

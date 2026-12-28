@@ -21,6 +21,10 @@ pub const CONFIG_FOLDER: &str = "config";
 /// Where the server keeps what it saves, like the database.
 pub const DATA_FOLDER: &str = "data";
 
+/// What the HTTPS side servers show the client, and the key that goes with it.
+pub const CERTIFICATE_FILE: &str = "gateway-dns-cert.pem";
+pub const KEY_FILE: &str = "gateway-dns-key.pem";
+
 /// `config/server.json`
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -45,8 +49,19 @@ pub struct ServerConfig {
     /// `certificates_folder`.
     pub gateway_port: u16,
     /// The certificates made when the client was set up, which it already trusts. Empty means
-    /// none, and the HTTPS side servers don't start.
+    /// the ones in `config/certificates`. Without any, the HTTPS side servers don't start.
     pub certificates_folder: PathBuf,
+}
+
+impl ServerConfig {
+    /// Where the certificates are, or would be. `config_folder` is where the settings are.
+    pub fn certificates_in(&self, config_folder: &Path) -> PathBuf {
+        if self.certificates_folder.as_os_str().is_empty() {
+            config_folder.join("certificates")
+        } else {
+            self.certificates_folder.clone()
+        }
+    }
 }
 
 impl Default for ServerConfig {
@@ -421,6 +436,17 @@ mod tests {
         assert_eq!(config.gateway_port, 26103);
         assert_eq!(config.certificates_folder, PathBuf::from("C:/certs"));
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn certificates_are_with_the_settings_unless_set() {
+        let folder = Path::new("config");
+        let mut config = ServerConfig::default();
+
+        assert_eq!(config.certificates_in(folder), folder.join("certificates"));
+
+        config.certificates_folder = PathBuf::from("C:/certs");
+        assert_eq!(config.certificates_in(folder), PathBuf::from("C:/certs"));
     }
 
     #[test]

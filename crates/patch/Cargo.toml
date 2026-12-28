@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+config = { path = "../config" }
+rcgen = "0.14"
 sha2 = "0.10"
 
 [lints]
