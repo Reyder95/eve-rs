@@ -1,0 +1,32 @@
+# Runs the eve-rs server in Docker. Server.bat and Stop.bat use this file.
+
+name: eve-rs
+
+services:
+  server:
+    # build.ps1 fills the version in
+    image: ghcr.io/reyder95/eve-rs:VERSION
+
+    # Passes the stop signal on, so stopping doesn't take 10 seconds
+    init: true
+
+    # 127.0.0.1 keeps these to this computer. Without it, Docker opens them to the whole network
+    ports:
+      - "127.0.0.1:26000:26000" # The game
+      - "127.0.0.1:26001:26001" # Pictures
+      - "127.0.0.1:26002:26002" # The proxy
+      - "127.0.0.1:26003:26003" # The gateway
+      - "127.0.0.1:443:443" # Feature flags
+
+    volumes:
+      # The settings, as files to edit. The ports in server.json have to match the ones above
+      - ./config:/config
+
+      # What Patch.bat made
+      - ./config/certificates:/certificates:ro
+
+      # The database
+      - data:/data
+
+volumes:
+  data:

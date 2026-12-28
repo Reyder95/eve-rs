@@ -7,11 +7,37 @@ $ErrorActionPreference = "Stop"
 $repo = Split-Path $PSScriptRoot
 Set-Location $repo
 
+# Error messages in the programs name source files, by their full path on this computer. These
+# leave the user folder out of them, for Rust and then for C. The Rust flags replace the ones in
+# .cargo\config.toml, so crt-static is here again
+$rustFlags = @(
+    "-Ctarget-feature=+crt-static"
+    "--remap-path-prefix=$env:USERPROFILE=home"
+)
+
+$env:CARGO_ENCODED_RUSTFLAGS = $rustFlags -join [char]0x1f
+$env:CPPFLAGS = "/d1trimfile:$env:USERPROFILE\"
+
 cargo build --release --locked -p server -p start -p patcher
 
-if ($LASTEXITCODE -ne 0) {
+$built = $LASTEXITCODE
+$env:CARGO_ENCODED_RUSTFLAGS = $null
+$env:CPPFLAGS = $null
+
+if ($built -ne 0) {
     throw "The build failed, so no zip was made"
 }
+
+foreach ($program in "server", "start", "patcher") {
+    $bytes = [IO.File]::ReadAllBytes("$repo\target\release\$program.exe")
+    $text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
+
+    if ($text.IndexOf($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        throw "$program.exe has this computer's user folder in it, so no zip was made"
+    }
+}
+
+& "$PSScriptRoot\licenses.ps1"
 
 $versionLine = Select-String -Path "crates\server\Cargo.toml" -Pattern '^version = "(.+)"'
 $version = $versionLine.Matches[0].Groups[1].Value
@@ -32,7 +58,7 @@ function New-Zip($name, $files) {
     New-Item -ItemType Directory -Force $folder | Out-Null
 
     foreach ($file in $files) {
-        Copy-Item $file $folder
+        Copy-Item $file $folder -Recurse
     }
 
     # Notepad opens it on a double click with this name
@@ -63,6 +89,7 @@ $both = @(
     "release\both\Patch.bat"
     "release\both\Start.bat"
     "LICENSE"
+    "licenses"
 )
 
 $native = @(

@@ -23,6 +23,7 @@ RUN useradd --uid 1000 eve && \
     chown eve /config /data
 
 COPY --from=build /server /usr/local/bin/server
+COPY LICENSE licenses /usr/share/doc/eve-rs/
 
 USER eve
 
