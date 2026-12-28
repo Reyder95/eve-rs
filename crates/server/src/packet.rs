@@ -1,0 +1,481 @@
+//! machoNet packets, which is everything the client sends once it's logged in.
+//!
+//! A packet is an object named for its kind, such as CallReq, holding 14 fields: the kind as a
+//! number, where it's from, where it's going, the user, the payload, a dict of named values,
+//! then eight fields the client uses to trace calls. A reply goes back the way the packet came,
+//! with the trace fields copied over.
+
+use wire::PyValue;
+
+use crate::clock;
+use crate::text;
+
+pub const CALL_REQUEST: i64 = 6;
+pub const CALL_RESPONSE: i64 = 7;
+pub const PING_REQUEST: i64 = 20;
+pub const PING_RESPONSE: i64 = 21;
+
+const FIELDS: usize = 14;
+
+const PACKET_MODULE: &str = "carbon.common.script.net.machoNetPacket";
+
+/// A node is one server. A call to "any" lets the server pick which node answers.
+const NODE_ADDRESS: i64 = 1;
+const ANY_ADDRESS: i64 = 8;
+
+/// How much of a strange packet goes into an error.
+const SHOWN_CHARACTERS: usize = 200;
+
+/// What each server along the way adds to a ping. A proxy passes it to a server and back again,
+/// and this server is both, so it adds all six. The names are EveJS's.
+const PING_STAGES: [&str; 6] = [
+    "proxy::handle_message",
+    "proxy::writing",
+    "server::handle_message",
+    "server::turnaround",
+    "proxy::handle_message",
+    "proxy::writing",
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Packet {
+    pub kind: i64,
+    /// Such as "carbon.common.script.net.machoNetPacket.CallReq".
+    pub name: String,
+    pub source: PyValue,
+    pub destination: PyValue,
+    pub user_id: PyValue,
+    pub payload: PyValue,
+    /// The named values, then the trace fields.
+    pub rest: Vec<PyValue>,
+}
+
+impl Packet {
+    /// The end of the name, such as "CallReq".
+    pub fn short_name(&self) -> &str {
+        match self.name.rsplit_once('.') {
+            Some((_, short_name)) => short_name,
+            None => &self.name,
+        }
+    }
+}
+
+/// What a CallReq asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub service: String,
+    pub method: String,
+    pub args: PyValue,
+    pub kwargs: PyValue,
+}
+
+pub fn read(message: &PyValue) -> Result<Packet, String> {
+    let (name, args) = match message {
+        PyValue::PyObject { name, args } => (name, args),
+        _ => return Err(not_a_packet(message)),
+    };
+
+    let fields = match args.as_ref() {
+        PyValue::PyTuple(fields) => fields,
+        _ => return Err(not_a_packet(message)),
+    };
+
+    if fields.len() != FIELDS {
+        return Err(not_a_packet(message));
+    }
+
+    let kind = match &fields[0] {
+        PyValue::PyInteger(kind) => *kind,
+        _ => return Err(not_a_packet(message)),
+    };
+
+    Ok(Packet {
+        kind,
+        name: name.clone(),
+        source: fields[1].clone(),
+        destination: fields[2].clone(),
+        user_id: fields[3].clone(),
+        payload: fields[4].clone(),
+        rest: fields[5..].to_vec(),
+    })
+}
+
+/// The service comes from where the packet is going. The payload holds one tuple: a number,
+/// then a substream with the call itself, which is (who's called, method, args, kwargs).
+pub fn read_call(packet: &Packet) -> Result<Call, String> {
+    let service = match service_name(&packet.destination) {
+        Some(service) => service,
+        None => {
+            let reason = format!(
+                "the call isn't to a service: it's to {}",
+                text::shorten(&packet.destination.to_string(), SHOWN_CHARACTERS)
+            );
+
+            return Err(reason);
+        }
+    };
+
+    let body = match call_body(&packet.payload) {
+        Some(body) => body,
+        None => {
+            let reason = format!(
+                "the call to {service} isn't shaped like a call: {}",
+                text::shorten(&packet.payload.to_string(), SHOWN_CHARACTERS)
+            );
+
+            return Err(reason);
+        }
+    };
+
+    let method = match &body[1] {
+        PyValue::PyString(method) => String::from_utf8_lossy(method).to_string(),
+        other => return Err(format!("the call to {service} has {other} for its method")),
+    };
+
+    Ok(Call {
+        service,
+        method,
+        args: body[2].clone(),
+        kwargs: body[3].clone(),
+    })
+}
+
+pub fn call_response(packet: &Packet, result: PyValue) -> PyValue {
+    let payload = PyValue::PyTuple(vec![PyValue::PySubStream(Box::new(result))]);
+    reply(packet, CALL_RESPONSE, "CallRsp", payload)
+}
+
+/// The client sends a list of stages, each one (started, finished, name) on EVE's clock. The
+/// reply has the client's stages, then the server's.
+pub fn ping_response(packet: &Packet) -> PyValue {
+    let mut stages = ping_stages(&packet.payload);
+    let now = clock::now();
+
+    for name in PING_STAGES {
+        stages.push(PyValue::PyTuple(vec![
+            PyValue::PyInteger(now),
+            PyValue::PyInteger(now),
+            PyValue::PyString(name.as_bytes().to_vec()),
+        ]));
+    }
+
+    let payload = PyValue::PyTuple(vec![PyValue::PyList(stages)]);
+    reply(packet, PING_RESPONSE, "PingRsp", payload)
+}
+
+/// Back the way the packet came. The named values aren't sent back, only the trace fields.
+fn reply(packet: &Packet, kind: i64, short_name: &str, payload: PyValue) -> PyValue {
+    let mut fields = vec![
+        PyValue::PyInteger(kind),
+        packet.destination.clone(),
+        packet.source.clone(),
+        packet.user_id.clone(),
+        payload,
+        PyValue::PyDict(Vec::new()),
+    ];
+
+    for field in &packet.rest[1..] {
+        fields.push(field.clone());
+    }
+
+    PyValue::PyObject {
+        name: format!("{PACKET_MODULE}.{short_name}"),
+        args: Box::new(PyValue::PyTuple(fields)),
+    }
+}
+
+/// A node's address is (kind, node, service, call), and "any" leaves out the node.
+fn service_name(address: &PyValue) -> Option<String> {
+    let args = match address {
+        PyValue::PyObject { args, .. } => args,
+        _ => return None,
+    };
+
+    let items = match args.as_ref() {
+        PyValue::PyTuple(items) => items,
+        _ => return None,
+    };
+
+    let name = match items.first() {
+        Some(PyValue::PyInteger(NODE_ADDRESS)) => items.get(2),
+        Some(PyValue::PyInteger(ANY_ADDRESS)) => items.get(1),
+        _ => None,
+    };
+
+    match name {
+        Some(PyValue::PyString(name)) => Some(String::from_utf8_lossy(name).to_string()),
+        _ => None,
+    }
+}
+
+fn call_body(payload: &PyValue) -> Option<&[PyValue]> {
+    let outer = match payload {
+        PyValue::PyTuple(items) => items,
+        _ => return None,
+    };
+
+    if outer.len() != 1 {
+        return None;
+    }
+
+    let inner = match &outer[0] {
+        PyValue::PyTuple(items) => items,
+        _ => return None,
+    };
+
+    if inner.len() != 2 {
+        return None;
+    }
+
+    let stream = match &inner[1] {
+        PyValue::PySubStream(stream) => stream,
+        _ => return None,
+    };
+
+    let body = match stream.as_ref() {
+        PyValue::PyTuple(body) => body,
+        _ => return None,
+    };
+
+    if body.len() != 4 {
+        return None;
+    }
+
+    Some(body)
+}
+
+/// A ping that isn't shaped right still gets an answer, with the server's stages only.
+fn ping_stages(payload: &PyValue) -> Vec<PyValue> {
+    let items = match payload {
+        PyValue::PyTuple(items) => items,
+        _ => return Vec::new(),
+    };
+
+    match items.first() {
+        Some(PyValue::PyList(stages)) => stages.clone(),
+        _ => Vec::new(),
+    }
+}
+
+fn not_a_packet(message: &PyValue) -> String {
+    let shown = text::shorten(&message.to_string(), SHOWN_CHARACTERS);
+    format!("expected a machoNet packet, got {shown}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wire::PyValue::*;
+
+    // Shaped like the recording's packets from the client
+
+    fn address(items: Vec<PyValue>) -> PyValue {
+        PyObject {
+            name: "carbon.common.script.net.machoNetAddress.MachoAddress".to_string(),
+            args: Box::new(PyTuple(items)),
+        }
+    }
+
+    fn client(call_id: i64) -> PyValue {
+        address(vec![PyInteger(2), PyInteger(0), PyInteger(call_id), PyNone])
+    }
+
+    fn trace_id() -> PyValue {
+        PyString(b"8f470cb7-e7e4-45fd-916a-71abc472827d".to_vec())
+    }
+
+    fn packet(name: &str, kind: i64, destination: PyValue, payload: PyValue) -> PyValue {
+        let mut fields = vec![
+            PyInteger(kind),
+            client(1),
+            destination,
+            PyInteger(505),
+            payload,
+            PyNone,
+            PyNone,
+            trace_id(),
+        ];
+
+        for _ in 0..6 {
+            fields.push(PyNone);
+        }
+
+        PyObject {
+            name: format!("carbon.common.script.net.machoNetPacket.{name}"),
+            args: Box::new(PyTuple(fields)),
+        }
+    }
+
+    fn call_payload(method: &str) -> PyValue {
+        let body = PyTuple(vec![
+            PyInteger(1),
+            PyString(method.as_bytes().to_vec()),
+            PyTuple(vec![]),
+            PyDict(vec![(PyString(b"machoVersion".to_vec()), PyInteger(1))]),
+        ]);
+
+        PyTuple(vec![PyTuple(vec![
+            PyInteger(0),
+            PySubStream(Box::new(body)),
+        ])])
+    }
+
+    // The recording's #15
+    fn get_service_info() -> PyValue {
+        let machonet = address(vec![
+            PyInteger(1),
+            PyInteger(65450),
+            PyString(b"machoNet".to_vec()),
+            PyNone,
+        ]);
+
+        packet("CallReq", 6, machonet, call_payload("GetServiceInfo"))
+    }
+
+    // The recording's #17
+    fn get_blacklisted_planets() -> PyValue {
+        let config = address(vec![PyInteger(8), PyString(b"config".to_vec()), PyNone]);
+        packet("CallReq", 6, config, call_payload("GetBlackListedPlanets"))
+    }
+
+    // The recording's #22
+    fn ping() -> PyValue {
+        let anywhere = address(vec![PyInteger(8), PyNone, PyNone]);
+
+        let stages = PyList(vec![PyTuple(vec![
+            PyInteger(134425666292260470),
+            PyInteger(134425666295709755),
+            PyUnicodeString("client::start".to_string()),
+        ])]);
+
+        packet("PingReq", 20, anywhere, PyTuple(vec![stages]))
+    }
+
+    fn fields(reply: &PyValue) -> Vec<PyValue> {
+        match reply {
+            PyObject { args, .. } => match args.as_ref() {
+                PyTuple(fields) => fields.clone(),
+                other => panic!("expected a tuple, got {other}"),
+            },
+            other => panic!("expected an object, got {other}"),
+        }
+    }
+
+    #[test]
+    fn a_call_to_a_node_names_its_service_and_method() {
+        let packet = read(&get_service_info()).unwrap();
+
+        assert_eq!(packet.kind, CALL_REQUEST);
+        assert_eq!(packet.short_name(), "CallReq");
+
+        let call = read_call(&packet).unwrap();
+        assert_eq!(call.service, "machoNet");
+        assert_eq!(call.method, "GetServiceInfo");
+        assert_eq!(call.args, PyTuple(vec![]));
+    }
+
+    #[test]
+    fn a_call_to_any_node_names_its_service_too() {
+        let packet = read(&get_blacklisted_planets()).unwrap();
+        let call = read_call(&packet).unwrap();
+
+        assert_eq!(call.service, "config");
+        assert_eq!(call.method, "GetBlackListedPlanets");
+    }
+
+    #[test]
+    fn something_else_is_not_a_packet() {
+        assert_eq!(
+            read(&PyInteger(5)),
+            Err("expected a machoNet packet, got 5".to_string())
+        );
+    }
+
+    #[test]
+    fn a_call_without_a_service_says_so() {
+        let ping = read(&ping()).unwrap();
+
+        assert_eq!(
+            read_call(&ping),
+            Err("the call isn't to a service: it's to \
+                 carbon.common.script.net.machoNetAddress.MachoAddress((8, None, None))"
+                .to_string())
+        );
+    }
+
+    #[test]
+    fn the_response_goes_back_like_the_recording() {
+        let packet = read(&get_service_info()).unwrap();
+        let reply = call_response(&packet, PyInteger(1));
+
+        let machonet = address(vec![
+            PyInteger(1),
+            PyInteger(65450),
+            PyString(b"machoNet".to_vec()),
+            PyNone,
+        ]);
+
+        let mut recorded = vec![
+            PyInteger(7),
+            machonet,
+            client(1),
+            PyInteger(505),
+            PyTuple(vec![PySubStream(Box::new(PyInteger(1)))]),
+            PyDict(vec![]),
+            PyNone,
+            trace_id(),
+        ];
+
+        for _ in 0..6 {
+            recorded.push(PyNone);
+        }
+
+        assert_eq!(fields(&reply), recorded);
+
+        match &reply {
+            PyObject { name, .. } => {
+                assert_eq!(name, "carbon.common.script.net.machoNetPacket.CallRsp")
+            }
+            other => panic!("expected an object, got {other}"),
+        }
+    }
+
+    #[test]
+    fn a_ping_comes_back_with_the_servers_stages() {
+        let packet = read(&ping()).unwrap();
+        let reply = fields(&ping_response(&packet));
+
+        assert_eq!(reply[0], PyInteger(21));
+        assert_eq!(reply[2], client(1));
+
+        let stages = match &reply[4] {
+            PyTuple(items) => match &items[0] {
+                PyList(stages) => stages.clone(),
+                other => panic!("expected a list, got {other}"),
+            },
+            other => panic!("expected a tuple, got {other}"),
+        };
+
+        assert_eq!(stages.len(), 7);
+        assert_eq!(stages[0], ping_stages(&packet.payload)[0]);
+
+        match &stages[4] {
+            PyTuple(stage) => {
+                assert_eq!(stage[2], PyString(b"server::turnaround".to_vec()))
+            }
+            other => panic!("expected a tuple, got {other}"),
+        }
+    }
+
+    #[test]
+    fn the_replies_can_be_encoded() {
+        let call = read(&get_service_info()).unwrap();
+        let ping = read(&ping()).unwrap();
+
+        let replies = vec![call_response(&call, PyNone), ping_response(&ping)];
+
+        for reply in &replies {
+            assert_eq!(&wire::decode(&wire::encode(reply)).unwrap(), reply);
+        }
+    }
+}

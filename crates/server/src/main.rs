@@ -1,10 +1,13 @@
 //! The eve-rs server.
 
 mod accounts;
+mod clock;
 mod config;
 mod connection;
 mod database;
 mod handshake;
+mod packet;
+mod services;
 mod text;
 
 use std::env;
@@ -22,6 +25,8 @@ use crate::accounts::{LoggedIn, Refused};
 use crate::config::ServerConfig;
 use crate::connection::Connection;
 use crate::handshake::{Handshake, Outcome, Session};
+use crate::packet::Packet;
+use crate::services::Answer;
 
 const USAGE: &str =
     "Usage: server [--config <folder>] [--data <folder>] [--address <ip>] [--port <number>]
@@ -188,18 +193,78 @@ async fn handle_connection(
 
     println!("Connection {number} is logged in as {name}");
 
-    // The client starts calling services now. Those come in step 1.5, so for now the server
-    // only shows what it was asked, and the client waits
     loop {
         let value = match receive(&mut connection, number).await {
             Some(value) => value,
             None => return,
         };
 
-        println!(
-            "Connection {number} sent {}, which waits for step 1.5",
-            shown(&value)
-        );
+        let reply = match dispatch(&value, number) {
+            Some(reply) => reply,
+            None => continue,
+        };
+
+        if !send(&mut connection, number, &reply).await {
+            return;
+        }
+    }
+}
+
+/// The reply to a packet from a logged-in client. Some packets don't get one.
+fn dispatch(message: &PyValue, number: usize) -> Option<PyValue> {
+    let packet = match packet::read(message) {
+        Ok(packet) => packet,
+        Err(reason) => {
+            println!("Connection {number} UNHANDLED message: {reason}");
+            return None;
+        }
+    };
+
+    match packet.kind {
+        packet::CALL_REQUEST => Some(answer_call(&packet, number)),
+        packet::PING_REQUEST => Some(packet::ping_response(&packet)),
+        _ => {
+            println!(
+                "Connection {number} UNHANDLED {} packet: {}",
+                packet.short_name(),
+                shown(message)
+            );
+
+            None
+        }
+    }
+}
+
+/// Every call gets a response. Answering None to the ones the server can't do yet keeps the
+/// client going, which is what EveJS does too.
+fn answer_call(packet: &Packet, number: usize) -> PyValue {
+    let call = match packet::read_call(packet) {
+        Ok(call) => call,
+        Err(reason) => {
+            println!("Connection {number} UNHANDLED call, answered None: {reason}");
+            return packet::call_response(packet, PyValue::PyNone);
+        }
+    };
+
+    match services::call(&call) {
+        Answer::Result(result) => {
+            println!(
+                "Connection {number} called {}.{}",
+                call.service, call.method
+            );
+
+            packet::call_response(packet, result)
+        }
+        Answer::Unhandled => {
+            println!(
+                "Connection {number} UNHANDLED {}.{}{}, answered None",
+                call.service,
+                call.method,
+                shown(&call.args)
+            );
+
+            packet::call_response(packet, PyValue::PyNone)
+        }
     }
 }
 

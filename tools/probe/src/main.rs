@@ -4,7 +4,7 @@ use std::env;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::process;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use wire::{FrameBuffer, PyValue};
 
@@ -12,7 +12,9 @@ const USAGE: &str = "Usage:
   probe hello [server address]        connect, send one message, and print what comes back
   probe handshake [server address]    go through the handshake like the real client, up to the login
   probe login [server address] [account name] [password]
-                                      go through the handshake, then log in";
+                                      go through the handshake, then log in
+  probe calls [server address] [account name] [password]
+                                      log in, then call services and ping like the real client";
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:26000";
 const DEFAULT_NAME: &str = "ProbePilot";
@@ -29,6 +31,12 @@ const STEP_QUIET_TIME: Duration = Duration::from_millis(500);
 const BIRTHDAY: i64 = 170472;
 const MACHO_VERSION: i64 = 496;
 const BUILD: i64 = 3724492;
+
+/// The server's node, which calls to a service go to.
+const NODE_ID: i64 = 65450;
+
+/// 1970 in EVE time.
+const UNIX_START: i64 = 116_444_736_000_000_000;
 
 /// Everything the server sent, and whether it closed the connection itself.
 struct Replies {
@@ -70,6 +78,7 @@ fn main() {
         "hello" => hello(&address),
         "handshake" => handshake(&address),
         "login" => login(&address, &name, &password),
+        "calls" => calls(&address, &name, &password),
         _ => {
             println!("{USAGE}");
             return;
@@ -119,14 +128,65 @@ fn handshake(address: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// Logs in after the handshake. The real client sends a hash of the password, and how it makes
-/// that hash isn't known yet, so the probe sends the password's own bytes in its place.
 fn login(address: &str, name: &str, password: &str) -> io::Result<()> {
     let mut stream = TcpStream::connect(address)?;
     println!("Connected to {address}");
 
     run_handshake(&mut stream)?;
+    run_login(&mut stream, name, password)?;
+    Ok(())
+}
 
+/// Logs in, then makes the first calls the real client makes, a call to a service the server
+/// doesn't have, and a ping.
+fn calls(address: &str, name: &str, password: &str) -> io::Result<()> {
+    let mut stream = TcpStream::connect(address)?;
+    println!("Connected to {address}");
+
+    run_handshake(&mut stream)?;
+
+    let user_id = match run_login(&mut stream, name, password)? {
+        Some(user_id) => user_id,
+        None => return Ok(()),
+    };
+
+    let services = call(&mut stream, &user_id, 1, "machoNet", "GetServiceInfo")?;
+
+    match &services {
+        PyValue::PyDict(services) => {
+            println!("machoNet.GetServiceInfo listed {} services", services.len())
+        }
+        other => {
+            let reason = format!("expected a dict of services, got {other}");
+            return Err(io::Error::other(reason));
+        }
+    }
+
+    // Read before asking, because the reply is only seen once the server has gone quiet
+    let asked_at = eve_time_now();
+
+    let time = match call(&mut stream, &user_id, 2, "machoNet", "GetTime")? {
+        PyValue::PyInteger(time) => time,
+        other => {
+            let reason = format!("expected the time, got {other}");
+            return Err(io::Error::other(reason));
+        }
+    };
+
+    let seconds_apart = (time - asked_at) as f64 / 10_000_000.0;
+    println!("machoNet.GetTime gave {time}, {seconds_apart:.3} seconds from the probe's clock");
+
+    let answer = call(&mut stream, &user_id, 3, "probeService", "Hello")?;
+    println!("probeService.Hello gave {answer}, and the server should say it's UNHANDLED");
+
+    ping(&mut stream, &user_id, 4)?;
+    Ok(())
+}
+
+/// Logs in after the handshake, and gives the user ID, or None if the login was refused. The
+/// real client sends a hash of the password, and how it makes that hash isn't known yet, so the
+/// probe sends the password's own bytes in its place.
+fn run_login(stream: &mut TcpStream, name: &str, password: &str) -> io::Result<Option<PyValue>> {
     let key = |name: &str| PyValue::PyString(name.as_bytes().to_vec());
 
     let details = vec![
@@ -154,11 +214,11 @@ fn login(address: &str, name: &str, password: &str) -> io::Result<()> {
         PyValue::PyDict(details),
     ]);
 
-    send(&mut stream, &message)?;
+    send(stream, &message)?;
     println!("probe -> server  the login for {name}");
 
     // 2, then either the server's handshake or the reason the login was refused
-    let values = read_values(&mut stream)?;
+    let values = read_values(stream, QUIET_TIME)?;
 
     if values.len() != 2 || values[0] != PyValue::PyInteger(2) {
         return Err(io::Error::other(
@@ -168,7 +228,7 @@ fn login(address: &str, name: &str, password: &str) -> io::Result<()> {
 
     if let PyValue::PyObjectEx { header, .. } = &values[1] {
         println!("The login was refused: {header}");
-        return Ok(());
+        return Ok(None);
     }
 
     // What the real client answers after running the signed function
@@ -178,11 +238,11 @@ fn login(address: &str, name: &str, password: &str) -> io::Result<()> {
         PyValue::PyNone,
     ]);
 
-    send(&mut stream, &function_result)?;
+    send(stream, &function_result)?;
     println!("probe -> server  {function_result}");
 
     // The acknowledgement with the session, then the session's starting state
-    let values = read_values(&mut stream)?;
+    let values = read_values(stream, QUIET_TIME)?;
 
     if values.len() != 2 {
         return Err(io::Error::other(
@@ -196,12 +256,221 @@ fn login(address: &str, name: &str, password: &str) -> io::Result<()> {
     };
 
     println!("Logged in as {name}, user ID {user_id}");
+    Ok(Some(user_id))
+}
+
+/// Calls a service like the real client does, and gives the result. Each call has its own ID,
+/// which comes back in the response.
+fn call(
+    stream: &mut TcpStream,
+    user_id: &PyValue,
+    call_id: i64,
+    service: &str,
+    method: &str,
+) -> io::Result<PyValue> {
+    let body = PyValue::PyTuple(vec![
+        PyValue::PyInteger(1),
+        PyValue::PyString(method.as_bytes().to_vec()),
+        PyValue::PyTuple(Vec::new()),
+        PyValue::PyDict(vec![(
+            PyValue::PyString(b"machoVersion".to_vec()),
+            PyValue::PyInteger(1),
+        )]),
+    ]);
+
+    let payload = PyValue::PyTuple(vec![PyValue::PyTuple(vec![
+        PyValue::PyInteger(0),
+        PyValue::PySubStream(Box::new(body)),
+    ])]);
+
+    let destination = address(vec![
+        PyValue::PyInteger(1),
+        PyValue::PyInteger(NODE_ID),
+        PyValue::PyString(service.as_bytes().to_vec()),
+        PyValue::PyNone,
+    ]);
+
+    let request = packet("CallReq", 6, call_id, destination, user_id, payload);
+
+    send(stream, &request)?;
+    println!("probe -> server  {service}.{method}()");
+
+    let fields = read_reply(stream, "CallRsp", 7, call_id)?;
+
+    // The payload is the result in a substream
+    match &fields[4] {
+        PyValue::PyTuple(items) => match items.first() {
+            Some(PyValue::PySubStream(result)) => Ok(result.as_ref().clone()),
+            _ => Err(io::Error::other("the response has no result")),
+        },
+        _ => Err(io::Error::other("the response has no result")),
+    }
+}
+
+/// Pings the server, and prints the stages the ping went through.
+fn ping(stream: &mut TcpStream, user_id: &PyValue, call_id: i64) -> io::Result<()> {
+    let now = eve_time_now();
+
+    let stages = PyValue::PyList(vec![PyValue::PyTuple(vec![
+        PyValue::PyInteger(now),
+        PyValue::PyInteger(now),
+        PyValue::PyUnicodeString("client::start".to_string()),
+    ])]);
+
+    let anywhere = address(vec![
+        PyValue::PyInteger(8),
+        PyValue::PyNone,
+        PyValue::PyNone,
+    ]);
+
+    let payload = PyValue::PyTuple(vec![stages]);
+    let request = packet("PingReq", 20, call_id, anywhere, user_id, payload);
+
+    send(stream, &request)?;
+    println!("probe -> server  a ping");
+
+    let fields = read_reply(stream, "PingRsp", 21, call_id)?;
+
+    let stages = match &fields[4] {
+        PyValue::PyTuple(items) => match items.first() {
+            Some(PyValue::PyList(stages)) => stages.clone(),
+            _ => return Err(io::Error::other("the ping came back without its stages")),
+        },
+        _ => return Err(io::Error::other("the ping came back without its stages")),
+    };
+
+    // Each stage is (started, finished, name)
+    let mut names = Vec::new();
+
+    for stage in &stages {
+        let name = match stage {
+            PyValue::PyTuple(parts) => parts.get(2),
+            _ => None,
+        };
+
+        match name {
+            Some(name) => names.push(name.to_string()),
+            None => names.push(stage.to_string()),
+        }
+    }
+
+    println!("The ping went through {}", names.join(", "));
     Ok(())
 }
 
+/// A packet shaped like the real client's. The last field it fills in is a trace ID.
+fn packet(
+    name: &str,
+    kind: i64,
+    call_id: i64,
+    destination: PyValue,
+    user_id: &PyValue,
+    payload: PyValue,
+) -> PyValue {
+    let mut fields = vec![
+        PyValue::PyInteger(kind),
+        client_address(call_id),
+        destination,
+        user_id.clone(),
+        payload,
+        PyValue::PyNone,
+        PyValue::PyNone,
+        PyValue::PyString(b"probe".to_vec()),
+    ];
+
+    for _ in 0..6 {
+        fields.push(PyValue::PyNone);
+    }
+
+    PyValue::PyObject {
+        name: format!("carbon.common.script.net.machoNetPacket.{name}"),
+        args: Box::new(PyValue::PyTuple(fields)),
+    }
+}
+
+/// The client calls itself client 0, with the call's ID after it.
+fn client_address(call_id: i64) -> PyValue {
+    address(vec![
+        PyValue::PyInteger(2),
+        PyValue::PyInteger(0),
+        PyValue::PyInteger(call_id),
+        PyValue::PyNone,
+    ])
+}
+
+fn address(items: Vec<PyValue>) -> PyValue {
+    PyValue::PyObject {
+        name: "carbon.common.script.net.machoNetAddress.MachoAddress".to_string(),
+        args: Box::new(PyValue::PyTuple(items)),
+    }
+}
+
+/// Reads one packet, checks it's the reply to `call_id`, and gives its fields.
+fn read_reply(
+    stream: &mut TcpStream,
+    short_name: &str,
+    kind: i64,
+    call_id: i64,
+) -> io::Result<Vec<PyValue>> {
+    let values = read_values(stream, STEP_QUIET_TIME)?;
+
+    if values.len() != 1 {
+        let reason = format!("expected one {short_name}, got {} messages", values.len());
+        return Err(io::Error::other(reason));
+    }
+
+    let fields = match packet_fields(&values[0], short_name) {
+        Some(fields) => fields,
+        None => return Err(io::Error::other(format!("expected a {short_name}"))),
+    };
+
+    if fields[0] != PyValue::PyInteger(kind) {
+        let reason = format!("the {short_name} has the wrong kind");
+        return Err(io::Error::other(reason));
+    }
+
+    if fields[2] != client_address(call_id) {
+        let reason = format!("the {short_name} isn't addressed back to call {call_id}");
+        return Err(io::Error::other(reason));
+    }
+
+    Ok(fields)
+}
+
+/// The 14 fields of a packet with this name, or None if it's something else.
+fn packet_fields(value: &PyValue, short_name: &str) -> Option<Vec<PyValue>> {
+    let (name, args) = match value {
+        PyValue::PyObject { name, args } => (name, args),
+        _ => return None,
+    };
+
+    if *name != format!("carbon.common.script.net.machoNetPacket.{short_name}") {
+        return None;
+    }
+
+    let fields = match args.as_ref() {
+        PyValue::PyTuple(fields) => fields,
+        _ => return None,
+    };
+
+    if fields.len() != 14 {
+        return None;
+    }
+
+    Some(fields.clone())
+}
+
+/// EVE time, the way the client counts it: tenths of a microsecond since 1601.
+fn eve_time_now() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(time) => UNIX_START + (time.as_nanos() / 100) as i64,
+        Err(_) => UNIX_START,
+    }
+}
+
 /// Reads the server's replies and decodes them. The server hanging up is an error here.
-fn read_values(stream: &mut TcpStream) -> io::Result<Vec<PyValue>> {
-    let replies = read_replies(stream, QUIET_TIME)?;
+fn read_values(stream: &mut TcpStream, quiet_time: Duration) -> io::Result<Vec<PyValue>> {
+    let replies = read_replies(stream, quiet_time)?;
     let mut values = Vec::new();
 
     for message in &replies.messages {
@@ -580,6 +849,20 @@ mod tests {
 
         assert_eq!(find_in_session(&acknowledgement, b"role"), None);
         assert_eq!(find_in_session(&PyValue::PyNone, b"userid"), None);
+    }
+
+    #[test]
+    fn reads_the_fields_of_a_named_packet() {
+        let user_id = PyValue::PyInteger(505);
+        let request = packet("CallReq", 6, 3, PyValue::PyNone, &user_id, PyValue::PyNone);
+
+        let fields = packet_fields(&request, "CallReq").unwrap();
+        assert_eq!(fields.len(), 14);
+        assert_eq!(fields[1], client_address(3));
+        assert_eq!(fields[3], user_id);
+
+        assert_eq!(packet_fields(&request, "CallRsp"), None);
+        assert_eq!(packet_fields(&PyValue::PyNone, "CallReq"), None);
     }
 
     #[test]
