@@ -66,6 +66,29 @@ pub fn server_file(folder: &Path) -> PathBuf {
     folder.join("server.json")
 }
 
+/// `config/start.json`, for starting the client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct StartConfig {
+    /// The client's `tq` folder, which has `start.ini` and `bin64` in it. Empty until it's set.
+    pub client_folder: PathBuf,
+    /// The server the client connects to. Its `start.ini` has to name the same one.
+    pub server_address: IpAddr,
+}
+
+impl Default for StartConfig {
+    fn default() -> Self {
+        StartConfig {
+            client_folder: PathBuf::new(),
+            server_address: IpAddr::from([127, 0, 0, 1]),
+        }
+    }
+}
+
+pub fn start_file(folder: &Path) -> PathBuf {
+    folder.join("start.json")
+}
+
 /// A folder beside the server's exe, like `config` or `data`. Going by the exe rather than the
 /// folder the server was started from means a shortcut or the launcher finds the same files.
 pub fn beside_exe(folder: &str) -> io::Result<PathBuf> {
@@ -384,6 +407,28 @@ mod tests {
         assert_eq!(config.gateway_port, 26103);
         assert_eq!(config.certificates_folder, PathBuf::from("C:/certs"));
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn the_start_settings_get_a_file_of_their_own() {
+        let path = test_file("start");
+
+        let config: StartConfig = load(&path).unwrap();
+
+        assert_eq!(config, StartConfig::default());
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\n  \"clientFolder\": \"\",\n  \"serverAddress\": \"127.0.0.1\"\n}\n"
+        );
+
+        let text = "{\"clientFolder\": \"E:/EVE/tq\", \"serverAddress\": \"192.168.1.20\"}";
+        fs::write(&path, text).unwrap();
+
+        let config: StartConfig = load(&path).unwrap();
+
+        assert_eq!(config.client_folder, PathBuf::from("E:/EVE/tq"));
+        assert_eq!(config.server_address, IpAddr::from([192, 168, 1, 20]));
     }
 
     #[test]

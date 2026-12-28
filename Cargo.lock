@@ -333,6 +333,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "launch"
+version = "0.1.0"
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -649,6 +653,14 @@ checksum = "96a699020b511fe064f00451f05c8730f19da4d06a1c979e601737569e8ab468"
 dependencies = [
  "cc",
  "rsqlite-vfs",
+]
+
+[[package]]
+name = "start"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "launch",
 ]
 
 [[package]]

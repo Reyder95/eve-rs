@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/config", "crates/server", "crates/wire", "tools/probe", "tools/scale", "tools/wiretap"]
+members = ["crates/config", "crates/launch", "crates/server", "crates/wire", "tools/probe", "tools/scale", "tools/start", "tools/wiretap"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

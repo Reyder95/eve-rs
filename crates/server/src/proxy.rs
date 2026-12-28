@@ -30,6 +30,9 @@ const GATEWAY_NAMES: [&str; 2] = [
 /// Where `/resfileserver` sends the client for game files it doesn't have.
 const RESOURCES_PATH: &str = "/resfiles/";
 
+/// Where the start tool asks whether the server is up.
+const HEALTH_PATH: &str = "/health";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Decision {
     Gateway,
@@ -41,6 +44,9 @@ pub enum Decision {
     CrashReport,
     /// Bound for somewhere other than this computer.
     Blocked,
+    /// Whether the server is up. Every port is open before the proxy answers anything, so a
+    /// yes here means all of them are.
+    Health,
     /// Meant for this server, which has nothing there.
     NotFound,
 }
@@ -122,6 +128,8 @@ async fn answer(
                 (StatusCode::NO_CONTENT, "")
             }
         }
+        // Not logged, since the start tool asks every half second while it waits
+        Decision::Health => (StatusCode::OK, "ok"),
         Decision::NotFound => {
             println!("Proxy: {method} {uri} not found");
             (StatusCode::NOT_FOUND, "Nothing here")
@@ -182,6 +190,10 @@ pub fn decide(method: &Method, uri: &Uri, image_port: u16) -> Decision {
 
     if is_crash_report(uri.path()) {
         return Decision::CrashReport;
+    }
+
+    if *method == Method::GET && uri.path() == HEALTH_PATH {
+        return Decision::Health;
     }
 
     Decision::NotFound
@@ -302,6 +314,24 @@ mod tests {
     }
 
     #[test]
+    fn the_health_check_is_only_for_this_computer() {
+        assert_eq!(decided(Method::GET, "/health"), Decision::Health);
+
+        assert_eq!(
+            decided(Method::GET, "http://127.0.0.1:26002/health"),
+            Decision::Health
+        );
+
+        assert_eq!(decided(Method::POST, "/health"), Decision::NotFound);
+        assert_eq!(decided(Method::GET, "/health/more"), Decision::NotFound);
+
+        assert_eq!(
+            decided(Method::GET, "http://example.com/health"),
+            Decision::Blocked
+        );
+    }
+
+    #[test]
     fn pictures_from_this_computer_are_answered_here() {
         assert_eq!(
             decided(Method::GET, "http://127.0.0.1:26001/Character/1_64.jpg"),
@@ -367,6 +397,9 @@ mod tests {
                        Host: 127.0.0.1:26001\r\n\r\n";
 
         assert_eq!(status_line(picture).await, "HTTP/1.1 404 Not Found");
+
+        let health = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        assert_eq!(status_line(health).await, "HTTP/1.1 200 OK");
     }
 
     #[tokio::test]

@@ -138,8 +138,6 @@ async fn main() {
         gateway_address
     };
 
-    let proxy_server = proxy::run(proxy_listener, config.image_port, gateway_target);
-    tokio::spawn(proxy_server);
     tokio::spawn(images::run(image_listener));
 
     // Without the certificates the client's HTTPS requests fail on this computer, so it's
@@ -161,6 +159,10 @@ async fn main() {
         }
         None => println!("The feature flags server and the gateway are off"),
     }
+
+    // Started last: its health check says the server is up, so every port has to be open first
+    let proxy_server = proxy::run(proxy_listener, config.image_port, gateway_target);
+    tokio::spawn(proxy_server);
 
     let server = Arc::new(Server {
         config,
