@@ -2,7 +2,8 @@
 //!
 //! Each of the client's two programs needs a rule blocking everything it sends out. Windows
 //! Firewall leaves traffic within this computer alone, so the client can still reach this
-//! server. The rules are only checked here. Making them is the client setup's work.
+//! server. Checking the rules takes no special rights. Adding or removing them makes Windows ask
+//! for permission.
 
 use std::path::Path;
 use std::process::Command;
@@ -26,26 +27,147 @@ const QUERY: &str = "$ErrorActionPreference = 'Stop'; \
 
 /// Checks the client in `client_folder` is blocked from reaching outside this computer.
 pub fn check(client_folder: &Path) -> Result<(), String> {
+    let report = ask_windows()?;
+    check_report(&report, client_folder)
+}
+
+/// Adds the rules the client in `client_folder` is missing, then checks they're there. Windows
+/// asks for permission, but only if there are any to add.
+pub fn block(client_folder: &Path) -> Result<(), String> {
+    let report = ask_windows()?;
+    check_profiles(&report)?;
+
+    let mut commands = Vec::new();
+
+    for program in PROGRAMS {
+        let path = windows_path(&client_folder.join(program));
+
+        if !is_blocked(&report, &path) {
+            commands.push(add_command(&path, program));
+        }
+    }
+
+    if commands.is_empty() {
+        return Ok(());
+    }
+
+    if let Err(error) = run(&as_administrator(&commands.join("; "))) {
+        return Err(format!("the firewall rules weren't added: {error}"));
+    }
+
+    check(client_folder)
+}
+
+/// Removes the rules `block` added for the client in `client_folder`, and no others. Gives false
+/// if there weren't any, and then Windows doesn't ask for permission.
+pub fn unblock(client_folder: &Path) -> Result<bool, String> {
+    let ours = our_rules(client_folder);
+    let list = format!("{ours} | ForEach-Object {{ $_.DisplayName }}; exit 0");
+    let remove = format!("{ours} | Remove-NetFirewallRule");
+
+    let found = match run(&list) {
+        Ok(found) => found,
+        Err(error) => return Err(format!("couldn't ask Windows about its firewall: {error}")),
+    };
+
+    if found.trim().is_empty() {
+        return Ok(false);
+    }
+
+    match run(&as_administrator(&remove)) {
+        Ok(_) => Ok(true),
+        Err(error) => Err(format!("the firewall rules weren't removed: {error}")),
+    }
+}
+
+fn ask_windows() -> Result<String, String> {
+    match run(QUERY) {
+        Ok(report) => Ok(report),
+        Err(error) => Err(format!("couldn't ask Windows about its firewall: {error}")),
+    }
+}
+
+/// Runs a PowerShell script and gives what it printed.
+fn run(script: &str) -> Result<String, String> {
     let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", QUERY])
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output();
 
     let output = match output {
         Ok(output) => output,
-        Err(error) => return Err(format!("couldn't ask Windows about its firewall: {error}")),
+        Err(error) => return Err(error.to_string()),
     };
 
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("couldn't ask Windows about its firewall: {error}"));
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+/// A script that runs `script` in a second PowerShell, which Windows asks permission for.
+fn as_administrator(script: &str) -> String {
+    let script = quoted(&format!("$ErrorActionPreference = 'Stop'; {script}"));
+
+    format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $second = Start-Process powershell -Verb RunAs -Wait -PassThru \
+         -ArgumentList '-NoProfile', '-NonInteractive', '-Command', {script}; \
+         exit $second.ExitCode"
+    )
+}
+
+fn add_command(path: &str, program: &str) -> String {
+    let name = quoted(&rule_name(program));
+    let path = quoted(path);
+
+    format!(
+        "New-NetFirewallRule -DisplayName {name} -Direction Outbound -Action Block \
+         -Program {path}"
+    )
+}
+
+/// The rules with our name on them, for this client's programs.
+fn our_rules(client_folder: &Path) -> String {
+    let mut paths = Vec::new();
+
+    for program in PROGRAMS {
+        paths.push(quoted(&windows_path(&client_folder.join(program))));
     }
 
-    let report = String::from_utf8_lossy(&output.stdout);
-    check_report(&report, client_folder)
+    format!(
+        "Get-NetFirewallRule -DisplayName 'eve-rs: *' -ErrorAction SilentlyContinue | \
+         Where-Object {{ ($_ | Get-NetFirewallApplicationFilter).Program -in {} }}",
+        paths.join(", ")
+    )
+}
+
+fn rule_name(program: &str) -> String {
+    format!("eve-rs: {}", program.trim_start_matches("bin64\\"))
+}
+
+/// Text as PowerShell reads it literally, with any quotes in it doubled.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
 }
 
 /// The same check, on what Windows said.
 fn check_report(report: &str, client_folder: &Path) -> Result<(), String> {
+    check_profiles(report)?;
+
+    for program in PROGRAMS {
+        let path = windows_path(&client_folder.join(program));
+
+        if !is_blocked(report, &path) {
+            return Err(missing_rule(&path, program));
+        }
+    }
+
+    Ok(())
+}
+
+/// Rules only count while the firewall itself is on.
+fn check_profiles(report: &str) -> Result<(), String> {
     for line in report.lines() {
         let parts: Vec<&str> = line.trim().split('|').collect();
 
@@ -57,14 +179,6 @@ fn check_report(report: &str, client_folder: &Path) -> Result<(), String> {
             );
 
             return Err(reason);
-        }
-    }
-
-    for program in PROGRAMS {
-        let path = windows_path(&client_folder.join(program));
-
-        if !is_blocked(report, &path) {
-            return Err(missing_rule(&path, program));
         }
     }
 
@@ -94,13 +208,12 @@ fn is_blocked(report: &str, program: &str) -> bool {
 }
 
 fn missing_rule(path: &str, program: &str) -> String {
-    let name = program.trim_start_matches("bin64\\");
+    let command = add_command(path, program);
 
     format!(
         "Windows Firewall has no rule, switched on, blocking {path} from reaching outside this \
          computer, so it could reach CCP's servers. To add one, run this in PowerShell as \
-         administrator:\n  New-NetFirewallRule -DisplayName \"eve-rs: {name}\" -Direction \
-         Outbound -Action Block -Program \"{path}\""
+         administrator:\n  {command}"
     )
 }
 
@@ -164,6 +277,32 @@ mod tests {
             let error = checked(&report).unwrap_err();
             assert!(error.contains("exefile.exe"), "{error}");
         }
+    }
+
+    #[test]
+    fn a_quote_in_the_folder_does_not_end_the_text_early() {
+        let command = add_command("D:\\Rey's EVE\\bin64\\exefile.exe", "bin64\\exefile.exe");
+
+        assert_eq!(
+            command,
+            "New-NetFirewallRule -DisplayName 'eve-rs: exefile.exe' -Direction Outbound \
+             -Action Block -Program 'D:\\Rey''s EVE\\bin64\\exefile.exe'"
+        );
+
+        // Quoted again, to go through the first PowerShell to the second
+        let script = as_administrator(&command);
+        assert!(script.contains("''D:\\Rey''''s EVE\\"), "{script}");
+    }
+
+    #[test]
+    fn only_our_rules_for_this_client_are_removed() {
+        let rules = our_rules(Path::new("D:/EVE/tq"));
+
+        assert!(rules.contains("-DisplayName 'eve-rs: *'"), "{rules}");
+        assert!(
+            rules.contains("'D:\\EVE\\tq\\bin64\\exefile.exe'"),
+            "{rules}"
+        );
     }
 
     #[test]

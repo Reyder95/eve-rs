@@ -15,7 +15,7 @@ const HEADER_POSITION: usize = 0x3c;
 pub struct Program {
     /// Inside the client's `tq` folder.
     pub path: &'static str,
-    clean_sha256: &'static str,
+    pub clean_sha256: &'static str,
     patched_sha256: &'static str,
     edits: &'static [Edit],
 }

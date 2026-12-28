@@ -1,0 +1,12 @@
+[package]
+name = "patcher"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+config = { path = "../../crates/config" }
+launch = { path = "../../crates/launch" }
+patch = { path = "../../crates/patch" }
+
+[lints]
+workspace = true

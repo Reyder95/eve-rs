@@ -21,6 +21,8 @@ const NAMES: [&str; 3] = [
     "dev-public-gateway.evetech.net",
 ];
 
+const CERTIFICATE_START: &str = "-----BEGIN CERTIFICATE-----";
+
 /// All as PEM text.
 pub struct Certificates {
     /// What the server shows, with the authority's after it.
@@ -102,6 +104,44 @@ fn named(name: &str) -> DistinguishedName {
     out
 }
 
+/// The authority of the certificates in `folder`, or None if there aren't any yet.
+pub fn authority_in(folder: &Path) -> Result<Option<String>, String> {
+    let path = folder.join(config::CERTIFICATE_FILE);
+
+    if !path.exists() {
+        return Ok(None);
+    }
+
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) => return Err(format!("couldn't read {}: {error}", path.display())),
+    };
+
+    // It comes after the server's own
+    let start = text.rfind(CERTIFICATE_START).unwrap_or(0);
+
+    if start == 0 {
+        return Err(format!(
+            "{} should have two certificates in it. Delete that folder to make new ones",
+            path.display()
+        ));
+    }
+
+    Ok(Some(text[start..].to_string()))
+}
+
+/// Makes certificates in `folder` if it has none. Gives their authority either way, so every
+/// client set up from here trusts the same one.
+pub fn find_or_make(folder: &Path) -> Result<String, String> {
+    if let Some(authority) = authority_in(folder)? {
+        return Ok(authority);
+    }
+
+    let made = make()?;
+    save(&made, folder)?;
+    Ok(made.authority)
+}
+
 /// Puts the server's certificate and key where the server looks for them.
 pub fn save(certificates: &Certificates, folder: &Path) -> Result<(), String> {
     match write_files(certificates, folder) {
@@ -133,6 +173,20 @@ mod tests {
         assert_eq!(made.certificate.matches("BEGIN CERTIFICATE").count(), 2);
         assert!(made.certificate.ends_with(&made.authority));
         assert_eq!(made.key.matches("PRIVATE KEY").count(), 2);
+    }
+
+    #[test]
+    fn certificates_are_made_once_and_kept() {
+        let folder = std::env::temp_dir().join("eve-rs-kept-certificates");
+        let _ = fs::remove_dir_all(&folder);
+
+        assert_eq!(authority_in(&folder), Ok(None));
+
+        let authority = find_or_make(&folder).unwrap();
+
+        assert!(authority.starts_with(CERTIFICATE_START));
+        assert_eq!(authority_in(&folder), Ok(Some(authority.clone())));
+        assert_eq!(find_or_make(&folder), Ok(authority));
     }
 
     #[test]

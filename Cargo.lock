@@ -641,6 +641,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "patcher"
+version = "0.1.0"
+dependencies = [
+ "config",
+ "launch",
+ "patch",
+]
+
+[[package]]
 name = "pem"
 version = "4.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

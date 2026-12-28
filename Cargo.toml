@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/config", "crates/launch", "crates/patch", "crates/server", "crates/wire", "tools/probe", "tools/scale", "tools/start", "tools/wiretap"]
+members = ["crates/config", "crates/launch", "crates/patch", "crates/server", "crates/wire", "tools/patcher", "tools/probe", "tools/scale", "tools/start", "tools/wiretap"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# The Windows linker complains that it can't find vswhere.exe, then works without it
+linker_messages = "allow"

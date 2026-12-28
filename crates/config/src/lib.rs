@@ -205,6 +205,15 @@ where
     Ok(config)
 }
 
+/// Writes one config file with these settings, over the one that's there.
+pub fn store<T: Serialize>(path: &Path, config: &T) -> Result<(), ConfigError> {
+    match serde_json::to_value(config) {
+        Ok(Value::Object(settings)) => save(path, &settings),
+        Ok(_) => Err(ConfigError::NotAnObject { path: path.into() }),
+        Err(error) => Err(invalid(path, error)),
+    }
+}
+
 /// Adds each default setting the file doesn't have, after the ones it does. Returns the names
 /// of the settings added.
 fn add_missing(written: &mut Map<String, Value>, defaults: &Map<String, Value>) -> Vec<String> {
@@ -469,6 +478,20 @@ mod tests {
 
         assert_eq!(config.client_folder, PathBuf::from("E:/EVE/tq"));
         assert_eq!(config.server_address, IpAddr::from([192, 168, 1, 20]));
+    }
+
+    #[test]
+    fn stored_settings_load_the_same() {
+        let path = test_file("stored");
+
+        let config = StartConfig {
+            client_folder: PathBuf::from("D:/EVE/tq"),
+            ..StartConfig::default()
+        };
+
+        store(&path, &config).unwrap();
+
+        assert_eq!(load::<StartConfig>(&path).unwrap(), config);
     }
 
     #[test]

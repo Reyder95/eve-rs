@@ -10,8 +10,10 @@ pub const START_INI: &str = "start.ini";
 /// The two lists of certificates the client trusts. They start out the same.
 pub const TRUST_LISTS: [&str; 2] = ["bin64\\cacert.pem", "bin64\\packages\\certifi\\cacert.pem"];
 
-const START_INI_SHA256: &str = "f97954837f93412a435dc82e2bdce6e94c9ef43a34113b5d706a81d59c1f4bd0";
-const TRUST_LIST_SHA256: &str = "54abc073292ab1b3ea95361d7e9fbc0fdf3c2b74777f0a4e2b6ec26670f0a453";
+pub const START_INI_SHA256: &str =
+    "f97954837f93412a435dc82e2bdce6e94c9ef43a34113b5d706a81d59c1f4bd0";
+pub const TRUST_LIST_SHA256: &str =
+    "54abc073292ab1b3ea95361d7e9fbc0fdf3c2b74777f0a4e2b6ec26670f0a453";
 
 /// `start.ini` with this server in it. Placebo leaves the connection unencrypted, because only
 /// CCP's servers can do the encryption the client normally asks for.

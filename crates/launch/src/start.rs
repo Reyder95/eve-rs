@@ -12,6 +12,9 @@ use std::os::windows::process::CommandExt;
 
 const PROGRAM: &str = "bin64\\exefile.exe";
 
+/// The client's list of who to trust, beside its program. The patcher adds our certificates to it.
+const TRUST_LIST: &str = "cacert.pem";
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -43,6 +46,8 @@ pub fn command(client_folder: &Path, server: &Server) -> Result<Command, String>
         None => client_folder.to_path_buf(),
     };
 
+    let trust_list = bin64.join(TRUST_LIST);
+
     let mut command = Command::new(&program);
     command.current_dir(bin64);
     command.args(["/noCrashReportUpload", &missing_files, &port]);
@@ -55,6 +60,10 @@ pub fn command(client_folder: &Path, server: &Server) -> Result<Command, String>
     command.env("NO_PROXY", NOT_THROUGH_THE_PROXY);
     command.env("EVE_CLIENT_SENTRY_DSN", crash_reports);
     command.env("EO_REMOTEFILECACHEFOLDER", game_files);
+
+    // Without this the feature flags only trust what Windows trusts, which leaves our certificate
+    // out
+    command.env("SSL_CERT_FILE", trust_list);
 
     Ok(command)
 }
@@ -213,6 +222,16 @@ mod tests {
         let game_files = client.parent().unwrap().join("ResFiles");
         let expected = Some(game_files.as_os_str());
         assert_eq!(setting(&command, "EO_REMOTEFILECACHEFOLDER"), expected);
+    }
+
+    #[test]
+    fn the_feature_flags_use_the_clients_own_trust_list() {
+        let client = pretend_client("trust");
+        let command = command(&client, &this_computer()).unwrap();
+
+        let trust_list = client.join("bin64").join("cacert.pem");
+        let expected = Some(trust_list.as_os_str());
+        assert_eq!(setting(&command, "SSL_CERT_FILE"), expected);
     }
 
     #[test]

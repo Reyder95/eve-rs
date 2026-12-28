@@ -125,7 +125,7 @@ fn start_clients(options: &Options) -> Result<Vec<Started>, String> {
     if !certificates.join(config::CERTIFICATE_FILE).exists() {
         return Err(format!(
             "there are no certificates in {}, so the server's feature flags and gateway are off. \
-             Set certificatesFolder in config/server.json, then start the server again",
+             Set the client up with Patch.bat, then start the server again",
             certificates.display()
         ));
     }
