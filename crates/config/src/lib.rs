@@ -35,8 +35,8 @@ pub struct ServerConfig {
     pub auto_create_accounts: bool,
     /// Turned off, any password works for any account.
     pub check_passwords: bool,
-    /// Turned on, every account is an Alpha clone, with Alpha's limits. Off, every account is
-    /// Omega.
+    /// Turned on, new accounts are Alpha clones, with Alpha's limits. Off, they're Omega. An
+    /// account stays what it was made as.
     pub alpha_clones: bool,
     /// Where the client sends its web requests, so none of them leave this computer.
     pub proxy_port: u16,

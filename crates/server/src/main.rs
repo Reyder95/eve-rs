@@ -422,7 +422,7 @@ async fn run_handshake(
                     caller = Some(Caller {
                         account_name: account.name,
                         created: clock::from_unix_seconds(account.created_at),
-                        omega: !server.config.alpha_clones,
+                        omega: account.omega,
                     });
 
                     handshake.accept(session, PLAYERS_ONLINE, server.config.image_port)

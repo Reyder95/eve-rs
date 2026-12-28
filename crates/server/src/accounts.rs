@@ -16,6 +16,8 @@ pub struct Account {
     pub password_hash: Vec<u8>,
     /// Seconds since 1970.
     pub created_at: i64,
+    /// Omega, or Alpha with its limits.
+    pub omega: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -59,7 +61,7 @@ impl Refused {
 
 /// The account with this name, whatever its case.
 pub fn find(database: &Connection, name: &str) -> rusqlite::Result<Option<Account>> {
-    let query = "SELECT id, name, password_hash, created_at FROM accounts WHERE name = ?1";
+    let query = "SELECT id, name, password_hash, created_at, omega FROM accounts WHERE name = ?1";
 
     match database.query_row(query, [name], read_account) {
         Ok(account) => Ok(Some(account)),
@@ -72,16 +74,21 @@ pub fn create(
     database: &Connection,
     name: &str,
     password_hash: &[u8],
+    omega: bool,
 ) -> rusqlite::Result<Account> {
-    let insert = "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, ?2, ?3)";
     let created_at = now();
-    database.execute(insert, (name, password_hash, created_at))?;
+
+    let insert = "INSERT INTO accounts (name, password_hash, created_at, omega)
+        VALUES (?1, ?2, ?3, ?4)";
+
+    database.execute(insert, (name, password_hash, created_at, omega))?;
 
     Ok(Account {
         id: database.last_insert_rowid(),
         name: name.to_string(),
         password_hash: password_hash.to_vec(),
         created_at,
+        omega,
     })
 }
 
@@ -113,7 +120,9 @@ pub fn log_in(
                 return Err(Refused::UnknownAccount(name.to_string()));
             }
 
-            match create(database, name, password_hash) {
+            let omega = !config.alpha_clones;
+
+            match create(database, name, password_hash, omega) {
                 Ok(account) => Ok(LoggedIn {
                     account,
                     created: true,
@@ -129,12 +138,14 @@ fn read_account(row: &Row) -> rusqlite::Result<Account> {
     let name = row.get(1)?;
     let password_hash = row.get(2)?;
     let created_at = row.get(3)?;
+    let omega = row.get(4)?;
 
     Ok(Account {
         id,
         name,
         password_hash,
         created_at,
+        omega,
     })
 }
 
@@ -167,7 +178,7 @@ mod tests {
     #[test]
     fn a_created_account_can_be_found_by_any_case() {
         let database = new_database();
-        let created = create(&database, "Scarlet", b"hash").unwrap();
+        let created = create(&database, "Scarlet", b"hash", true).unwrap();
 
         let found = find(&database, "sCARLET").unwrap();
 
@@ -198,6 +209,27 @@ mod tests {
         let second = log_in(&database, "Crimson", b"hash", &config).unwrap();
 
         assert_ne!(first.account.id, second.account.id);
+    }
+
+    #[test]
+    fn changing_the_clone_setting_only_affects_new_accounts() {
+        let database = new_database();
+        let omega = ServerConfig::default();
+
+        let alpha = ServerConfig {
+            alpha_clones: true,
+            ..ServerConfig::default()
+        };
+
+        log_in(&database, "Scarlet", b"hash", &omega).unwrap();
+        log_in(&database, "Crimson", b"hash", &alpha).unwrap();
+
+        // Each logs in again with the setting the other way round
+        let scarlet = log_in(&database, "Scarlet", b"hash", &alpha).unwrap();
+        let crimson = log_in(&database, "Crimson", b"hash", &omega).unwrap();
+
+        assert!(scarlet.account.omega);
+        assert!(!crimson.account.omega);
     }
 
     #[test]

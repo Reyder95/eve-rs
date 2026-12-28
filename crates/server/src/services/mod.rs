@@ -8,6 +8,7 @@ mod invbroker;
 mod machonet;
 mod raffle;
 mod subscription;
+mod tutorial;
 mod values;
 
 use wire::PyValue;
@@ -42,6 +43,7 @@ pub fn call(call: &Call, caller: &Caller) -> Answer {
         "subscriptionMgr" => subscription::call(call, caller),
         "loginCampaignManager" => campaigns::call(call),
         "seasonalLoginCampaignManager" => campaigns::call(call),
+        "air_npe" => tutorial::call(call),
         _ => Answer::Unhandled,
     }
 }

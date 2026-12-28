@@ -23,6 +23,8 @@ pub const MIGRATIONS: &[&str] = &[
         password_hash BLOB NOT NULL,
         created_at INTEGER NOT NULL
     );",
+    // 2. Each account is Omega (1) or Alpha (0). The ones from before this are Omega.
+    "ALTER TABLE accounts ADD COLUMN omega INTEGER NOT NULL DEFAULT 1 CHECK (omega IN (0, 1));",
 ];
 
 #[derive(Debug)]
@@ -226,6 +228,22 @@ mod tests {
         database.execute(insert, ["Scarlet"]).unwrap();
 
         assert!(database.execute(insert, ["scarlet"]).is_err());
+    }
+
+    #[test]
+    fn accounts_from_before_clone_grades_are_omega() {
+        let mut database = Connection::open_in_memory().unwrap();
+        migrate(&mut database, &MIGRATIONS[..1]).unwrap();
+
+        let insert = "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, x'00', 0)";
+        database.execute(insert, ["Scarlet"]).unwrap();
+
+        migrate(&mut database, MIGRATIONS).unwrap();
+
+        let query = "SELECT omega FROM accounts WHERE name = 'Scarlet'";
+        let omega: bool = database.query_row(query, [], |row| row.get(0)).unwrap();
+
+        assert!(omega);
     }
 
     #[test]
