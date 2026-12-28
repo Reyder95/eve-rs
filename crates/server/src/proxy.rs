@@ -4,7 +4,8 @@
 //! asks for a line to a site, such as "public-gateway.evetech.net:443", which the client then
 //! talks TLS over. A plain request names the whole address, such as "http://example.com/page",
 //! or only the path when it's meant for this server itself. Only CCP's gateway, which this server
-//! stands in for, will get a line. Nothing is ever passed on to anywhere else.
+//! stands in for, will get a line, and it always goes to this server's own gateway. Nothing is
+//! ever passed on to anywhere else.
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -15,6 +16,7 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
+use tokio::io;
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::images;
@@ -43,8 +45,8 @@ pub enum Decision {
     NotFound,
 }
 
-/// `image_port` is where this server's pictures are.
-pub async fn run(listener: TcpListener, image_port: u16) {
+/// `image_port` is where this server's pictures are, and `gateway` where its gateway is.
+pub async fn run(listener: TcpListener, image_port: u16, gateway: SocketAddr) {
     loop {
         let (socket, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -54,13 +56,17 @@ pub async fn run(listener: TcpListener, image_port: u16) {
             }
         };
 
-        tokio::spawn(serve(socket, peer, image_port));
+        tokio::spawn(serve(socket, peer, image_port, gateway));
     }
 }
 
-async fn serve(socket: TcpStream, peer: SocketAddr, image_port: u16) {
-    let service = service_fn(move |request| answer(request, image_port));
-    let connection = http1::Builder::new().serve_connection(TokioIo::new(socket), service);
+async fn serve(socket: TcpStream, peer: SocketAddr, image_port: u16, gateway: SocketAddr) {
+    let service = service_fn(move |request| answer(request, image_port, gateway));
+
+    // Upgrades are what let a CONNECT become a line of its own once it's answered
+    let connection = http1::Builder::new()
+        .serve_connection(TokioIo::new(socket), service)
+        .with_upgrades();
 
     if let Err(error) = connection.await {
         println!("Proxy: the connection from {peer} failed: {error}");
@@ -70,6 +76,7 @@ async fn serve(socket: TcpStream, peer: SocketAddr, image_port: u16) {
 async fn answer(
     request: Request<Incoming>,
     image_port: u16,
+    gateway: SocketAddr,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let method = request.method();
     let uri = request.uri();
@@ -82,12 +89,19 @@ async fn answer(
             println!("Proxy: {method} {path} is a crash report, thrown away");
             (StatusCode::OK, "{}")
         }
-        Decision::Gateway => {
-            println!("Proxy: {method} {uri} is for the gateway, which comes in step 1.6d");
+        Decision::Gateway => match TcpStream::connect(gateway).await {
+            Ok(gateway_line) => {
+                println!("Proxy: {method} {uri} goes to this server's gateway");
+                tokio::spawn(tunnel(request, gateway_line));
+                (StatusCode::OK, "")
+            }
+            Err(error) => {
+                println!("Proxy: {method} {uri} couldn't reach the gateway at {gateway}: {error}");
 
-            let text = "This server's gateway comes in step 1.6d";
-            (StatusCode::BAD_GATEWAY, text)
-        }
+                let text = "This server's gateway is off";
+                (StatusCode::BAD_GATEWAY, text)
+            }
+        },
         Decision::MissingResource => {
             println!("Proxy: {method} {uri} is a game file the client is missing");
 
@@ -117,6 +131,24 @@ async fn answer(
     let mut response = Response::new(Full::new(Bytes::from(text)));
     *response.status_mut() = status;
     Ok(response)
+}
+
+/// Once the client has been told yes, joins its line to the gateway's and copies what comes
+/// down each one to the other, until either side closes.
+async fn tunnel(request: Request<Incoming>, mut gateway_line: TcpStream) {
+    let upgraded = match hyper::upgrade::on(request).await {
+        Ok(upgraded) => upgraded,
+        Err(error) => {
+            println!("Proxy: the line to the gateway never opened: {error}");
+            return;
+        }
+    };
+
+    let mut client_line = TokioIo::new(upgraded);
+
+    if let Err(error) = io::copy_bidirectional(&mut client_line, &mut gateway_line).await {
+        println!("Proxy: the line to the gateway broke: {error}");
+    }
 }
 
 /// What to do with a request, from its method and where it's going.
@@ -282,18 +314,37 @@ mod tests {
         );
     }
 
-    /// Sends one request to a proxy on a free port, and gives the first line of the answer.
-    async fn status_line(request: &str) -> String {
+    const GATEWAY_CONNECT: &str = "CONNECT public-gateway.evetech.net:443 HTTP/1.1\r\n\
+                                   Host: public-gateway.evetech.net:443\r\n\r\n";
+
+    /// Starts a proxy on a free port, sending gateway lines to `gateway`.
+    async fn start_proxy(gateway: SocketAddr) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(run(listener, IMAGE_PORT));
+        tokio::spawn(run(listener, IMAGE_PORT, gateway));
+        address
+    }
 
-        let mut stream = TcpStream::connect(address).await.unwrap();
+    /// An address nothing is listening on.
+    async fn nowhere() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap()
+    }
+
+    /// Sends one request and gives the whole answer, or as much as came at once.
+    async fn ask(stream: &mut TcpStream, request: &str) -> String {
         stream.write_all(request.as_bytes()).await.unwrap();
 
         let mut answer = vec![0; 1024];
         let count = stream.read(&mut answer).await.unwrap();
-        let text = String::from_utf8_lossy(&answer[..count]).to_string();
+        String::from_utf8_lossy(&answer[..count]).to_string()
+    }
+
+    /// Sends one request to a proxy on a free port, and gives the first line of the answer.
+    async fn status_line(request: &str) -> String {
+        let proxy = start_proxy(nowhere().await).await;
+        let mut stream = TcpStream::connect(proxy).await.unwrap();
+        let text = ask(&mut stream, request).await;
 
         match text.split_once("\r\n") {
             Some((first, _)) => first.to_string(),
@@ -316,5 +367,40 @@ mod tests {
                        Host: 127.0.0.1:26001\r\n\r\n";
 
         assert_eq!(status_line(picture).await, "HTTP/1.1 404 Not Found");
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_is_off_is_said_so() {
+        assert_eq!(
+            status_line(GATEWAY_CONNECT).await,
+            "HTTP/1.1 502 Bad Gateway"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_gateway_line_carries_bytes_both_ways() {
+        // Stands in for the gateway: answers whatever comes with "pong"
+        let gateway = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let gateway_address = gateway.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            let (mut line, _) = gateway.accept().await.unwrap();
+            let mut heard = vec![0; 4];
+            line.read_exact(&mut heard).await.unwrap();
+            assert_eq!(heard, b"ping");
+            line.write_all(b"pong").await.unwrap();
+        });
+
+        let proxy = start_proxy(gateway_address).await;
+        let mut stream = TcpStream::connect(proxy).await.unwrap();
+
+        let answer = ask(&mut stream, GATEWAY_CONNECT).await;
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+
+        stream.write_all(b"ping").await.unwrap();
+
+        let mut heard = vec![0; 4];
+        stream.read_exact(&mut heard).await.unwrap();
+        assert_eq!(heard, b"pong");
     }
 }

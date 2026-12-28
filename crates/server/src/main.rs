@@ -6,6 +6,7 @@ mod config;
 mod connection;
 mod database;
 mod flags;
+mod gateway;
 mod handshake;
 mod images;
 mod packet;
@@ -129,7 +130,17 @@ async fn main() {
     let image_setting = "imagePort in config/server.json";
     let image_listener = listen(image_address, "pictures", image_setting).await;
 
-    tokio::spawn(proxy::run(proxy_listener, config.image_port));
+    let gateway_address = SocketAddr::new(config.address, config.gateway_port);
+
+    // Listening on every address includes this computer's own, which the proxy can reach
+    let gateway_target = if config.address.is_unspecified() {
+        SocketAddr::from(([127, 0, 0, 1], config.gateway_port))
+    } else {
+        gateway_address
+    };
+
+    let proxy_server = proxy::run(proxy_listener, config.image_port, gateway_target);
+    tokio::spawn(proxy_server);
     tokio::spawn(images::run(image_listener));
 
     // Without the certificates the client's HTTPS requests fail on this computer, so it's
@@ -140,9 +151,16 @@ async fn main() {
             let flags_setting = "featureFlagsPort in config/server.json";
             let flags_listener = listen(flags_address, "feature flags", flags_setting).await;
 
+            let gateway_setting = "gatewayPort in config/server.json";
+            let gateway_listener = listen(gateway_address, "the gateway", gateway_setting).await;
+
+            // gRPC only runs over HTTP/2
+            let gateway_acceptor = tls::speaking(&acceptor, &["h2"]);
+
             tokio::spawn(flags::run(flags_listener, acceptor));
+            tokio::spawn(gateway::run(gateway_listener, gateway_acceptor));
         }
-        None => println!("The feature flags server is off"),
+        None => println!("The feature flags server and the gateway are off"),
     }
 
     let server = Arc::new(Server {

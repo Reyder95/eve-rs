@@ -1,5 +1,7 @@
 //! Pretends to be an EVE client, so the server can be tried without starting the real one.
 
+mod gateway;
+
 use std::env;
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -27,7 +29,10 @@ const USAGE: &str = "Usage:
   probe flags <certificate> [flags address]
                                       ask for feature flags over TLS, accepting only the
                                       certificate in the file given, such as
-                                      gateway-dns-cert.pem";
+                                      gateway-dns-cert.pem
+  probe gateway <certificate> [proxy address]
+                                      call the gateway through the proxy, the way the client
+                                      does, accepting only the certificate in the file given";
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:26000";
 const DEFAULT_PROXY_ADDRESS: &str = "127.0.0.1:26002";
@@ -129,6 +134,22 @@ fn main() {
             };
 
             flags(&certificate, &flags_address)
+        }
+        "gateway" => {
+            let certificate = match args.get(2) {
+                Some(certificate) => PathBuf::from(certificate),
+                None => {
+                    println!("{USAGE}");
+                    return;
+                }
+            };
+
+            let proxy_address = match args.get(3) {
+                Some(address) => address.clone(),
+                None => DEFAULT_PROXY_ADDRESS.to_string(),
+            };
+
+            gateway::gateway(&certificate, &proxy_address)
         }
         _ => {
             println!("{USAGE}");
@@ -241,7 +262,7 @@ fn proxy(address: &str) -> io::Result<()> {
         (
             "CONNECT public-gateway.evetech.net:443 HTTP/1.1\r\n\
              Host: public-gateway.evetech.net:443\r\n\r\n",
-            "HTTP/1.1 502 Bad Gateway",
+            "HTTP/1.1 200 OK",
         ),
         (
             "CONNECT sentry.io:443 HTTP/1.1\r\nHost: sentry.io:443\r\n\r\n",

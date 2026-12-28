@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 http-body-util = "0.1.5"
-hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper = { version = "1.13.1", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }

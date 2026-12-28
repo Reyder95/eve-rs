@@ -80,6 +80,18 @@ pub fn acceptor(folder: &Path, protocols: &[&str]) -> Result<TlsAcceptor, String
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
+/// The same certificate, offering other protocols instead.
+pub fn speaking(acceptor: &TlsAcceptor, protocols: &[&str]) -> TlsAcceptor {
+    let mut config = ServerConfig::clone(acceptor.config());
+    config.alpn_protocols.clear();
+
+    for protocol in protocols {
+        config.alpn_protocols.push(protocol.as_bytes().to_vec());
+    }
+
+    TlsAcceptor::from(Arc::new(config))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
