@@ -14,6 +14,8 @@ pub struct Account {
     pub id: i64,
     pub name: String,
     pub password_hash: Vec<u8>,
+    /// Seconds since 1970.
+    pub created_at: i64,
 }
 
 #[derive(Debug, PartialEq)]
@@ -57,7 +59,7 @@ impl Refused {
 
 /// The account with this name, whatever its case.
 pub fn find(database: &Connection, name: &str) -> rusqlite::Result<Option<Account>> {
-    let query = "SELECT id, name, password_hash FROM accounts WHERE name = ?1";
+    let query = "SELECT id, name, password_hash, created_at FROM accounts WHERE name = ?1";
 
     match database.query_row(query, [name], read_account) {
         Ok(account) => Ok(Some(account)),
@@ -72,12 +74,14 @@ pub fn create(
     password_hash: &[u8],
 ) -> rusqlite::Result<Account> {
     let insert = "INSERT INTO accounts (name, password_hash, created_at) VALUES (?1, ?2, ?3)";
-    database.execute(insert, (name, password_hash, now()))?;
+    let created_at = now();
+    database.execute(insert, (name, password_hash, created_at))?;
 
     Ok(Account {
         id: database.last_insert_rowid(),
         name: name.to_string(),
         password_hash: password_hash.to_vec(),
+        created_at,
     })
 }
 
@@ -124,11 +128,13 @@ fn read_account(row: &Row) -> rusqlite::Result<Account> {
     let id = row.get(0)?;
     let name = row.get(1)?;
     let password_hash = row.get(2)?;
+    let created_at = row.get(3)?;
 
     Ok(Account {
         id,
         name,
         password_hash,
+        created_at,
     })
 }
 

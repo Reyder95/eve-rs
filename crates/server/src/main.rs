@@ -31,7 +31,7 @@ use crate::accounts::{LoggedIn, Refused};
 use crate::connection::Connection;
 use crate::handshake::{Handshake, Outcome, Session};
 use crate::packet::Packet;
-use crate::services::Answer;
+use crate::services::{Answer, Caller};
 
 const USAGE: &str =
     "Usage: server [--config <folder>] [--data <folder>] [--address <ip>] [--port <number>]
@@ -262,12 +262,15 @@ async fn handle_connection(
     peer: SocketAddr,
     server: Arc<Server>,
 ) {
-    let name = match run_handshake(&mut connection, number, peer, &server).await {
-        Some(name) => name,
+    let caller = match run_handshake(&mut connection, number, peer, &server).await {
+        Some(caller) => caller,
         None => return,
     };
 
-    println!("Connection {number} is logged in as {name}");
+    println!(
+        "Connection {number} is logged in as {}",
+        caller.account_name
+    );
 
     loop {
         let value = match receive(&mut connection, number).await {
@@ -275,7 +278,7 @@ async fn handle_connection(
             None => return,
         };
 
-        let reply = match dispatch(&value, number) {
+        let reply = match dispatch(&value, number, &caller) {
             Some(reply) => reply,
             None => continue,
         };
@@ -287,7 +290,7 @@ async fn handle_connection(
 }
 
 /// The reply to a packet from a logged-in client. Some packets don't get one.
-fn dispatch(message: &PyValue, number: usize) -> Option<PyValue> {
+fn dispatch(message: &PyValue, number: usize, caller: &Caller) -> Option<PyValue> {
     let packet = match packet::read(message) {
         Ok(packet) => packet,
         Err(reason) => {
@@ -297,7 +300,7 @@ fn dispatch(message: &PyValue, number: usize) -> Option<PyValue> {
     };
 
     match packet.kind {
-        packet::CALL_REQUEST => Some(answer_call(&packet, number)),
+        packet::CALL_REQUEST => Some(answer_call(&packet, number, caller)),
         packet::PING_REQUEST => Some(packet::ping_response(&packet)),
         _ => {
             println!(
@@ -313,7 +316,7 @@ fn dispatch(message: &PyValue, number: usize) -> Option<PyValue> {
 
 /// Every call gets a response. Answering None to the ones the server can't do yet keeps the
 /// client going: an error would stop whatever it was loading.
-fn answer_call(packet: &Packet, number: usize) -> PyValue {
+fn answer_call(packet: &Packet, number: usize, caller: &Caller) -> PyValue {
     let call = match packet::read_call(packet) {
         Ok(call) => call,
         Err(reason) => {
@@ -322,7 +325,7 @@ fn answer_call(packet: &Packet, number: usize) -> PyValue {
         }
     };
 
-    match services::call(&call) {
+    match services::call(&call, caller) {
         Answer::Result(result) => {
             println!(
                 "Connection {number} called {}.{}",
@@ -344,15 +347,15 @@ fn answer_call(packet: &Packet, number: usize) -> PyValue {
     }
 }
 
-/// Runs the handshake, and gives the account's name once the client is logged in.
+/// Runs the handshake, and says who the account is once the client is logged in.
 async fn run_handshake(
     connection: &mut Connection,
     number: usize,
     peer: SocketAddr,
     server: &Server,
-) -> Option<String> {
+) -> Option<Caller> {
     let mut handshake = Handshake::new();
-    let mut account_name = String::new();
+    let mut caller = None;
 
     // The server speaks first
     if !send(connection, number, &handshake::version(PLAYERS_ONLINE)).await {
@@ -388,7 +391,7 @@ async fn run_handshake(
                     }
                 }
 
-                return Some(account_name);
+                return caller;
             }
             Outcome::LogIn {
                 name,
@@ -416,7 +419,11 @@ async fn run_handshake(
                         address: peer.ip().to_string(),
                     };
 
-                    account_name = account.name;
+                    caller = Some(Caller {
+                        account_name: account.name,
+                        created: clock::from_unix_seconds(account.created_at),
+                    });
+
                     handshake.accept(session, PLAYERS_ONLINE, server.config.image_port)
                 }
                 Err(refused) => {

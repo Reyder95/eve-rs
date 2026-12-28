@@ -13,9 +13,22 @@ pub fn now() -> i64 {
     }
 }
 
+/// A time the database keeps, in seconds since 1970, on EVE's clock.
+pub fn from_unix_seconds(seconds: i64) -> i64 {
+    UNIX_START + seconds * 10_000_000
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unix_seconds_turn_into_eve_time() {
+        assert_eq!(from_unix_seconds(0), UNIX_START);
+
+        // 2100-01-01, the subscription end in the recording
+        assert_eq!(from_unix_seconds(4_102_444_800), 157_469_184_000_000_000);
+    }
 
     #[test]
     fn the_clock_is_past_the_recording() {
