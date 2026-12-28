@@ -6,7 +6,9 @@ mod config;
 mod connection;
 mod database;
 mod handshake;
+mod images;
 mod packet;
+mod proxy;
 mod services;
 mod text;
 
@@ -113,25 +115,19 @@ async fn main() {
     }
 
     let address = SocketAddr::new(config.address, config.port);
+    let setting = "port in config/server.json or with --port";
+    let listener = listen(address, "the game", setting).await;
 
-    let listener = match TcpListener::bind(address).await {
-        Ok(listener) => listener,
-        Err(error) => {
-            if error.kind() == io::ErrorKind::AddrInUse {
-                println!("Couldn't listen on {address}: something else is already using it.");
+    let proxy_address = SocketAddr::new(config.address, config.proxy_port);
+    let proxy_setting = "proxyPort in config/server.json";
+    let proxy_listener = listen(proxy_address, "the proxy", proxy_setting).await;
 
-                println!(
-                    "Stop the other server, or pick another port in config/server.json or with --port."
-                );
-            } else {
-                println!("Couldn't listen on {address}: {error}");
-            }
+    let image_address = SocketAddr::new(config.address, config.image_port);
+    let image_setting = "imagePort in config/server.json";
+    let image_listener = listen(image_address, "pictures", image_setting).await;
 
-            process::exit(1);
-        }
-    };
-
-    println!("Listening on {address}");
+    tokio::spawn(proxy::run(proxy_listener, config.image_port));
+    tokio::spawn(images::run(image_listener));
 
     let server = Arc::new(Server {
         config,
@@ -161,6 +157,29 @@ async fn main() {
         println!("Connection {number} from {peer}");
         tokio::spawn(handle_connection(connection, number, peer, server.clone()));
         number += 1;
+    }
+}
+
+/// Stops the server if the port can't be used. `setting` says where to pick another port.
+async fn listen(address: SocketAddr, what: &str, setting: &str) -> TcpListener {
+    match TcpListener::bind(address).await {
+        Ok(listener) => {
+            println!("Listening for {what} on {address}");
+            listener
+        }
+        Err(error) => {
+            if error.kind() == io::ErrorKind::AddrInUse {
+                println!(
+                    "Couldn't listen for {what} on {address}: something else is already using it."
+                );
+
+                println!("Stop the other server, or pick another {setting}.");
+            } else {
+                println!("Couldn't listen for {what} on {address}: {error}");
+            }
+
+            process::exit(1);
+        }
     }
 }
 
@@ -341,7 +360,7 @@ async fn run_handshake(
                     };
 
                     account_name = account.name;
-                    handshake.accept(session, PLAYERS_ONLINE)
+                    handshake.accept(session, PLAYERS_ONLINE, server.config.image_port)
                 }
                 Err(refused) => {
                     println!("Connection {number} rejected: {refused}");

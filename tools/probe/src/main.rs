@@ -14,9 +14,13 @@ const USAGE: &str = "Usage:
   probe login [server address] [account name] [password]
                                       go through the handshake, then log in
   probe calls [server address] [account name] [password]
-                                      log in, then call services and ping like the real client";
+                                      log in, then call services and ping like the real client
+  probe proxy [proxy address]         check the proxy lets nothing leave this computer
+  probe images [images address]       ask for a portrait";
 
 const DEFAULT_ADDRESS: &str = "127.0.0.1:26000";
+const DEFAULT_PROXY_ADDRESS: &str = "127.0.0.1:26002";
+const DEFAULT_IMAGES_ADDRESS: &str = "127.0.0.1:26001";
 const DEFAULT_NAME: &str = "ProbePilot";
 const DEFAULT_PASSWORD: &str = "probe";
 
@@ -79,6 +83,22 @@ fn main() {
         "handshake" => handshake(&address),
         "login" => login(&address, &name, &password),
         "calls" => calls(&address, &name, &password),
+        "proxy" => {
+            let proxy_address = match args.get(2) {
+                Some(address) => address.clone(),
+                None => DEFAULT_PROXY_ADDRESS.to_string(),
+            };
+
+            proxy(&proxy_address)
+        }
+        "images" => {
+            let images_address = match args.get(2) {
+                Some(address) => address.clone(),
+                None => DEFAULT_IMAGES_ADDRESS.to_string(),
+            };
+
+            images(&images_address)
+        }
         _ => {
             println!("{USAGE}");
             return;
@@ -181,6 +201,97 @@ fn calls(address: &str, name: &str, password: &str) -> io::Result<()> {
 
     ping(&mut stream, &user_id, 4)?;
     Ok(())
+}
+
+/// Asks the proxy for one thing of each kind, and checks each answer.
+fn proxy(address: &str) -> io::Result<()> {
+    // What to send, and the answer it should get
+    let requests = [
+        (
+            "CONNECT public-gateway.evetech.net:443 HTTP/1.1\r\n\
+             Host: public-gateway.evetech.net:443\r\n\r\n",
+            "HTTP/1.1 502 Bad Gateway",
+        ),
+        (
+            "CONNECT sentry.io:443 HTTP/1.1\r\nHost: sentry.io:443\r\n\r\n",
+            "HTTP/1.1 403 Forbidden",
+        ),
+        (
+            "GET http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n",
+            "HTTP/1.1 204 No Content",
+        ),
+        (
+            "GET /resfiles/ab/cd HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            "HTTP/1.1 404 Not Found",
+        ),
+        (
+            "GET http://127.0.0.1:26001/Character/140000508_512.jpg HTTP/1.1\r\n\
+             Host: 127.0.0.1:26001\r\n\r\n",
+            "HTTP/1.1 404 Not Found",
+        ),
+    ];
+
+    if !all_as_answered(address, &requests)? {
+        return Err(io::Error::other("the proxy didn't answer as expected"));
+    }
+
+    println!("The proxy let nothing leave this computer");
+    Ok(())
+}
+
+/// The images server has no pictures yet, so a portrait should be "not found".
+fn images(address: &str) -> io::Result<()> {
+    let requests = [(
+        "GET /Character/140000508_512.jpg HTTP/1.1\r\nHost: 127.0.0.1:26001\r\n\r\n",
+        "HTTP/1.1 404 Not Found",
+    )];
+
+    if !all_as_answered(address, &requests)? {
+        let reason = "the images server didn't answer as expected";
+        return Err(io::Error::other(reason));
+    }
+
+    println!("The images server answered");
+    Ok(())
+}
+
+/// Sends each request and prints its answer. Says whether every answer was the one expected.
+fn all_as_answered(address: &str, requests: &[(&str, &str)]) -> io::Result<bool> {
+    let mut all_right = true;
+
+    for (request, expected) in requests {
+        let first_line = match request.split_once("\r\n") {
+            Some((first_line, _)) => first_line,
+            None => request,
+        };
+
+        let answer = status_line(address, request)?;
+
+        if answer == *expected {
+            println!("{first_line}  ->  {answer}");
+        } else {
+            println!("{first_line}  ->  {answer}, but expected {expected}");
+            all_right = false;
+        }
+    }
+
+    Ok(all_right)
+}
+
+/// Sends one request on a connection of its own, and gives the first line of the answer.
+fn status_line(address: &str, request: &str) -> io::Result<String> {
+    let mut stream = TcpStream::connect(address)?;
+    stream.set_read_timeout(Some(QUIET_TIME))?;
+    stream.write_all(request.as_bytes())?;
+
+    let mut answer = [0_u8; 1024];
+    let count = stream.read(&mut answer)?;
+    let text = String::from_utf8_lossy(&answer[..count]).to_string();
+
+    match text.split_once("\r\n") {
+        Some((first_line, _)) => Ok(first_line.to_string()),
+        None => Ok(text),
+    }
 }
 
 /// Logs in after the handshake, and gives the user ID, or None if the login was refused. The

@@ -56,7 +56,6 @@ const DEFAULT_LANGUAGE: &str = "EN";
 /// Where the client sends bug reports. Nothing listens here, so reports never reach CCP. Left
 /// out, the client would use CCP's own address.
 const BUG_REPORT_SERVER: &[u8] = b"http://127.0.0.1:26004/api";
-const IMAGE_SERVER: &[u8] = b"http://127.0.0.1:26001/";
 
 /// The message the handshake is waiting for next.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,14 +130,20 @@ impl Handshake {
         }
     }
 
-    /// The account is fine: send the server's details and the signed function.
-    pub fn accept(&mut self, session: Session, players_online: i64) -> Vec<PyValue> {
+    /// The account is fine: send the server's details and the signed function. `image_port`
+    /// is where the client gets pictures.
+    pub fn accept(
+        &mut self,
+        session: Session,
+        players_online: i64,
+        image_port: u16,
+    ) -> Vec<PyValue> {
         self.session = Some(session);
         self.expecting = Expecting::FunctionResult;
 
         vec![
             PyValue::PyInteger(PASSWORD_VERSION),
-            server_handshake(players_online),
+            server_handshake(players_online, image_port),
         ]
     }
 
@@ -347,11 +352,13 @@ fn transport_closed(code: &str) -> PyValue {
 }
 
 /// The server's details, with the signed function for the client to run.
-fn server_handshake(players_online: i64) -> PyValue {
+fn server_handshake(players_online: i64, image_port: u16) -> PyValue {
     let signed_function = PyValue::PyTuple(vec![
         PyValue::PyBuffer(SIGNED_FUNCTION.to_vec()),
         PyValue::PyInteger(0),
     ]);
+
+    let image_server = format!("http://127.0.0.1:{image_port}/");
 
     // Settings for the client. Telemetry is left out on purpose: the client only starts it
     // when its key is here.
@@ -360,7 +367,7 @@ fn server_handshake(players_online: i64) -> PyValue {
             key("bugReporting_BugReportServer"),
             bytes(BUG_REPORT_SERVER),
         ),
-        (key("imageserverurl"), bytes(IMAGE_SERVER)),
+        (key("imageserverurl"), bytes(image_server.as_bytes())),
         (key("defaultPortraitSaveSize"), PyValue::PyInteger(1024)),
         (key("air_npe_enabled"), PyValue::PyInteger(0)),
     ]);
@@ -770,10 +777,12 @@ mod tests {
         ])
     }
 
+    const IMAGE_PORT: u16 = 26001;
+
     fn accepted() -> Handshake {
         let mut handshake = at_the_login();
         handshake.handle(&login(recorded_details()), 0);
-        handshake.accept(recorded_session(), 0);
+        handshake.accept(recorded_session(), 0, IMAGE_PORT);
         handshake
     }
 
@@ -809,7 +818,7 @@ mod tests {
         let mut handshake = at_the_login();
         handshake.handle(&login(recorded_details()), 0);
 
-        let replies = handshake.accept(recorded_session(), 3);
+        let replies = handshake.accept(recorded_session(), 3, IMAGE_PORT);
 
         assert_eq!(replies.len(), 2);
         assert_eq!(replies[0], PyInteger(2));
@@ -838,7 +847,7 @@ mod tests {
 
     #[test]
     fn the_client_never_reports_to_ccp() {
-        let replies = at_the_login().accept(recorded_session(), 0);
+        let replies = at_the_login().accept(recorded_session(), 0, IMAGE_PORT);
 
         let details = match &replies[1] {
             PyTuple(items) => &items[3],
@@ -855,6 +864,23 @@ mod tests {
         assert_eq!(
             get(config_values, "monolith_honeycomb_public_write_key"),
             None
+        );
+    }
+
+    #[test]
+    fn pictures_come_from_the_images_port() {
+        let replies = at_the_login().accept(recorded_session(), 0, 26101);
+
+        let details = match &replies[1] {
+            PyTuple(items) => &items[3],
+            other => panic!("expected a tuple, got {other}"),
+        };
+
+        let config_values = get(details, "config_vals").unwrap();
+
+        assert_eq!(
+            get(config_values, "imageserverurl"),
+            Some(&PyString(b"http://127.0.0.1:26101/".to_vec()))
         );
     }
 
@@ -944,7 +970,7 @@ mod tests {
 
         let mut handshake = at_the_login();
         handshake.handle(&login(details), 0);
-        handshake.accept(recorded_session(), 0);
+        handshake.accept(recorded_session(), 0, IMAGE_PORT);
 
         let replies = logged_in(handshake.handle(&function_result(), 0));
         let session_init = get(&replies[0], "session_init").unwrap();
@@ -991,7 +1017,7 @@ mod tests {
     fn the_replies_can_be_encoded() {
         let mut handshake = accepted();
         let mut replies = refuse("LoginAuthFailed");
-        replies.extend(at_the_login().accept(recorded_session(), 0));
+        replies.extend(at_the_login().accept(recorded_session(), 0, IMAGE_PORT));
         replies.extend(logged_in(handshake.handle(&function_result(), 0)));
 
         for reply in &replies {
