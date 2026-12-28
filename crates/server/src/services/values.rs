@@ -21,6 +21,21 @@ pub fn key_val(fields: Vec<(&str, PyValue)>) -> PyValue {
     }
 }
 
+/// A Python set, which the client gets as a list it turns back into a set.
+pub fn set(items: Vec<PyValue>) -> PyValue {
+    let header = PyValue::PyTuple(vec![
+        PyValue::PyToken("__builtin__.set".to_string()),
+        PyValue::PyTuple(vec![PyValue::PyList(items)]),
+    ]);
+
+    PyValue::PyObjectEx {
+        is_ex2: false,
+        header: Box::new(header),
+        list: Vec::new(),
+        dict: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -35,6 +50,25 @@ mod tests {
                 (text("b"), PyValue::PyInteger(2)),
                 (text("a"), PyValue::PyNone),
             ])),
+        };
+
+        assert_eq!(value, expected);
+    }
+
+    #[test]
+    fn a_set_is_shaped_like_the_recording() {
+        let value = set(vec![PyValue::PyInteger(40009077)]);
+
+        let header = PyValue::PyTuple(vec![
+            PyValue::PyToken("__builtin__.set".to_string()),
+            PyValue::PyTuple(vec![PyValue::PyList(vec![PyValue::PyInteger(40009077)])]),
+        ]);
+
+        let expected = PyValue::PyObjectEx {
+            is_ex2: false,
+            header: Box::new(header),
+            list: Vec::new(),
+            dict: Vec::new(),
         };
 
         assert_eq!(value, expected);

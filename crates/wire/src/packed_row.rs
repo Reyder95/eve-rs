@@ -112,6 +112,49 @@ pub fn descriptor(columns: &[Column]) -> PyValue {
         dict: Vec::new(),
     }
 }
+
+/// A descriptor with virtual columns as well: ones the client works out from the real ones,
+/// each named with the client function that does it, like `stacksize`.
+pub fn descriptor_with_virtual_columns(
+    columns: &[Column],
+    virtual_columns: &[(&str, &str)],
+) -> PyValue {
+    let mut out_columns = Vec::new();
+
+    for column in columns {
+        let tuple = vec![
+            PyValue::PyString(column.name.as_bytes().to_vec()),
+            PyValue::PyInteger(column.db_type.code().into()),
+        ];
+
+        out_columns.push(PyValue::PyTuple(tuple));
+    }
+
+    let mut out_virtual_columns = Vec::new();
+
+    for (name, function) in virtual_columns {
+        let tuple = vec![
+            PyValue::PyString(name.as_bytes().to_vec()),
+            PyValue::PyToken(function.to_string()),
+        ];
+
+        out_virtual_columns.push(PyValue::PyTuple(tuple));
+    }
+
+    let header = PyValue::PyTuple(vec![
+        PyValue::PyToken("blue.DBRowDescriptor".to_string()),
+        PyValue::PyTuple(vec![PyValue::PyTuple(out_columns)]),
+        PyValue::PyList(out_virtual_columns),
+    ]);
+
+    PyValue::PyObjectEx {
+        is_ex2: false,
+        header: Box::new(header),
+        list: Vec::new(),
+        dict: Vec::new(),
+    }
+}
+
 pub fn columns_from_descriptor(descriptor: &PyValue) -> Option<Vec<Column>> {
     let PyValue::PyObjectEx { header, .. } = descriptor else {
         return None;
@@ -420,6 +463,37 @@ mod tests {
             encode(&descriptor(&[column("typeID", DbType::I4)])),
             expected
         );
+    }
+
+    #[test]
+    fn virtual_columns_come_after_the_real_ones() {
+        let columns = vec![column("quantity", DbType::I4)];
+        let virtual_columns = [("stacksize", "eve.common.script.sys.eveCfg.StackSize")];
+
+        let value = descriptor_with_virtual_columns(&columns, &virtual_columns);
+
+        let header = PyValue::PyTuple(vec![
+            PyValue::PyToken("blue.DBRowDescriptor".to_string()),
+            PyValue::PyTuple(vec![PyValue::PyTuple(vec![PyValue::PyTuple(vec![
+                PyValue::PyString(b"quantity".to_vec()),
+                PyValue::PyInteger(3),
+            ])])]),
+            PyValue::PyList(vec![PyValue::PyTuple(vec![
+                PyValue::PyString(b"stacksize".to_vec()),
+                PyValue::PyToken("eve.common.script.sys.eveCfg.StackSize".to_string()),
+            ])]),
+        ]);
+
+        let expected = PyValue::PyObjectEx {
+            is_ex2: false,
+            header: Box::new(header),
+            list: Vec::new(),
+            dict: Vec::new(),
+        };
+
+        assert_eq!(value, expected);
+        assert_eq!(columns_from_descriptor(&value), Some(columns));
+        assert_eq!(decode(&encode(&value)), Ok(value));
     }
 
     #[test]

@@ -2,24 +2,33 @@
 
 use std::env;
 use std::net::SocketAddr;
-use std::process;
+use std::process::{self, Child};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use config::{ServerConfig, StartConfig};
 use launch::start::Server;
-use launch::{client, firewall, server, start};
+use launch::{client, firewall, server, start, window};
 
 const USAGE: &str = "Usage: start [--clients <number>] [--wait]
-Checks the client, waits for the server, then starts the client and closes.
---clients starts that many clients, one after another. The default is 1.
+Checks the client, waits for the server, then starts the client and closes once its window is up.
+--clients starts that many clients at once. The default is 1.
 --wait keeps this window open until every client closes, and shows their exit codes.";
 
 /// How long to wait for the server to be up, so it can be started at the same time.
 const SERVER_WAIT: Duration = Duration::from_secs(30);
 
-/// The gap between starting one client and the next, so they don't all load at once.
-const BETWEEN_CLIENTS: Duration = Duration::from_secs(2);
+/// How long the clients get to open their windows.
+const WINDOW_WAIT: Duration = Duration::from_secs(60);
+
+/// The gap between one look for windows and the next.
+const BETWEEN_LOOKS: Duration = Duration::from_millis(500);
+
+/// A client that was started, and which one it was.
+struct Started {
+    number: u32,
+    child: Child,
+}
 
 /// What was asked for when the tool started.
 struct Options {
@@ -39,9 +48,24 @@ fn main() {
         }
     };
 
-    if let Err(reason) = start_clients(&options) {
+    let clients = match start_clients(&options) {
+        Ok(clients) => clients,
+        Err(reason) => {
+            println!();
+            println!("The client wasn't started: {reason}");
+            process::exit(1);
+        }
+    };
+
+    let result = if options.wait {
+        wait_until_closed(clients)
+    } else {
+        wait_for_windows(clients, options.clients)
+    };
+
+    if let Err(reason) = result {
         println!();
-        println!("The client wasn't started: {reason}");
+        println!("{reason}");
         process::exit(1);
     }
 }
@@ -80,7 +104,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-fn start_clients(options: &Options) -> Result<(), String> {
+fn start_clients(options: &Options) -> Result<Vec<Started>, String> {
     let config_folder = match config::beside_exe(config::CONFIG_FOLDER) {
         Ok(folder) => folder,
         Err(error) => return Err(format!("couldn't find the config folder: {error}")),
@@ -124,13 +148,11 @@ fn start_clients(options: &Options) -> Result<(), String> {
         proxy_port: server_config.proxy_port,
     };
 
-    let mut children = Vec::new();
+    println!("Launching clients...");
+
+    let mut clients = Vec::new();
 
     for number in 1..=options.clients {
-        if number > 1 {
-            thread::sleep(BETWEEN_CLIENTS);
-        }
-
         let mut command = start::command(&client_folder, &server)?;
 
         // With --wait the client's console is kept, to watch what it prints
@@ -139,20 +161,77 @@ fn start_clients(options: &Options) -> Result<(), String> {
         }
 
         let child = start::start(command)?;
-        println!("Client {number} of {} is starting", options.clients);
-        children.push((number, child));
+        clients.push(Started { number, child });
     }
 
-    if options.wait {
-        println!("Waiting for them to close");
+    Ok(clients)
+}
 
-        for (number, child) in children {
-            let code = start::wait(child)?;
-            println!("Client {number} closed with exit code {code}");
-        }
+fn wait_until_closed(clients: Vec<Started>) -> Result<(), String> {
+    println!("Waiting for them to close");
+
+    for client in clients {
+        let code = start::wait(client.child)?;
+        println!("Client {} closed with exit code {code}", client.number);
     }
 
     Ok(())
+}
+
+/// Says when each client's window opens. It's an error if any closed first or took too long, but
+/// the rest are still waited for.
+fn wait_for_windows(clients: Vec<Started>, total: u32) -> Result<(), String> {
+    let started = Instant::now();
+    let mut loading = clients;
+    let mut problems = Vec::new();
+
+    while !loading.is_empty() {
+        thread::sleep(BETWEEN_LOOKS);
+
+        let mut process_ids = Vec::new();
+
+        for client in &loading {
+            process_ids.push(client.child.id());
+        }
+
+        let open = window::with_windows(&process_ids)?;
+        let out_of_time = started.elapsed() > WINDOW_WAIT;
+        let mut still_loading = Vec::new();
+
+        for mut client in loading {
+            let number = client.number;
+
+            if open.contains(&client.child.id()) {
+                println!("  Client {number} of {total} is open");
+                continue;
+            }
+
+            if let Some(code) = start::closed(&mut client.child)? {
+                problems.push(format!(
+                    "Client {number} closed before its window opened (exit code {code})"
+                ));
+                continue;
+            }
+
+            if out_of_time {
+                let seconds = WINDOW_WAIT.as_secs();
+                problems.push(format!(
+                    "Client {number} has no window after {seconds} seconds. It may still open"
+                ));
+                continue;
+            }
+
+            still_loading.push(client);
+        }
+
+        loading = still_loading;
+    }
+
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +264,20 @@ mod tests {
         let options = parsed(&["--clients", "2", "--wait"]).unwrap();
         assert_eq!(options.clients, 2);
         assert!(options.wait);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_client_that_closes_early_is_reported() {
+        let child = process::Command::new("cmd")
+            .args(["/c", "exit 3"])
+            .spawn()
+            .unwrap();
+
+        let clients = vec![Started { number: 2, child }];
+
+        let expected = "Client 2 closed before its window opened (exit code 3)";
+        assert_eq!(wait_for_windows(clients, 3), Err(expected.to_string()));
     }
 
     #[test]

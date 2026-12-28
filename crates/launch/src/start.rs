@@ -5,7 +5,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -109,13 +109,29 @@ pub fn start(mut command: Command) -> Result<Child, String> {
     }
 }
 
-/// Waits for the client to close. Gives its exit code.
-pub fn wait(mut child: Child) -> Result<i32, String> {
-    let status = match child.wait() {
-        Ok(status) => status,
-        Err(error) => return Err(format!("couldn't wait for the client: {error}")),
+/// The client's exit code if it has closed, or None while it's running.
+pub fn closed(child: &mut Child) -> Result<Option<i32>, String> {
+    let status = match child.try_wait() {
+        Ok(Some(status)) => status,
+        Ok(None) => return Ok(None),
+        Err(error) => return Err(format!("couldn't check on the client: {error}")),
     };
 
+    match exit_code(status) {
+        Ok(code) => Ok(Some(code)),
+        Err(reason) => Err(reason),
+    }
+}
+
+/// Waits for the client to close. Gives its exit code.
+pub fn wait(mut child: Child) -> Result<i32, String> {
+    match child.wait() {
+        Ok(status) => exit_code(status),
+        Err(error) => Err(format!("couldn't wait for the client: {error}")),
+    }
+}
+
+fn exit_code(status: ExitStatus) -> Result<i32, String> {
     match status.code() {
         Some(code) => Ok(code),
         None => Err("the client was stopped without an exit code".to_string()),
