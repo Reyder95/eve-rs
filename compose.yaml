@@ -1,0 +1,42 @@
+# Runs the server in Docker. It needs a file called .env beside this one, with the folder of
+# certificates the client was set up to trust:
+#
+#   CERTIFICATES_FOLDER=C:/path/to/certs
+
+name: eve-rs
+
+services:
+  server:
+    build: .
+    image: eve-rs
+
+    # Passes the stop signal on, so stopping doesn't take 10 seconds
+    init: true
+
+    # 127.0.0.1 keeps these to this computer. Without it, Docker opens them to the whole network
+    ports:
+      - "127.0.0.1:26000:26000" # The game
+      - "127.0.0.1:26001:26001" # Pictures
+      - "127.0.0.1:26002:26002" # The proxy
+      - "127.0.0.1:26003:26003" # The gateway
+      - "127.0.0.1:443:443" # Feature flags
+
+    volumes:
+      # The settings, as files to edit. The ports in server.json have to match the ones above
+      - ./config:/config
+
+      # The database
+      - data:/data
+
+      # Only the two files the server reads, since that folder has other private keys in it
+      - type: bind
+        source: ${CERTIFICATES_FOLDER:?Set it in a file called .env, as compose.yaml says}/gateway-dns-cert.pem
+        target: /certificates/gateway-dns-cert.pem
+        read_only: true
+      - type: bind
+        source: ${CERTIFICATES_FOLDER}/gateway-dns-key.pem
+        target: /certificates/gateway-dns-key.pem
+        read_only: true
+
+volumes:
+  data:
