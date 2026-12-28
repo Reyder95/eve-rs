@@ -4,7 +4,8 @@
 //! table after the value, one 4-byte entry for each flagged opcode in the order they're met.
 //! Later copies are written as PY_SAVED_STREAM_ELEMENT followed by that slot number.
 //!
-//! The decoder accepts any flagged value. The encoder only shares row descriptors, like EveJS.
+//! The decoder accepts any flagged value. The encoder only shares row descriptors, which is all
+//! the client needs.
 
 use crate::decode::MAX_DEPTH;
 use crate::error::DecodeError;

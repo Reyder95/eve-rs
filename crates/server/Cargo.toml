@@ -4,6 +4,17 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+config = { path = "../config" }
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+wire = { path = "../wire" }
+
+[dev-dependencies]
+patch = { path = "../patch" }
 
 [lints]
 workspace = true

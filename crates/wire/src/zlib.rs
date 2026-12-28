@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn decompresses_what_node_compressed() {
-        // zlib.deflateSync(marshal of (5, "abc"), { level: 1 }), as EveJS and the client do it
+        // zlib.deflateSync(marshal of (5, "abc"), { level: 1 }), as the client does it
         let compressed = [
             0x78, 0x01, 0xab, 0x63, 0x60, 0x60, 0x60, 0xd0, 0x61, 0x63, 0x15, 0x60, 0x4e, 0x4c,
             0x4a, 0x06, 0x00, 0x0a, 0xc1, 0x01, 0xef,

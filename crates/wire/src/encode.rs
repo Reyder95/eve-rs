@@ -493,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rowset_shares_its_descriptor_like_evejs() {
+    fn a_rowset_writes_its_descriptor_once() {
         use PyValue::*;
 
         let descriptor = packed_row::descriptor(&[Column {
@@ -516,7 +516,7 @@ mod tests {
             dict: vec![],
         };
 
-        // From EveJS, the same bytes the decoder test reads
+        // Known-good bytes, the same ones the decoder test reads
         let expected = [
             0x7e, 0x01, 0x00, 0x00, 0x00, 0x23, 0x2c, 0x25, 0x02, 0x28, 0x63, 0x61, 0x72, 0x62,
             0x6f, 0x6e, 0x2e, 0x63, 0x6f, 0x6d, 0x6d, 0x6f, 0x6e, 0x2e, 0x73, 0x63, 0x72, 0x69,
@@ -545,7 +545,7 @@ mod tests {
             row("typeID", DbType::I4, PyInteger(6)),
         ]);
 
-        // From EveJS
+        // Known-good bytes
         let expected = [
             0x7e, 0x02, 0x00, 0x00, 0x00, 0x15, 0x04, 0x2a, 0x62, 0x2c, 0x02, 0x14, 0x62, 0x6c,
             0x75, 0x65, 0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69,
@@ -562,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn sub_streams_like_evejs() {
+    fn sub_streams_match_known_good_bytes() {
         use PyValue::*;
 
         let simple = PySubStream(Box::new(PyTuple(vec![PyInteger(5), PyNone])));
@@ -598,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn buffers_and_sub_structs_like_evejs() {
+    fn buffers_and_sub_structs_match_known_good_bytes() {
         use PyValue::*;
 
         assert_eq!(

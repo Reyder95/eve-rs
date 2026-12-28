@@ -1,0 +1,280 @@
+//! Accounts: who can log in.
+//!
+//! The client never sends the password itself, only a hash of it, and the server can't make that
+//! hash from a password. So the hash an account first logs in with becomes its password.
+
+use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use config::ServerConfig;
+use rusqlite::{Connection, Row};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Account {
+    pub id: i64,
+    pub name: String,
+    pub password_hash: Vec<u8>,
+    /// Seconds since 1970.
+    pub created_at: i64,
+    /// Omega, or Alpha with its limits.
+    pub omega: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct LoggedIn {
+    pub account: Account,
+    pub created: bool,
+}
+
+#[derive(Debug)]
+pub enum Refused {
+    UnknownAccount(String),
+    WrongPassword(String),
+    Database(rusqlite::Error),
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Refused::UnknownAccount(name) => write!(
+                f,
+                "there's no account called {name}, and autoCreateAccounts is off in \
+                 config/server.json"
+            ),
+            Refused::WrongPassword(name) => write!(f, "wrong password for {name}"),
+            Refused::Database(error) => write!(f, "the database failed: {error}"),
+        }
+    }
+}
+
+impl Refused {
+    /// The code the client shows a dialog for. A database failure is the server's fault, not the
+    /// player's, so it has none: the log has the reason.
+    pub fn code(&self) -> Option<&'static str> {
+        match self {
+            Refused::UnknownAccount(_) => Some("LoginAuthFailed"),
+            Refused::WrongPassword(_) => Some("LoginAuthFailed"),
+            Refused::Database(_) => None,
+        }
+    }
+}
+
+/// The account with this name, whatever its case.
+pub fn find(database: &Connection, name: &str) -> rusqlite::Result<Option<Account>> {
+    let query = "SELECT id, name, password_hash, created_at, omega FROM accounts WHERE name = ?1";
+
+    match database.query_row(query, [name], read_account) {
+        Ok(account) => Ok(Some(account)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn create(
+    database: &Connection,
+    name: &str,
+    password_hash: &[u8],
+    omega: bool,
+) -> rusqlite::Result<Account> {
+    let created_at = now();
+
+    let insert = "INSERT INTO accounts (name, password_hash, created_at, omega)
+        VALUES (?1, ?2, ?3, ?4)";
+
+    database.execute(insert, (name, password_hash, created_at, omega))?;
+
+    Ok(Account {
+        id: database.last_insert_rowid(),
+        name: name.to_string(),
+        password_hash: password_hash.to_vec(),
+        created_at,
+        omega,
+    })
+}
+
+/// Finds the account and checks its password, or makes a new account, as the config says.
+pub fn log_in(
+    database: &Connection,
+    name: &str,
+    password_hash: &[u8],
+    config: &ServerConfig,
+) -> Result<LoggedIn, Refused> {
+    let found = match find(database, name) {
+        Ok(found) => found,
+        Err(error) => return Err(Refused::Database(error)),
+    };
+
+    match found {
+        Some(account) => {
+            if config.check_passwords && account.password_hash != password_hash {
+                return Err(Refused::WrongPassword(account.name));
+            }
+
+            Ok(LoggedIn {
+                account,
+                created: false,
+            })
+        }
+        None => {
+            if !config.auto_create_accounts {
+                return Err(Refused::UnknownAccount(name.to_string()));
+            }
+
+            let omega = !config.alpha_clones;
+
+            match create(database, name, password_hash, omega) {
+                Ok(account) => Ok(LoggedIn {
+                    account,
+                    created: true,
+                }),
+                Err(error) => Err(Refused::Database(error)),
+            }
+        }
+    }
+}
+
+fn read_account(row: &Row) -> rusqlite::Result<Account> {
+    let id = row.get(0)?;
+    let name = row.get(1)?;
+    let password_hash = row.get(2)?;
+    let created_at = row.get(3)?;
+    let omega = row.get(4)?;
+
+    Ok(Account {
+        id,
+        name,
+        password_hash,
+        created_at,
+        omega,
+    })
+}
+
+/// Seconds since 1970, which is how the database keeps times.
+fn now() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(time) => time.as_secs() as i64,
+        Err(_) => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database;
+
+    fn new_database() -> Connection {
+        let mut database = Connection::open_in_memory().unwrap();
+        database::migrate(&mut database, database::MIGRATIONS).unwrap();
+        database
+    }
+
+    fn refused(result: Result<LoggedIn, Refused>) -> String {
+        match result {
+            Err(refused) => refused.to_string(),
+            Ok(logged_in) => panic!("expected a refusal, got {logged_in:?}"),
+        }
+    }
+
+    #[test]
+    fn a_created_account_can_be_found_by_any_case() {
+        let database = new_database();
+        let created = create(&database, "Scarlet", b"hash", true).unwrap();
+
+        let found = find(&database, "sCARLET").unwrap();
+
+        assert_eq!(found, Some(created));
+        assert_eq!(find(&database, "Someone else").unwrap(), None);
+    }
+
+    #[test]
+    fn the_same_name_logs_in_to_the_same_account() {
+        let database = new_database();
+        let config = ServerConfig::default();
+
+        let first = log_in(&database, "Scarlet", b"hash", &config).unwrap();
+        let second = log_in(&database, "scarlet", b"hash", &config).unwrap();
+
+        assert!(first.created);
+        assert!(!second.created);
+        assert_eq!(first.account.id, second.account.id);
+        assert_eq!(second.account.name, "Scarlet");
+    }
+
+    #[test]
+    fn each_new_name_gets_its_own_account() {
+        let database = new_database();
+        let config = ServerConfig::default();
+
+        let first = log_in(&database, "Scarlet", b"hash", &config).unwrap();
+        let second = log_in(&database, "Crimson", b"hash", &config).unwrap();
+
+        assert_ne!(first.account.id, second.account.id);
+    }
+
+    #[test]
+    fn changing_the_clone_setting_only_affects_new_accounts() {
+        let database = new_database();
+        let omega = ServerConfig::default();
+
+        let alpha = ServerConfig {
+            alpha_clones: true,
+            ..ServerConfig::default()
+        };
+
+        log_in(&database, "Scarlet", b"hash", &omega).unwrap();
+        log_in(&database, "Crimson", b"hash", &alpha).unwrap();
+
+        // Each logs in again with the setting the other way round
+        let scarlet = log_in(&database, "Scarlet", b"hash", &alpha).unwrap();
+        let crimson = log_in(&database, "Crimson", b"hash", &omega).unwrap();
+
+        assert!(scarlet.account.omega);
+        assert!(!crimson.account.omega);
+    }
+
+    #[test]
+    fn the_first_password_is_the_one_that_counts() {
+        let database = new_database();
+
+        let config = ServerConfig {
+            check_passwords: true,
+            ..ServerConfig::default()
+        };
+
+        log_in(&database, "Scarlet", b"first", &config).unwrap();
+
+        assert_eq!(
+            refused(log_in(&database, "Scarlet", b"second", &config)),
+            "wrong password for Scarlet"
+        );
+
+        assert!(log_in(&database, "Scarlet", b"first", &config).is_ok());
+    }
+
+    #[test]
+    fn any_password_works_by_default() {
+        let database = new_database();
+        let config = ServerConfig::default();
+        log_in(&database, "Scarlet", b"first", &config).unwrap();
+
+        assert!(log_in(&database, "Scarlet", b"second", &config).is_ok());
+    }
+
+    #[test]
+    fn unknown_names_are_refused_when_accounts_are_not_made_automatically() {
+        let database = new_database();
+
+        let config = ServerConfig {
+            auto_create_accounts: false,
+            ..ServerConfig::default()
+        };
+
+        assert_eq!(
+            refused(log_in(&database, "Scarlet", b"hash", &config)),
+            "there's no account called Scarlet, and autoCreateAccounts is off in \
+             config/server.json"
+        );
+
+        assert_eq!(find(&database, "Scarlet").unwrap(), None);
+    }
+}

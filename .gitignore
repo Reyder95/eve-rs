@@ -1,2 +1,5 @@
 /target
 /recordings
+/config
+/.env
+/release

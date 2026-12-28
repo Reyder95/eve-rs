@@ -112,6 +112,49 @@ pub fn descriptor(columns: &[Column]) -> PyValue {
         dict: Vec::new(),
     }
 }
+
+/// A descriptor with virtual columns as well: ones the client works out from the real ones,
+/// each named with the client function that does it, like `stacksize`.
+pub fn descriptor_with_virtual_columns(
+    columns: &[Column],
+    virtual_columns: &[(&str, &str)],
+) -> PyValue {
+    let mut out_columns = Vec::new();
+
+    for column in columns {
+        let tuple = vec![
+            PyValue::PyString(column.name.as_bytes().to_vec()),
+            PyValue::PyInteger(column.db_type.code().into()),
+        ];
+
+        out_columns.push(PyValue::PyTuple(tuple));
+    }
+
+    let mut out_virtual_columns = Vec::new();
+
+    for (name, function) in virtual_columns {
+        let tuple = vec![
+            PyValue::PyString(name.as_bytes().to_vec()),
+            PyValue::PyToken(function.to_string()),
+        ];
+
+        out_virtual_columns.push(PyValue::PyTuple(tuple));
+    }
+
+    let header = PyValue::PyTuple(vec![
+        PyValue::PyToken("blue.DBRowDescriptor".to_string()),
+        PyValue::PyTuple(vec![PyValue::PyTuple(out_columns)]),
+        PyValue::PyList(out_virtual_columns),
+    ]);
+
+    PyValue::PyObjectEx {
+        is_ex2: false,
+        header: Box::new(header),
+        list: Vec::new(),
+        dict: Vec::new(),
+    }
+}
+
 pub fn columns_from_descriptor(descriptor: &PyValue) -> Option<Vec<Column>> {
     let PyValue::PyObjectEx { header, .. } = descriptor else {
         return None;
@@ -373,7 +416,7 @@ mod tests {
     ];
 
     #[test]
-    fn codes_match_evejs() {
+    fn codes_match_the_clients() {
         assert_eq!(DbType::I4.code(), 0x03);
         assert_eq!(DbType::Bool.code(), 0x0b);
         assert_eq!(DbType::WStr.code(), 0x82);
@@ -410,7 +453,7 @@ mod tests {
     }
 
     #[test]
-    fn descriptor_matches_evejs() {
+    fn descriptor_matches_known_good_bytes() {
         let expected = vec![
             0x7e, 0x00, 0x00, 0x00, 0x00, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75, 0x65, 0x2e,
             0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74, 0x6f,
@@ -420,6 +463,37 @@ mod tests {
             encode(&descriptor(&[column("typeID", DbType::I4)])),
             expected
         );
+    }
+
+    #[test]
+    fn virtual_columns_come_after_the_real_ones() {
+        let columns = vec![column("quantity", DbType::I4)];
+        let virtual_columns = [("stacksize", "eve.common.script.sys.eveCfg.StackSize")];
+
+        let value = descriptor_with_virtual_columns(&columns, &virtual_columns);
+
+        let header = PyValue::PyTuple(vec![
+            PyValue::PyToken("blue.DBRowDescriptor".to_string()),
+            PyValue::PyTuple(vec![PyValue::PyTuple(vec![PyValue::PyTuple(vec![
+                PyValue::PyString(b"quantity".to_vec()),
+                PyValue::PyInteger(3),
+            ])])]),
+            PyValue::PyList(vec![PyValue::PyTuple(vec![
+                PyValue::PyString(b"stacksize".to_vec()),
+                PyValue::PyToken("eve.common.script.sys.eveCfg.StackSize".to_string()),
+            ])]),
+        ]);
+
+        let expected = PyValue::PyObjectEx {
+            is_ex2: false,
+            header: Box::new(header),
+            list: Vec::new(),
+            dict: Vec::new(),
+        };
+
+        assert_eq!(value, expected);
+        assert_eq!(columns_from_descriptor(&value), Some(columns));
+        assert_eq!(decode(&encode(&value)), Ok(value));
     }
 
     #[test]
@@ -489,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn packs_like_evejs() {
+    fn packs_into_known_good_bytes() {
         let examples: Vec<(Vec<Column>, Vec<PyValue>, Vec<u8>)> = vec![
             (
                 vec![column("typeID", DbType::I4)],
@@ -588,8 +662,8 @@ mod tests {
         assert_eq!(pack(&columns, &[]), vec![0x00, 0x00, 0x00, 0x00, 0x01]);
     }
 
-    /// Whole packed rows and their bytes, checked against EveJS.
-    /// (EveJS writes short strings with opcode 0x13; ours uses 0x10. Both mean the same.)
+    /// Whole packed rows and their known-good bytes.
+    /// (Those write short strings with opcode 0x13; ours uses 0x10. Both mean the same.)
     fn row_examples() -> Vec<(PyValue, Vec<u8>)> {
         vec![
             (
@@ -727,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn encodes_rows_like_evejs() {
+    fn encodes_rows_into_known_good_bytes() {
         for (row, expected) in row_examples() {
             assert_eq!(encode(&row), expected, "{row:?}");
         }
@@ -753,15 +827,15 @@ mod tests {
     }
 
     #[test]
-    fn decodes_rows_like_evejs() {
+    fn decodes_known_good_rows() {
         for (row, bytes) in row_examples() {
             assert_eq!(decode(&bytes), Ok(row));
         }
     }
 
     #[test]
-    fn decodes_the_string_opcode_evejs_uses() {
-        let evejs_bytes = vec![
+    fn decodes_the_other_short_string_opcode() {
+        let bytes = vec![
             0x7e, 0x00, 0x00, 0x00, 0x00, 0x2a, 0x22, 0x2c, 0x02, 0x14, 0x62, 0x6c, 0x75, 0x65,
             0x2e, 0x44, 0x42, 0x52, 0x6f, 0x77, 0x44, 0x65, 0x73, 0x63, 0x72, 0x69, 0x70, 0x74,
             0x6f, 0x72, 0x25, 0x14, 0x05, 0x2c, 0x11, 0x27, 0x06, 0x14, 0x2c, 0x13, 0x08, 0x69,
@@ -771,7 +845,7 @@ mod tests {
             0x01, 0x07, 0x01, 0x13, 0x06, 0x52, 0x69, 0x66, 0x74, 0x65, 0x72,
         ];
         let (expected, _) = row_examples().remove(2);
-        assert_eq!(decode(&evejs_bytes), Ok(expected));
+        assert_eq!(decode(&bytes), Ok(expected));
     }
 
     #[test]

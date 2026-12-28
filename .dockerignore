@@ -1,0 +1,7 @@
+# Only what the server is compiled from. Everything else stays out unless it's listed here, so
+# recordings, settings and certificates can't end up in an image by accident
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!tools
