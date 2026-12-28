@@ -80,6 +80,7 @@ License
 ========
 
 AGPL-3.0, in LICENSE.txt. The source code is at https://github.com/Reyder95/eve-rs
+The licenses of the libraries it uses are in the licenses folder.
 
 EVE Online belongs to CCP. This project isn't made or approved by them, and comes with none of
 their files. By using this application you are putting your account at risk. We do not condone the use
