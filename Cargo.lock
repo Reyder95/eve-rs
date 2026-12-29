@@ -945,6 +945,8 @@ dependencies = [
  "hyper-util",
  "patch",
  "rusqlite",
+ "sde",
+ "static-data",
  "tokio",
  "tokio-rustls",
  "wire",

@@ -19,6 +19,10 @@ use zip::ZipArchive;
 /// build, and this one has the same items as the client.
 pub const BUILD: i64 = 3720952;
 
+/// What CCP calls the zip for `BUILD`, and where it is.
+pub const ZIP_FILE: &str = "eve-online-static-data-3720952-jsonl.zip";
+pub const ADDRESS: &str = "https://developers.eveonline.com/static-data/tranquility/eve-online-static-data-3720952-jsonl.zip";
+
 #[derive(Deserialize)]
 struct SourceLine {
     #[serde(rename = "buildNumber")]
@@ -341,6 +345,12 @@ mod tests {
         assert_eq!(item.radius, 1.0);
         assert_eq!(item.base_price, 0.0);
         assert_eq!(item.market_group_id, None);
+    }
+
+    #[test]
+    fn the_zip_is_the_one_for_this_build() {
+        assert!(ZIP_FILE.contains(&BUILD.to_string()));
+        assert!(ADDRESS.ends_with(ZIP_FILE));
     }
 
     #[test]

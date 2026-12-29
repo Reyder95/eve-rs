@@ -5,6 +5,7 @@ mod client;
 mod clock;
 mod connection;
 mod database;
+mod game_data;
 mod handshake;
 mod packet;
 mod services;
@@ -92,6 +93,21 @@ async fn main() {
             versions.after
         );
     }
+
+    let game_data = match game_data::load(&data_folder) {
+        Ok(game_data) => game_data,
+        Err(error) => {
+            println!("Couldn't start: {error}");
+            process::exit(1);
+        }
+    };
+
+    println!(
+        "Loaded the game data: {} types, {} solar systems, {} stations",
+        game_data.types.len(),
+        game_data.solar_systems.len(),
+        game_data.stations.len()
+    );
 
     let address = SocketAddr::new(config.address, config.port);
     let setting = "port in config/server.json or with --port";

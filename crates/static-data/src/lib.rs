@@ -1,7 +1,7 @@
 //! The game data that doesn't change while playing, such as what each item is.
 //!
-//! It's kept in its own SQLite file, `static.db`, apart from the players' database. The convert
-//! tool writes the whole file, and everything else only reads it.
+//! It's kept in its own SQLite file, `static.db`, apart from the players' database. The file is
+//! always written whole, and never changed after that.
 
 mod items;
 mod map;
@@ -55,8 +55,7 @@ impl fmt::Display for StaticDataError {
             }
             StaticDataError::OtherVersion(path) => write!(
                 f,
-                "the game data at {} was made for another version of eve-rs. Make it again with \
-                 the convert tool",
+                "the game data at {} was made by another version of eve-rs",
                 path.display()
             ),
             StaticDataError::Io(error) => write!(f, "{error}"),
