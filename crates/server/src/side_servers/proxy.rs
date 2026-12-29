@@ -19,7 +19,7 @@ use hyper_util::rt::TokioIo;
 use tokio::io;
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::images;
+use crate::side_servers::images;
 
 /// The names of CCP's gateway, which this server answers for.
 const GATEWAY_NAMES: [&str; 2] = [
