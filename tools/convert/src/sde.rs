@@ -13,6 +13,8 @@ use serde::de::DeserializeOwned;
 use static_data::{Category, Group, ItemType, StaticData};
 use zip::ZipArchive;
 
+use crate::map;
+
 /// The SDE that goes with the client this server is for. CCP doesn't make one for every client
 /// build, and this one has the same items as the client.
 pub const BUILD: i64 = 3720952;
@@ -26,8 +28,8 @@ struct SourceLine {
 /// A name in each of the game's languages. The server only needs the English one, since the
 /// client has its own copy of them all.
 #[derive(Deserialize)]
-struct Name {
-    en: String,
+pub struct Name {
+    pub en: String,
 }
 
 #[derive(Deserialize)]
@@ -105,12 +107,20 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
     let categories = read_categories(archive)?;
     let groups = read_groups(archive)?;
     let types = read_types(archive)?;
+    let regions = map::read_regions(archive)?;
+    let constellations = map::read_constellations(archive)?;
+    let solar_systems = map::read_solar_systems(archive)?;
+    let stations = map::read_stations(archive, &solar_systems)?;
 
     Ok(StaticData {
         build,
         categories,
         groups,
         types,
+        regions,
+        constellations,
+        solar_systems,
+        stations,
     })
 }
 
@@ -189,7 +199,7 @@ fn read_types<R: Read + Seek>(
 }
 
 /// Every line of one file in the zip.
-fn read_lines<R, T>(archive: &mut ZipArchive<R>, name: &str) -> Result<Vec<T>, String>
+pub fn read_lines<R, T>(archive: &mut ZipArchive<R>, name: &str) -> Result<Vec<T>, String>
 where
     R: Read + Seek,
     T: DeserializeOwned,
@@ -223,7 +233,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::io::{Cursor, Write};
     use zip::ZipWriter;
@@ -240,7 +250,7 @@ mod tests {
         "basePrice": 250.0, "marketGroupID": 7, "published": true}"#;
 
     /// An SDE with these files in it, each given as its name and what it says.
-    fn archive(files: &[(&str, String)]) -> ZipArchive<Cursor<Vec<u8>>> {
+    pub fn archive(files: &[(&str, String)]) -> ZipArchive<Cursor<Vec<u8>>> {
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
 
         for (name, text) in files {
@@ -254,6 +264,7 @@ mod tests {
         ZipArchive::new(writer.finish().unwrap()).unwrap()
     }
 
+    /// An SDE with an empty map, which has tests of its own.
     fn sde(build: i64, types: &str) -> ZipArchive<Cursor<Vec<u8>>> {
         archive(&[
             (
@@ -263,6 +274,14 @@ mod tests {
             ("categories.jsonl", one_line(CATEGORY)),
             ("groups.jsonl", one_line(GROUP)),
             ("types.jsonl", types.to_string()),
+            ("mapRegions.jsonl", String::new()),
+            ("mapConstellations.jsonl", String::new()),
+            ("mapSolarSystems.jsonl", String::new()),
+            ("npcStations.jsonl", String::new()),
+            ("mapPlanets.jsonl", String::new()),
+            ("mapMoons.jsonl", String::new()),
+            ("npcCorporations.jsonl", String::new()),
+            ("stationOperations.jsonl", String::new()),
         ])
     }
 

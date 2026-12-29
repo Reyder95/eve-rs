@@ -3,6 +3,8 @@
 //! It's kept in its own SQLite file, `static.db`, apart from the players' database. The convert
 //! tool writes the whole file, and everything else only reads it.
 
+mod map;
+
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
@@ -12,10 +14,12 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags, Row};
 
+pub use crate::map::{Constellation, Position, Region, SolarSystem, Station};
+
 pub const STATIC_FILE: &str = "static.db";
 
-/// Goes up whenever the tables below change. A file with another version has to be made again.
-const VERSION: u32 = 1;
+/// Goes up whenever any table changes. A file with another version has to be made again.
+const VERSION: u32 = 2;
 
 const TABLES: &str = "
     CREATE TABLE source (
@@ -55,6 +59,10 @@ pub struct StaticData {
     pub categories: HashMap<i64, Category>,
     pub groups: HashMap<i64, Group>,
     pub types: HashMap<i64, ItemType>,
+    pub regions: HashMap<i64, Region>,
+    pub constellations: HashMap<i64, Constellation>,
+    pub solar_systems: HashMap<i64, SolarSystem>,
+    pub stations: HashMap<i64, Station>,
 }
 
 /// The broadest kind of thing, such as Ship or Module.
@@ -165,17 +173,19 @@ fn prepare(temporary: &Path) -> io::Result<()> {
 fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     let mut database = Connection::open(path)?;
 
-    // Has SQLite refuse a type whose group isn't there, or a group whose category isn't
+    // Has SQLite refuse anything that points at something missing, like a type with no group
     database.execute_batch("PRAGMA foreign_keys = ON;")?;
 
     let transaction = database.transaction()?;
     transaction.execute_batch(TABLES)?;
+    transaction.execute_batch(map::TABLES)?;
     transaction.pragma_update(None, "user_version", VERSION)?;
     transaction.execute("INSERT INTO source (build) VALUES (?1)", [data.build])?;
 
     fill_categories(&transaction, data)?;
     fill_groups(&transaction, data)?;
     fill_types(&transaction, data)?;
+    map::fill(&transaction, data)?;
 
     transaction.commit()
 }
@@ -264,12 +274,20 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
     let categories = read_categories(database)?;
     let groups = read_groups(database)?;
     let types = read_types(database)?;
+    let regions = map::read_regions(database)?;
+    let constellations = map::read_constellations(database)?;
+    let solar_systems = map::read_solar_systems(database)?;
+    let stations = map::read_stations(database)?;
 
     Ok(StaticData {
         build,
         categories,
         groups,
         types,
+        regions,
+        constellations,
+        solar_systems,
+        stations,
     })
 }
 
@@ -391,11 +409,47 @@ mod tests {
             market_group_id: None,
         };
 
+        let region = Region {
+            id: 2,
+            name: "The Lakes".to_string(),
+        };
+
+        let constellation = Constellation {
+            id: 20,
+            region_id: 2,
+            name: "North Shore".to_string(),
+        };
+
+        let system = SolarSystem {
+            id: 200,
+            constellation_id: 20,
+            name: "Little Bay".to_string(),
+            security: -0.25,
+        };
+
+        let station = Station {
+            id: 2000,
+            solar_system_id: 200,
+            type_id: 100,
+            owner_id: 5,
+            operation_id: 6,
+            name: "Little Bay II - Boat Club".to_string(),
+            position: Position {
+                x: 1.5,
+                y: -2.5,
+                z: 3.5,
+            },
+        };
+
         StaticData {
             build: 7,
             categories: HashMap::from([(1, category)]),
             groups: HashMap::from([(10, group)]),
             types: HashMap::from([(100, item)]),
+            regions: HashMap::from([(2, region)]),
+            constellations: HashMap::from([(20, constellation)]),
+            solar_systems: HashMap::from([(200, system)]),
+            stations: HashMap::from([(2000, station)]),
         }
     }
 
@@ -417,7 +471,7 @@ mod tests {
 
         let mut data = sample();
         data.build = 8;
-        data.types.clear();
+        data.stations.clear();
         write(&path, &data).unwrap();
 
         assert_eq!(load(&path).unwrap(), data);
@@ -437,6 +491,19 @@ mod tests {
         }
 
         assert_eq!(load(&path).unwrap(), sample());
+    }
+
+    #[test]
+    fn a_station_needs_its_solar_system() {
+        let path = test_file("no-system");
+
+        let mut data = sample();
+        data.solar_systems.clear();
+
+        match write(&path, &data) {
+            Err(StaticDataError::Sqlite(_)) => {}
+            other => panic!("expected SQLite to refuse it, got {other:?}"),
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Turns CCP's Static Data Export (SDE) into the game data file the server reads.
 
+mod map;
 mod sde;
 
 use std::env;
@@ -74,5 +75,9 @@ fn convert(zip: &Path, output: &Path) -> Result<(), String> {
     println!("  {} categories", loaded.categories.len());
     println!("  {} groups", loaded.groups.len());
     println!("  {} types", loaded.types.len());
+    println!("  {} regions", loaded.regions.len());
+    println!("  {} constellations", loaded.constellations.len());
+    println!("  {} solar systems", loaded.solar_systems.len());
+    println!("  {} stations", loaded.stations.len());
     Ok(())
 }
