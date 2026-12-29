@@ -1,0 +1,15 @@
+[package]
+name = "convert"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+config = { path = "../../crates/config" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+static-data = { path = "../../crates/static-data" }
+# The deflate feature is the only kind of compression the SDE uses
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lints]
+workspace = true

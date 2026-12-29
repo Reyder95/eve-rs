@@ -2,3 +2,6 @@
 /recordings
 /config
 /.env
+
+eve-online-static-data-*
+static.db*
