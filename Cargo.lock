@@ -178,10 +178,8 @@ name = "convert"
 version = "0.1.0"
 dependencies = [
  "config",
- "serde",
- "serde_json",
+ "sde",
  "static-data",
- "zip",
 ]
 
 [[package]]
@@ -880,6 +878,16 @@ dependencies = [
  "sysinfo",
  "tokio",
  "wire",
+]
+
+[[package]]
+name = "sde"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "static-data",
+ "zip",
 ]
 
 [[package]]

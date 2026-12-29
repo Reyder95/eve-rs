@@ -3,6 +3,8 @@
 //! Only the fields the server uses are read. The SDE leaves a number out when it's the usual
 //! one, which is 0 for everything here except a type's radius, where it's 1.
 
+mod map;
+
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek};
@@ -12,8 +14,6 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use static_data::{Category, Group, ItemType, StaticData};
 use zip::ZipArchive;
-
-use crate::map;
 
 /// The SDE that goes with the client this server is for. CCP doesn't make one for every client
 /// build, and this one has the same items as the client.
@@ -28,8 +28,8 @@ struct SourceLine {
 /// A name in each of the game's languages. The server only needs the English one, since the
 /// client has its own copy of them all.
 #[derive(Deserialize)]
-pub struct Name {
-    pub en: String,
+struct Name {
+    en: String,
 }
 
 #[derive(Deserialize)]
@@ -199,7 +199,7 @@ fn read_types<R: Read + Seek>(
 }
 
 /// Every line of one file in the zip.
-pub fn read_lines<R, T>(archive: &mut ZipArchive<R>, name: &str) -> Result<Vec<T>, String>
+fn read_lines<R, T>(archive: &mut ZipArchive<R>, name: &str) -> Result<Vec<T>, String>
 where
     R: Read + Seek,
     T: DeserializeOwned,
@@ -233,7 +233,7 @@ where
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
     use std::io::{Cursor, Write};
     use zip::ZipWriter;

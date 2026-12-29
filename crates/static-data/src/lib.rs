@@ -3,6 +3,7 @@
 //! It's kept in its own SQLite file, `static.db`, apart from the players' database. The convert
 //! tool writes the whole file, and everything else only reads it.
 
+mod items;
 mod map;
 
 use std::collections::HashMap;
@@ -12,8 +13,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, Row};
+use rusqlite::{Connection, OpenFlags};
 
+pub use crate::items::{Category, Group, ItemType};
 pub use crate::map::{Constellation, Position, Region, SolarSystem, Station};
 
 pub const STATIC_FILE: &str = "static.db";
@@ -21,35 +23,7 @@ pub const STATIC_FILE: &str = "static.db";
 /// Goes up whenever any table changes. A file with another version has to be made again.
 const VERSION: u32 = 2;
 
-const TABLES: &str = "
-    CREATE TABLE source (
-        build INTEGER NOT NULL
-    );
-    CREATE TABLE categories (
-        id INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        published INTEGER NOT NULL
-    );
-    CREATE TABLE groups (
-        id INTEGER PRIMARY KEY,
-        category_id INTEGER NOT NULL REFERENCES categories (id),
-        name TEXT NOT NULL,
-        published INTEGER NOT NULL
-    );
-    CREATE TABLE types (
-        id INTEGER PRIMARY KEY,
-        group_id INTEGER NOT NULL REFERENCES groups (id),
-        name TEXT NOT NULL,
-        published INTEGER NOT NULL,
-        mass REAL NOT NULL,
-        volume REAL NOT NULL,
-        packaged_volume REAL NOT NULL,
-        capacity REAL NOT NULL,
-        radius REAL NOT NULL,
-        portion_size INTEGER NOT NULL,
-        base_price REAL NOT NULL,
-        market_group_id INTEGER
-    );";
+const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
 /// Everything in the file. Each map goes by ID.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,47 +37,6 @@ pub struct StaticData {
     pub constellations: HashMap<i64, Constellation>,
     pub solar_systems: HashMap<i64, SolarSystem>,
     pub stations: HashMap<i64, Station>,
-}
-
-/// The broadest kind of thing, such as Ship or Module.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Category {
-    pub id: i64,
-    pub name: String,
-    pub published: bool,
-}
-
-/// A kind of thing inside a category, such as Frigate.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Group {
-    pub id: i64,
-    pub category_id: i64,
-    pub name: String,
-    pub published: bool,
-}
-
-/// One item, such as the Rifter. EVE calls these types.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ItemType {
-    pub id: i64,
-    pub group_id: i64,
-    pub name: String,
-    /// Whether players can get one.
-    pub published: bool,
-    /// In kilograms.
-    pub mass: f64,
-    /// In cubic metres, like the packaged volume and the capacity.
-    pub volume: f64,
-    /// The room it takes up while it's packaged, which is far less for a ship.
-    pub packaged_volume: f64,
-    pub capacity: f64,
-    /// In metres.
-    pub radius: f64,
-    /// How many are made, or reprocessed, at a time.
-    pub portion_size: i64,
-    pub base_price: f64,
-    /// None if it can't be sold on the market.
-    pub market_group_id: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -177,66 +110,16 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     database.execute_batch("PRAGMA foreign_keys = ON;")?;
 
     let transaction = database.transaction()?;
-    transaction.execute_batch(TABLES)?;
+    transaction.execute_batch(SOURCE_TABLE)?;
+    transaction.execute_batch(items::TABLES)?;
     transaction.execute_batch(map::TABLES)?;
     transaction.pragma_update(None, "user_version", VERSION)?;
-    transaction.execute("INSERT INTO source (build) VALUES (?1)", [data.build])?;
 
-    fill_categories(&transaction, data)?;
-    fill_groups(&transaction, data)?;
-    fill_types(&transaction, data)?;
+    transaction.execute("INSERT INTO source (build) VALUES (?1)", [data.build])?;
+    items::fill(&transaction, data)?;
     map::fill(&transaction, data)?;
 
     transaction.commit()
-}
-
-fn fill_categories(database: &Connection, data: &StaticData) -> rusqlite::Result<()> {
-    let query = "INSERT INTO categories (id, name, published) VALUES (?1, ?2, ?3)";
-    let mut insert = database.prepare(query)?;
-
-    for category in data.categories.values() {
-        insert.execute((category.id, &category.name, category.published))?;
-    }
-
-    Ok(())
-}
-
-fn fill_groups(database: &Connection, data: &StaticData) -> rusqlite::Result<()> {
-    let query = "INSERT INTO groups (id, category_id, name, published) VALUES (?1, ?2, ?3, ?4)";
-    let mut insert = database.prepare(query)?;
-
-    for group in data.groups.values() {
-        insert.execute((group.id, group.category_id, &group.name, group.published))?;
-    }
-
-    Ok(())
-}
-
-fn fill_types(database: &Connection, data: &StaticData) -> rusqlite::Result<()> {
-    let mut insert = database.prepare(
-        "INSERT INTO types (id, group_id, name, published, mass, volume, packaged_volume,
-            capacity, radius, portion_size, base_price, market_group_id)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-    )?;
-
-    for item in data.types.values() {
-        insert.execute((
-            item.id,
-            item.group_id,
-            &item.name,
-            item.published,
-            item.mass,
-            item.volume,
-            item.packaged_volume,
-            item.capacity,
-            item.radius,
-            item.portion_size,
-            item.base_price,
-            item.market_group_id,
-        ))?;
-    }
-
-    Ok(())
 }
 
 /// Reads the whole file into memory.
@@ -271,9 +154,9 @@ fn version(database: &Connection) -> rusqlite::Result<u32> {
 
 fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
     let build = database.query_row("SELECT build FROM source", [], |row| row.get(0))?;
-    let categories = read_categories(database)?;
-    let groups = read_groups(database)?;
-    let types = read_types(database)?;
+    let categories = items::read_categories(database)?;
+    let groups = items::read_groups(database)?;
+    let types = items::read_types(database)?;
     let regions = map::read_regions(database)?;
     let constellations = map::read_constellations(database)?;
     let solar_systems = map::read_solar_systems(database)?;
@@ -288,78 +171,6 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
         constellations,
         solar_systems,
         stations,
-    })
-}
-
-fn read_categories(database: &Connection) -> rusqlite::Result<HashMap<i64, Category>> {
-    let mut query = database.prepare("SELECT id, name, published FROM categories")?;
-    let mut rows = query.query([])?;
-    let mut categories = HashMap::new();
-
-    while let Some(row) = rows.next()? {
-        let category = Category {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            published: row.get(2)?,
-        };
-
-        categories.insert(category.id, category);
-    }
-
-    Ok(categories)
-}
-
-fn read_groups(database: &Connection) -> rusqlite::Result<HashMap<i64, Group>> {
-    let mut query = database.prepare("SELECT id, category_id, name, published FROM groups")?;
-    let mut rows = query.query([])?;
-    let mut groups = HashMap::new();
-
-    while let Some(row) = rows.next()? {
-        let group = Group {
-            id: row.get(0)?,
-            category_id: row.get(1)?,
-            name: row.get(2)?,
-            published: row.get(3)?,
-        };
-
-        groups.insert(group.id, group);
-    }
-
-    Ok(groups)
-}
-
-fn read_types(database: &Connection) -> rusqlite::Result<HashMap<i64, ItemType>> {
-    let mut query = database.prepare(
-        "SELECT id, group_id, name, published, mass, volume, packaged_volume, capacity, radius,
-            portion_size, base_price, market_group_id
-        FROM types",
-    )?;
-
-    let mut rows = query.query([])?;
-    let mut types = HashMap::new();
-
-    while let Some(row) = rows.next()? {
-        let item = read_type(row)?;
-        types.insert(item.id, item);
-    }
-
-    Ok(types)
-}
-
-fn read_type(row: &Row) -> rusqlite::Result<ItemType> {
-    Ok(ItemType {
-        id: row.get(0)?,
-        group_id: row.get(1)?,
-        name: row.get(2)?,
-        published: row.get(3)?,
-        mass: row.get(4)?,
-        volume: row.get(5)?,
-        packaged_volume: row.get(6)?,
-        capacity: row.get(7)?,
-        radius: row.get(8)?,
-        portion_size: row.get(9)?,
-        base_price: row.get(10)?,
-        market_group_id: row.get(11)?,
     })
 }
 

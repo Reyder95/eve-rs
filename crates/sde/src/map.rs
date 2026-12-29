@@ -11,7 +11,7 @@ use serde::Deserialize;
 use static_data::{Constellation, Position, Region, SolarSystem, Station};
 use zip::ZipArchive;
 
-use crate::sde::{Name, read_lines};
+use crate::{Name, read_lines};
 
 #[derive(Deserialize)]
 struct RegionLine {
@@ -321,7 +321,7 @@ fn roman(number: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sde::tests::archive;
+    use crate::tests::archive;
     use std::io::Cursor;
 
     const REGION: &str = r#"{"_key": 2, "name": {"en": "The Lakes"}, "nebulaID": 1}"#;

@@ -1,8 +1,5 @@
 //! Turns CCP's Static Data Export (SDE) into the game data file the server reads.
 
-mod map;
-mod sde;
-
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process;
