@@ -5,15 +5,11 @@ mod client;
 mod clock;
 mod connection;
 mod database;
-mod flags;
-mod gateway;
 mod handshake;
-mod images;
 mod packet;
-mod proxy;
 mod services;
+mod side_servers;
 mod text;
-mod tls;
 
 use std::env;
 use std::io;
@@ -29,6 +25,7 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::client::Server;
 use crate::connection::Connection;
+use crate::side_servers::{flags, gateway, images, proxy, tls};
 
 const USAGE: &str = "Usage: server [--config <folder>] [--data <folder>] [--certificates <folder>]
               [--address <ip>] [--port <number>]
