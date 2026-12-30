@@ -118,6 +118,9 @@ mod tests {
             constellations: HashMap::new(),
             solar_systems: HashMap::new(),
             stations: HashMap::new(),
+            races: HashMap::new(),
+            bloodlines: HashMap::new(),
+            schools: HashMap::new(),
         }
     }
 

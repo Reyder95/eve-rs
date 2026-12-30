@@ -5,6 +5,7 @@
 
 mod download;
 mod map;
+mod origins;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -118,6 +119,9 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
     let constellations = map::read_constellations(archive)?;
     let solar_systems = map::read_solar_systems(archive)?;
     let stations = map::read_stations(archive, &solar_systems)?;
+    let races = origins::read_races(archive)?;
+    let bloodlines = origins::read_bloodlines(archive)?;
+    let schools = origins::read_schools(archive)?;
 
     Ok(StaticData {
         build,
@@ -128,6 +132,9 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
         constellations,
         solar_systems,
         stations,
+        races,
+        bloodlines,
+        schools,
     })
 }
 
@@ -269,7 +276,7 @@ mod tests {
         ZipArchive::new(writer.finish().unwrap()).unwrap()
     }
 
-    /// An SDE with an empty map, which has tests of its own.
+    /// An SDE with an empty map and no races, which have tests of their own.
     fn sde(build: i64, types: &str) -> ZipArchive<Cursor<Vec<u8>>> {
         archive(&[
             (
@@ -287,6 +294,9 @@ mod tests {
             ("mapMoons.jsonl", String::new()),
             ("npcCorporations.jsonl", String::new()),
             ("stationOperations.jsonl", String::new()),
+            ("races.jsonl", String::new()),
+            ("bloodlines.jsonl", String::new()),
+            ("schools.jsonl", String::new()),
         ])
     }
 

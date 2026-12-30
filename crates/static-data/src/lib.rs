@@ -5,6 +5,7 @@
 
 mod items;
 mod map;
+mod origins;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -17,11 +18,12 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use crate::items::{Category, Group, ItemType};
 pub use crate::map::{Constellation, Position, Region, SolarSystem, Station};
+pub use crate::origins::{Bloodline, Race, School};
 
 pub const STATIC_FILE: &str = "static.db";
 
 /// Goes up whenever any table changes. A file with another version has to be made again.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
@@ -37,6 +39,9 @@ pub struct StaticData {
     pub constellations: HashMap<i64, Constellation>,
     pub solar_systems: HashMap<i64, SolarSystem>,
     pub stations: HashMap<i64, Station>,
+    pub races: HashMap<i64, Race>,
+    pub bloodlines: HashMap<i64, Bloodline>,
+    pub schools: HashMap<i64, School>,
 }
 
 #[derive(Debug)]
@@ -112,11 +117,14 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     transaction.execute_batch(SOURCE_TABLE)?;
     transaction.execute_batch(items::TABLES)?;
     transaction.execute_batch(map::TABLES)?;
+    transaction.execute_batch(origins::TABLES)?;
+
     transaction.pragma_update(None, "user_version", VERSION)?;
 
     transaction.execute("INSERT INTO source (build) VALUES (?1)", [data.build])?;
     items::fill(&transaction, data)?;
     map::fill(&transaction, data)?;
+    origins::fill(&transaction, data)?;
 
     transaction.commit()
 }
@@ -160,6 +168,9 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
     let constellations = map::read_constellations(database)?;
     let solar_systems = map::read_solar_systems(database)?;
     let stations = map::read_stations(database)?;
+    let races = origins::read_races(database)?;
+    let bloodlines = origins::read_bloodlines(database)?;
+    let schools = origins::read_schools(database)?;
 
     Ok(StaticData {
         build,
@@ -170,6 +181,9 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
         constellations,
         solar_systems,
         stations,
+        races,
+        bloodlines,
+        schools,
     })
 }
 
@@ -251,6 +265,26 @@ mod tests {
             },
         };
 
+        let race = Race {
+            id: 3,
+            name: "Lakelander".to_string(),
+            ship_type_id: Some(100),
+        };
+
+        let bloodline = Bloodline {
+            id: 30,
+            race_id: 3,
+            name: "Rower".to_string(),
+        };
+
+        let school = School {
+            id: 300,
+            race_id: 3,
+            corporation_id: 5,
+            station_id: Some(2000),
+            name: "Boat School".to_string(),
+        };
+
         StaticData {
             build: 7,
             categories: HashMap::from([(1, category)]),
@@ -260,6 +294,9 @@ mod tests {
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),
             stations: HashMap::from([(2000, station)]),
+            races: HashMap::from([(3, race)]),
+            bloodlines: HashMap::from([(30, bloodline)]),
+            schools: HashMap::from([(300, school)]),
         }
     }
 
@@ -281,6 +318,7 @@ mod tests {
 
         let mut data = sample();
         data.build = 8;
+        data.schools.clear();
         data.stations.clear();
         write(&path, &data).unwrap();
 
@@ -309,6 +347,19 @@ mod tests {
 
         let mut data = sample();
         data.solar_systems.clear();
+
+        match write(&path, &data) {
+            Err(StaticDataError::Sqlite(_)) => {}
+            other => panic!("expected SQLite to refuse it, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_school_needs_its_station() {
+        let path = test_file("no-station");
+
+        let mut data = sample();
+        data.stations.clear();
 
         match write(&path, &data) {
             Err(StaticDataError::Sqlite(_)) => {}

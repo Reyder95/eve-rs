@@ -76,5 +76,8 @@ fn convert(zip: &Path, output: &Path) -> Result<(), String> {
     println!("  {} constellations", loaded.constellations.len());
     println!("  {} solar systems", loaded.solar_systems.len());
     println!("  {} stations", loaded.stations.len());
+    println!("  {} races", loaded.races.len());
+    println!("  {} bloodlines", loaded.bloodlines.len());
+    println!("  {} schools", loaded.schools.len());
     Ok(())
 }
