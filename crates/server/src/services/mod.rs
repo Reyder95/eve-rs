@@ -1,15 +1,19 @@
 //! The services the client calls once it's logged in, found by name.
 
+mod agents;
 mod alert;
 mod campaigns;
 mod char_unbound;
+mod character;
 pub mod character_details;
 mod configuration;
+mod corporation;
 mod invbroker;
 mod machonet;
 mod map;
 mod population;
 mod raffle;
+mod station;
 mod subscription;
 mod tutorial;
 mod user;
@@ -59,9 +63,26 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "loginCampaignManager" => campaigns::call(call),
         "seasonalLoginCampaignManager" => campaigns::call(call),
         "air_npe" => tutorial::call(call),
-        "map" => map::call(call),
+        "map" => map::call(call, caller, server),
+        "securityMgr" => map::call(call, caller, server),
+        "structureDirectory" => map::call(call, caller, server),
+        "fwWarzoneSolarsystem" => map::call(call, caller, server),
         "userSvc" => user::call(call),
         "populationCap" => population::call(call, caller, server),
+        "charMgr" => character::manager::call(call),
+        "onlineStatus" => character::manager::call(call),
+        "skillMgr2" => character::skills::call(call, caller),
+        "standingMgr" => character::standings::call(call),
+        "monolithTaskTrackerMgr" => character::achievements::call(call),
+        "accessGroupBookmarkMgr" => character::bookmarks::call(call),
+        "crimewatch" => character::crimewatch::call(call),
+        "jumpTimers" => character::crimewatch::call(call),
+        "corpRegistry" => corporation::call(call),
+        "officeManager" => corporation::call(call),
+        "warRegistry" => corporation::call(call),
+        "agentMgr" => agents::call(call),
+        "station" => station::call(call, caller, server),
+        "stationSvc" => station::call(call, caller, server),
         _ => Answer::Unhandled,
     }
 }
@@ -81,6 +102,7 @@ pub mod tests {
 
     use crate::accounts;
     use crate::characters::creation::{self, Choices};
+    use crate::characters::saved;
     use crate::database;
 
     pub const ACCOUNT_ID: i64 = 1;
@@ -236,6 +258,26 @@ pub mod tests {
         }
     }
 
+    /// The answer to a player whose character is in the game, as text.
+    pub fn answer_in_game(service: &str, method: &str) -> String {
+        let server = server();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let character = saved::find(&server.lock_database(), id).unwrap();
+
+        let caller = Caller {
+            character,
+            ..caller()
+        };
+
+        let answer = match super::call(&call_to(service, method), &caller, &server) {
+            Answer::Result(answer) => answer,
+            other => panic!("expected a result, got {other:?}"),
+        };
+
+        assert_eq!(wire::decode(&wire::encode(&answer)).unwrap(), answer);
+        answer.to_string()
+    }
+
     pub fn call_to(service: &str, method: &str) -> Call {
         Call {
             service: service.to_string(),
@@ -247,7 +289,7 @@ pub mod tests {
 
     #[test]
     fn unknown_services_are_unhandled() {
-        let call = call_to("jumpTimers", "GetTimers");
+        let call = call_to("noSuchService", "GetTimers");
 
         assert_eq!(super::call(&call, &caller(), &server()), Answer::Unhandled);
     }

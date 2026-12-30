@@ -19,19 +19,59 @@ pub fn columns(columns: &[(&str, DbType)]) -> Vec<Column> {
 /// A table with these columns and no rows. The client reads the columns even when it's empty,
 /// so None instead of a table is an error there.
 pub fn empty_table(names_and_types: &[(&str, DbType)]) -> PyValue {
-    let class = PyValue::PyToken("carbon.common.script.sys.crowset.CRowset".to_string());
     let descriptor = descriptor(&columns(names_and_types));
 
-    let header = PyValue::PyTuple(vec![
-        PyValue::PyTuple(vec![class]),
-        PyValue::PyDict(vec![(text("header"), descriptor)]),
-    ]);
+    crowset("CRowset", vec![(text("header"), descriptor)])
+}
+
+/// An empty table that the client looks things up in by one of its columns, like a dict.
+pub fn empty_indexed_table(names_and_types: &[(&str, DbType)], key_column: &str) -> PyValue {
+    let descriptor = descriptor(&columns(names_and_types));
+
+    let fields = vec![
+        (text("header"), descriptor),
+        (text("columnName"), text(key_column)),
+    ];
+
+    crowset("CIndexedRowset", fields)
+}
+
+fn crowset(class: &str, fields: Vec<(PyValue, PyValue)>) -> PyValue {
+    let class = PyValue::PyToken(format!("carbon.common.script.sys.crowset.{class}"));
+
+    let header = PyValue::PyTuple(vec![PyValue::PyTuple(vec![class]), PyValue::PyDict(fields)]);
 
     PyValue::PyObjectEx {
         is_ex2: true,
         header: Box::new(header),
         list: Vec::new(),
         dict: Vec::new(),
+    }
+}
+
+/// An older kind of table, which doesn't say what type its columns are. Which kind an answer
+/// has to be depends on the call.
+pub fn rowset(column_names: &[&str], rows: Vec<Vec<PyValue>>) -> PyValue {
+    let mut header = Vec::new();
+    let mut lines = Vec::new();
+
+    for name in column_names {
+        header.push(text(name));
+    }
+
+    for row in rows {
+        lines.push(PyValue::PyList(row));
+    }
+
+    let fields = vec![
+        (text("header"), PyValue::PyList(header)),
+        (text("RowClass"), PyValue::PyToken("util.Row".to_string())),
+        (text("lines"), PyValue::PyList(lines)),
+    ];
+
+    PyValue::PyObject {
+        name: "eve.common.script.sys.rowset.Rowset".to_string(),
+        args: Box::new(PyValue::PyDict(fields)),
     }
 }
 
