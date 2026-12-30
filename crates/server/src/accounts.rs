@@ -4,10 +4,11 @@
 //! hash from a password. So the hash an account first logs in with becomes its password.
 
 use std::fmt;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use config::ServerConfig;
 use rusqlite::{Connection, Row};
+
+use crate::clock;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
@@ -75,7 +76,7 @@ pub fn create(
     password_hash: &[u8],
     omega: bool,
 ) -> rusqlite::Result<Account> {
-    let created_at = now();
+    let created_at = clock::unix_seconds();
 
     let insert = "INSERT INTO accounts (name, password_hash, created_at, omega)
         VALUES (?1, ?2, ?3, ?4)";
@@ -146,14 +147,6 @@ fn read_account(row: &Row) -> rusqlite::Result<Account> {
         created_at,
         omega,
     })
-}
-
-/// Seconds since 1970, which is how the database keeps times.
-fn now() -> i64 {
-    match SystemTime::now().duration_since(UNIX_EPOCH) {
-        Ok(time) => time.as_secs() as i64,
-        Err(_) => 0,
-    }
 }
 
 #[cfg(test)]

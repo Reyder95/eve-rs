@@ -14,6 +14,8 @@ pub enum NameCheck {
     TooManySpaces,
     /// Two or more spaces in a row.
     ConsecutiveSpaces,
+    /// Another character has it.
+    Unavailable,
 }
 
 impl NameCheck {
@@ -26,6 +28,7 @@ impl NameCheck {
             NameCheck::IllegalCharacter => -5,
             NameCheck::TooManySpaces => -6,
             NameCheck::ConsecutiveSpaces => -7,
+            NameCheck::Unavailable => -101,
         }
     }
 }

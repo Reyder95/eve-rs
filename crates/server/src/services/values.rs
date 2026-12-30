@@ -36,9 +36,41 @@ pub fn set(items: Vec<PyValue>) -> PyValue {
     }
 }
 
+/// An exception the client shows to the player, with this text. The client has messages of its
+/// own for many errors, and `CustomInfo` is the one that shows the server's text.
+pub fn user_error(info: &str) -> PyValue {
+    let message = text("CustomInfo");
+    let values = PyValue::PyDict(vec![(text("info"), text(info))]);
+
+    let state = PyValue::PyDict(vec![
+        (text("msg"), message.clone()),
+        (text("dict"), values.clone()),
+    ]);
+
+    let header = PyValue::PyTuple(vec![
+        PyValue::PyToken("eveexceptions.UserError".to_string()),
+        PyValue::PyTuple(vec![message, values]),
+        state,
+    ]);
+
+    PyValue::PyObjectEx {
+        is_ex2: false,
+        header: Box::new(header),
+        list: Vec::new(),
+        dict: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_user_error_survives_encoding() {
+        let value = user_error("This name is already in use.");
+
+        assert_eq!(wire::decode(&wire::encode(&value)).unwrap(), value);
+    }
 
     #[test]
     fn a_key_val_keeps_its_fields_in_order() {

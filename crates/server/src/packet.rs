@@ -12,8 +12,12 @@ use crate::text;
 
 pub const CALL_REQUEST: i64 = 6;
 pub const CALL_RESPONSE: i64 = 7;
+pub const ERROR_RESPONSE: i64 = 15;
 pub const PING_REQUEST: i64 = 20;
 pub const PING_RESPONSE: i64 = 21;
+
+/// The kind of error where the packet holds the exception itself.
+const WRAPPED_EXCEPTION: i64 = 2;
 
 const FIELDS: usize = 14;
 
@@ -143,6 +147,19 @@ pub fn read_call(packet: &Packet) -> Result<Call, String> {
 pub fn call_response(packet: &Packet, result: PyValue) -> PyValue {
     let payload = PyValue::PyTuple(vec![PyValue::PySubStream(Box::new(result))]);
     reply(packet, CALL_RESPONSE, "CallRsp", payload)
+}
+
+/// The client raises the exception where it made the call.
+pub fn error_response(packet: &Packet, exception: PyValue) -> PyValue {
+    let exception = PyValue::PySubStream(Box::new(exception));
+
+    let payload = PyValue::PyTuple(vec![
+        PyValue::PyInteger(packet.kind),
+        PyValue::PyInteger(WRAPPED_EXCEPTION),
+        PyValue::PyTuple(vec![exception]),
+    ]);
+
+    reply(packet, ERROR_RESPONSE, "ErrorResponse", payload)
 }
 
 /// The client sends a list of stages, each one (started, finished, name) on EVE's clock. The
@@ -438,6 +455,22 @@ mod tests {
             }
             other => panic!("expected an object, got {other}"),
         }
+    }
+
+    #[test]
+    fn an_error_holds_the_kind_of_packet_it_answers() {
+        let packet = read(&get_service_info()).unwrap();
+        let reply = fields(&error_response(&packet, PyInteger(1)));
+
+        let payload = PyTuple(vec![
+            PyInteger(6),
+            PyInteger(2),
+            PyTuple(vec![PySubStream(Box::new(PyInteger(1)))]),
+        ]);
+
+        assert_eq!(reply[0], PyInteger(15));
+        assert_eq!(reply[2], client(1));
+        assert_eq!(reply[4], payload);
     }
 
     #[test]

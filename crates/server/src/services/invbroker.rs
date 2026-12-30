@@ -54,7 +54,7 @@ mod tests {
 
         let answer = match super::call(&call) {
             Answer::Result(answer) => answer,
-            Answer::Unhandled => panic!("GetItemDescriptor is unhandled"),
+            other => panic!("expected the item descriptor, got {other:?}"),
         };
 
         let recorded = "ObjectEx1((blue.DBRowDescriptor, (((b\"itemID\", 20), \

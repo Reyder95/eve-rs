@@ -172,6 +172,7 @@ async fn main() {
     let server = Arc::new(Server {
         config,
         database: Mutex::new(database),
+        game_data,
         first_session_id: first_session_id(),
     });
 

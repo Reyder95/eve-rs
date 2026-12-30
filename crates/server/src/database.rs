@@ -25,6 +25,25 @@ pub const MIGRATIONS: &[&str] = &[
     );",
     // 2. Each account is Omega (1) or Alpha (0). The ones from before this are Omega.
     "ALTER TABLE accounts ADD COLUMN omega INTEGER NOT NULL DEFAULT 1 CHECK (omega IN (0, 1));",
+    // 3. Characters. EVE's character IDs run from 90 million up to 98 million, where the player
+    // corporations start, so the first one here is 90000001.
+    "CREATE TABLE characters (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        account_id INTEGER NOT NULL REFERENCES accounts (id),
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        race_id INTEGER NOT NULL,
+        bloodline_id INTEGER NOT NULL,
+        gender INTEGER NOT NULL,
+        ancestry_id INTEGER NOT NULL,
+        school_id INTEGER NOT NULL,
+        corporation_id INTEGER NOT NULL,
+        station_id INTEGER NOT NULL,
+        appearance BLOB NOT NULL,
+        portrait BLOB NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE INDEX characters_by_account ON characters (account_id);
+    INSERT INTO sqlite_sequence (name, seq) VALUES ('characters', 90000000);",
 ];
 
 #[derive(Debug)]
@@ -149,6 +168,7 @@ mod tests {
         );
 
         assert!(has_table(&database, "accounts"));
+        assert!(has_table(&database, "characters"));
     }
 
     #[test]

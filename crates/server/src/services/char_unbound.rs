@@ -2,54 +2,125 @@
 
 use wire::PyValue;
 
-use crate::characters::names;
+use crate::characters::creation::{self, Choices, Refused};
+use crate::client::Server;
 use crate::packet::Call;
 use crate::services::values::{key_val, text};
 use crate::services::{Answer, Caller};
 
-const CHARACTER_SLOTS: i64 = 3;
-
 /// 2100-01-01 on EVE's clock: an Omega account is subscribed for good.
 const SUBSCRIPTION_END: i64 = 157_469_184_000_000_000;
 
-pub fn call(call: &Call, caller: &Caller) -> Answer {
+pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetCharacterSelectionData" => Answer::Result(selection_data(caller)),
         // Groups CCP sorts players into, to try things out on some of them
         "GetCohortsForUser" => Answer::Result(PyValue::PyList(vec![])),
-        "ValidateNameEx" => validate_name(call),
+        "ValidateNameEx" => validate_name(call, server),
+        "CreateCharacterWithDoll" => create_character(call, caller, server),
         _ => Answer::Unhandled,
     }
 }
 
 /// Whether a new character can have this name. The client asks while the player types it.
-fn validate_name(call: &Call) -> Answer {
-    let name = match first_text(&call.args) {
+fn validate_name(call: &Call, server: &Server) -> Answer {
+    let name = match text_at(&call.args, 0) {
         Some(name) => name,
         None => return Answer::Unhandled,
     };
 
-    let check = names::check(&name);
-    Answer::Result(PyValue::PyInteger(check.code()))
+    match creation::check_name(&server.lock_database(), &name) {
+        Ok(check) => Answer::Result(PyValue::PyInteger(check.code())),
+        Err(error) => {
+            println!("Couldn't check the name {name}: {error}");
+            Answer::Refused("The server couldn't check the name.".to_string())
+        }
+    }
 }
 
-/// The first argument, if it's text.
-fn first_text(args: &PyValue) -> Option<String> {
-    let args = match args {
-        PyValue::PyTuple(args) => args,
-        _ => return None,
+/// Answers with the new character's ID.
+fn create_character(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let choices = match read_choices(&call.args) {
+        Some(choices) => choices,
+        None => return Answer::Unhandled,
     };
 
-    match args.first() {
+    let created = creation::create(
+        &server.lock_database(),
+        &server.game_data,
+        caller.account_id,
+        &choices,
+    );
+
+    match created {
+        Ok(id) => {
+            println!(
+                "Account {} created the character {} ({id})",
+                caller.account_id, choices.name
+            );
+
+            Answer::Result(PyValue::PyInteger(id))
+        }
+        Err(refused) => {
+            // The player is only told that it failed
+            if let Refused::Database(error) = &refused {
+                println!("Couldn't save the character {}: {error}", choices.name);
+            }
+
+            Answer::Refused(refused.to_string())
+        }
+    }
+}
+
+/// The arguments are (name, race, bloodline, gender, ancestry, appearance, portrait, school),
+/// then two that were None in the recording.
+fn read_choices(args: &PyValue) -> Option<Choices> {
+    let name = text_at(args, 0)?;
+    let race_id = integer_at(args, 1)?;
+    let bloodline_id = integer_at(args, 2)?;
+    let gender = integer_at(args, 3)?;
+    let ancestry_id = integer_at(args, 4)?;
+    let appearance = argument(args, 5)?;
+    let portrait = argument(args, 6)?;
+    let school_id = integer_at(args, 7)?;
+
+    Some(Choices {
+        name,
+        race_id,
+        bloodline_id,
+        gender,
+        ancestry_id,
+        school_id,
+        appearance: wire::encode(appearance),
+        portrait: wire::encode(portrait),
+    })
+}
+
+fn argument(args: &PyValue, index: usize) -> Option<&PyValue> {
+    match args {
+        PyValue::PyTuple(args) => args.get(index),
+        _ => None,
+    }
+}
+
+fn text_at(args: &PyValue, index: usize) -> Option<String> {
+    match argument(args, index) {
         Some(PyValue::PyUnicodeString(text)) => Some(text.clone()),
         Some(PyValue::PyString(bytes)) => Some(String::from_utf8_lossy(bytes).to_string()),
         _ => None,
     }
 }
 
+fn integer_at(args: &PyValue, index: usize) -> Option<i64> {
+    match argument(args, index) {
+        Some(PyValue::PyInteger(number)) => Some(*number),
+        _ => None,
+    }
+}
+
 /// The account, its extra skill training slots, its characters, and their wars.
 fn selection_data(caller: &Caller) -> PyValue {
-    // No characters can be made yet, so there's no training and there are no wars
+    // The list of characters is always empty for now, so there's no training and no wars
     PyValue::PyTuple(vec![
         PyValue::PyList(vec![account_details(caller)]),
         PyValue::PyTuple(vec![]),
@@ -67,18 +138,18 @@ fn account_details(caller: &Caller) -> PyValue {
     };
 
     key_val(vec![
-        ("characterSlots", PyValue::PyInteger(CHARACTER_SLOTS)),
+        ("characterSlots", PyValue::PyInteger(creation::SLOTS)),
         ("userName", text(&caller.account_name)),
         ("creationDate", PyValue::PyInteger(caller.created)),
         ("subscriptionEndTime", subscription_end),
-        ("maxCharacterSlots", PyValue::PyInteger(CHARACTER_SLOTS)),
+        ("maxCharacterSlots", PyValue::PyInteger(creation::SLOTS)),
     ])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{call_to, caller};
+    use crate::services::tests::{call_to, caller, server};
 
     #[test]
     fn an_account_with_no_characters_looks_like_the_recording() {
@@ -102,7 +173,10 @@ mod tests {
             PyValue::PyList(vec![]),
         ]);
 
-        assert_eq!(super::call(&call, &caller()), Answer::Result(expected));
+        assert_eq!(
+            super::call(&call, &caller(), &server()),
+            Answer::Result(expected)
+        );
     }
 
     #[test]
@@ -129,16 +203,72 @@ mod tests {
 
         let expected = Answer::Result(PyValue::PyList(vec![]));
 
-        assert_eq!(super::call(&call, &caller()), expected);
+        assert_eq!(super::call(&call, &caller(), &server()), expected);
+    }
+
+    fn call_with(server: &Server, method: &str, args: Vec<PyValue>) -> Answer {
+        let call = Call {
+            args: PyValue::PyTuple(args),
+            ..call_to("charUnboundMgr", method)
+        };
+
+        super::call(&call, &caller(), server)
     }
 
     fn validate(args: Vec<PyValue>) -> Answer {
-        let call = Call {
-            args: PyValue::PyTuple(args),
-            ..call_to("charUnboundMgr", "ValidateNameEx")
-        };
+        call_with(&server(), "ValidateNameEx", args)
+    }
 
-        super::call(&call, &caller())
+    /// In the recording's order.
+    fn creation_args(name: &str) -> Vec<PyValue> {
+        vec![
+            PyValue::PyUnicodeString(name.to_string()),
+            PyValue::PyInteger(2),
+            PyValue::PyInteger(14),
+            PyValue::PyInteger(0),
+            PyValue::PyInteger(64),
+            key_val(vec![("sculpts", PyValue::PyList(vec![]))]),
+            key_val(vec![("backgroundID", PyValue::PyInteger(8))]),
+            PyValue::PyInteger(30),
+            PyValue::PyNone,
+            PyValue::PyNone,
+        ]
+    }
+
+    #[test]
+    fn a_created_character_takes_its_name() {
+        let server = server();
+        let created = call_with(&server, "CreateCharacterWithDoll", creation_args("Bob"));
+        let checked = call_with(&server, "ValidateNameEx", vec![text("bob")]);
+        let again = call_with(&server, "CreateCharacterWithDoll", creation_args("bob"));
+
+        assert_eq!(created, Answer::Result(PyValue::PyInteger(90_000_001)));
+        assert_eq!(checked, Answer::Result(PyValue::PyInteger(-101)));
+
+        assert_eq!(
+            again,
+            Answer::Refused("This name is already in use.".to_string())
+        );
+    }
+
+    #[test]
+    fn the_appearance_and_portrait_are_not_mixed_up() {
+        let args = creation_args("Bob");
+        let choices = read_choices(&PyValue::PyTuple(args.clone())).unwrap();
+
+        assert_eq!(wire::decode(&choices.appearance).unwrap(), args[5]);
+        assert_eq!(wire::decode(&choices.portrait).unwrap(), args[6]);
+        assert_eq!(choices.school_id, 30);
+    }
+
+    #[test]
+    fn creating_with_missing_arguments_is_unhandled() {
+        let args = vec![text("Bob"), PyValue::PyInteger(2)];
+
+        assert_eq!(
+            call_with(&server(), "CreateCharacterWithDoll", args),
+            Answer::Unhandled
+        );
     }
 
     #[test]
@@ -166,6 +296,6 @@ mod tests {
     fn other_methods_are_unhandled() {
         let call = call_to("charUnboundMgr", "GetCharOmegaDowngradeStatus");
 
-        assert_eq!(super::call(&call, &caller()), Answer::Unhandled);
+        assert_eq!(super::call(&call, &caller(), &server()), Answer::Unhandled);
     }
 }
