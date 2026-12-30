@@ -12,6 +12,7 @@ const serverButton = document.getElementById("server-button");
 const serverTab = document.getElementById("server-tab");
 const serverDot = document.getElementById("server-dot");
 const serverStateText = document.getElementById("server-state");
+const serverOnline = document.getElementById("server-online");
 const serverMessage = document.getElementById("server-message");
 const serverLog = document.getElementById("server-log");
 const closeDialog = document.getElementById("close-dialog");
@@ -50,10 +51,18 @@ const CLIENT_STATES = {
 
 // How each state from server.rs is shown
 const SERVER_STATES = {
-  off: { text: "Off", dot: "", message: "The server is off" },
-  starting: { text: "Starting", dot: "warning", message: "The server is starting. The first start takes longer..." },
-  running: { text: "Running", dot: "good", message: "The server is running" },
+  off: { text: "Off", dot: "", message: "" },
+  starting: { text: "Starting", dot: "warning", message: "The first start takes longer..." },
+  running: { text: "Running", dot: "good", message: "" },
   failed: { text: "Stopped", dot: "bad", message: "The server stopped unexpectedly. Check the log for the error" },
+};
+
+// How each state is shown beside the Server tab's title
+const SERVER_ONLINE = {
+  off: { text: "Offline", badge: "bad" },
+  starting: { text: "Starting", badge: "" },
+  running: { text: "Online", badge: "good" },
+  failed: { text: "Offline", badge: "bad" },
 };
 
 // What the client dialog shows, and the command it runs
@@ -366,9 +375,13 @@ function showServer(status) {
 
 function showServerState(state) {
   const shown = SERVER_STATES[state];
+  const online = SERVER_ONLINE[state];
 
   serverDot.className = `dot ${shown.dot}`;
   serverStateText.textContent = shown.text;
+
+  serverOnline.className = `badge ${online.badge}`;
+  serverOnline.textContent = online.text;
 
   for (const name of Object.keys(SERVER_STATES)) {
     serverTab.classList.toggle(name, name === state);
@@ -378,6 +391,8 @@ function showServerState(state) {
 function showServerError(error) {
   serverDot.className = "dot bad";
   serverStateText.textContent = "Error";
+  serverOnline.className = "badge bad";
+  serverOnline.textContent = "Error";
   serverMessage.textContent = error;
 
   if (serverRunning === null) {

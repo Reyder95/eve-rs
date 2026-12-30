@@ -467,6 +467,18 @@ h3 {
   letter-spacing: 0.06em;
 }
 
+.badge.good {
+  border-color: rgba(95, 227, 161, 0.4);
+  background: rgba(95, 227, 161, 0.12);
+  color: var(--good);
+}
+
+.badge.bad {
+  border-color: rgba(255, 122, 122, 0.4);
+  background: rgba(255, 122, 122, 0.12);
+  color: var(--bad);
+}
+
 .note {
   color: var(--muted);
   font-size: 14px;
@@ -564,13 +576,26 @@ h3 {
 }
 
 #server h2 {
-  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+#server-online {
+  padding: 4px 12px;
+  font-size: 13px;
+  text-transform: uppercase;
 }
 
 #server-message {
   margin-bottom: 16px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+#server-message:empty {
+  display: none;
 }
 
 #server-log {
