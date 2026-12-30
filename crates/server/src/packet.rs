@@ -7,7 +7,7 @@
 
 use wire::PyValue;
 
-use crate::bound::BoundObjects;
+use crate::bound::{BoundObjects, Target};
 use crate::clock;
 use crate::text;
 
@@ -73,6 +73,8 @@ pub struct Call {
     pub method: String,
     pub args: PyValue,
     pub kwargs: PyValue,
+    /// When a bound inventory is called, the ID of the place its items are in.
+    pub inventory: Option<i64>,
 }
 
 pub fn read(message: &PyValue) -> Result<Packet, String> {
@@ -122,13 +124,16 @@ pub fn read_call(packet: &Packet, objects: &BoundObjects) -> Result<Call, String
         }
     };
 
-    let service = match (service_name(&packet.destination), &body[0]) {
-        (Some(service), _) => service,
+    let target = match (service_name(&packet.destination), &body[0]) {
+        (Some(service), _) => Target {
+            service,
+            inventory: None,
+        },
         (None, PyValue::PyString(id)) => {
             let id = String::from_utf8_lossy(id);
 
-            match objects.service_of(&id) {
-                Some(service) => service.clone(),
+            match objects.target(&id) {
+                Some(target) => target.clone(),
                 None => return Err(format!("the call is to {id}, which isn't bound")),
             }
         }
@@ -144,14 +149,18 @@ pub fn read_call(packet: &Packet, objects: &BoundObjects) -> Result<Call, String
 
     let method = match &body[1] {
         PyValue::PyString(method) => String::from_utf8_lossy(method).to_string(),
-        other => return Err(format!("invalid method in the call to {service}: {other}")),
+        other => {
+            let service = &target.service;
+            return Err(format!("invalid method in the call to {service}: {other}"));
+        }
     };
 
     Ok(Call {
-        service,
+        service: target.service,
         method,
         args: body[2].clone(),
         kwargs: body[3].clone(),
+        inventory: target.inventory,
     })
 }
 
@@ -182,6 +191,7 @@ pub fn first_call(bind: &Call) -> Option<Call> {
         method,
         args: parts[1].clone(),
         kwargs: parts[2].clone(),
+        inventory: None,
     })
 }
 

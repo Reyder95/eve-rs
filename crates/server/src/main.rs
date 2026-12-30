@@ -10,6 +10,7 @@ mod connection;
 mod database;
 mod game_data;
 mod handshake;
+mod items;
 mod packet;
 mod services;
 mod session;
@@ -29,6 +30,7 @@ use config::ServerConfig;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
+use crate::characters::ships;
 use crate::client::Server;
 use crate::connection::Connection;
 use crate::side_servers::{flags, gateway, images, proxy, tls};
@@ -138,6 +140,15 @@ async fn main() {
         game_data.solar_systems.len(),
         game_data.stations.len()
     );
+
+    match ships::give_missing(&database, &game_data) {
+        Ok(0) => {}
+        Ok(count) => println!("Gave a ship to {count} characters that didn't have one"),
+        Err(error) => {
+            println!("Couldn't give ships to the characters without one: {error}");
+            process::exit(1);
+        }
+    }
 
     let address = SocketAddr::new(config.address, config.port);
     let setting = "port in config/server.json or with --port";

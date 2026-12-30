@@ -44,6 +44,22 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX characters_by_account ON characters (account_id);
     INSERT INTO sqlite_sequence (name, seq) VALUES ('characters', 90000000);",
+    // 4. Items, and the ship each character is in. An item's location is the ID of a station,
+    // a character or another item, and the flag is the place inside it. Item IDs start above a
+    // trillion, away from the IDs of everything else. Characters from before this get their
+    // ship when the server starts, since the game data says which one.
+    "CREATE TABLE items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type_id INTEGER NOT NULL,
+        owner_id INTEGER NOT NULL,
+        location_id INTEGER NOT NULL,
+        flag_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        assembled INTEGER NOT NULL CHECK (assembled IN (0, 1))
+    );
+    CREATE INDEX items_by_location ON items (location_id, owner_id);
+    INSERT INTO sqlite_sequence (name, seq) VALUES ('items', 1000000000000);
+    ALTER TABLE characters ADD COLUMN ship_id INTEGER REFERENCES items (id);",
 ];
 
 #[derive(Debug)]

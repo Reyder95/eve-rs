@@ -6,6 +6,7 @@ use rusqlite::Connection;
 use static_data::StaticData;
 
 use crate::characters::names::{self, NameCheck};
+use crate::characters::ships;
 use crate::clock;
 
 /// The most characters an account can have.
@@ -103,6 +104,7 @@ pub fn create(
 struct Start {
     corporation_id: i64,
     station_id: i64,
+    ship_type_id: i64,
 }
 
 /// None if the race can't be played, or the bloodline or school isn't one of its own.
@@ -111,14 +113,16 @@ fn find_start(game_data: &StaticData, choices: &Choices) -> Option<Start> {
     let bloodline = game_data.bloodlines.get(&choices.bloodline_id)?;
     let school = game_data.schools.get(&choices.school_id)?;
     let station_id = school.station_id?;
+    let ship_type_id = race.ship_type_id?;
 
-    if race.ship_type_id.is_none() || bloodline.race_id != race.id || school.race_id != race.id {
+    if bloodline.race_id != race.id || school.race_id != race.id {
         return None;
     }
 
     Some(Start {
         corporation_id: school.corporation_id,
         station_id,
+        ship_type_id,
     })
 }
 
@@ -152,9 +156,15 @@ fn insert(
         clock::unix_seconds(),
     );
 
-    database.execute(insert, values)?;
+    // The character and its ship are saved together, or neither is
+    let transaction = database.unchecked_transaction()?;
+    transaction.execute(insert, values)?;
 
-    Ok(database.last_insert_rowid())
+    let id = transaction.last_insert_rowid();
+    ships::give(&transaction, id, start.ship_type_id, start.station_id)?;
+    transaction.commit()?;
+
+    Ok(id)
 }
 
 #[cfg(test)]

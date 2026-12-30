@@ -189,6 +189,7 @@ mod tests {
             method: method.to_string(),
             args: PyValue::PyTuple(vec![]),
             kwargs: PyValue::PyDict(vec![]),
+            inventory: None,
         }
     }
 

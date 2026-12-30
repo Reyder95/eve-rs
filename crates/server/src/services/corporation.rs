@@ -29,6 +29,8 @@ pub fn call(call: &Call) -> Answer {
         "GetAggressionSettings" => Answer::Result(aggression_settings()),
         "GetMyCorporationsOffices" => Answer::Result(empty_table(OFFICE_COLUMNS)),
         "GetWars" => Answer::Result(PyValue::PyDict(vec![])),
+        // To join other corporations
+        "GetMyApplications" => Answer::Result(PyValue::PyDict(vec![])),
         _ => Answer::Unhandled,
     }
 }

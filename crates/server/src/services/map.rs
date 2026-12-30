@@ -30,7 +30,8 @@ const MODIFIED_SYSTEM_COLUMNS: &[(&str, DbType)] = &[
     ("modifiedSecurity", DbType::R8),
 ];
 
-/// Answers for `map`, `securityMgr`, `structureDirectory` and `fwWarzoneSolarsystem`.
+/// Answers for `map`, `securityMgr`, `structureDirectory`, `dynamicBountyMgr` and
+/// `fwWarzoneSolarsystem`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetStationInfo" => Answer::Result(stations(&server.game_data)),
@@ -42,6 +43,12 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         }
         // Structures are built by players, and there aren't any
         "GetMyDockableStructures" => Answer::Result(PyValue::PyList(vec![])),
+        // How much of the usual bounties NPCs pay in the solar system, and whether that changes.
+        // 1 is all of it
+        "GetOutputForClientSolarSystem" => Answer::Result(PyValue::PyTuple(vec![
+            PyValue::PyFloat(1.0),
+            PyValue::PyBool(false),
+        ])),
         "GetLocalOccupationState" => occupation(caller, server),
         _ => Answer::Unhandled,
     }

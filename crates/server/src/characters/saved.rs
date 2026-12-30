@@ -2,8 +2,10 @@
 
 use rusqlite::{Connection, Row};
 
-const COLUMNS: &str = "id, name, race_id, bloodline_id, gender, ancestry_id, school_id,
-    corporation_id, station_id, created_at";
+/// Each character, along with the type of the ship it's in.
+const SELECT: &str = "SELECT characters.id, name, race_id, bloodline_id, gender, ancestry_id,
+        school_id, corporation_id, station_id, ship_id, items.type_id, created_at
+    FROM characters LEFT JOIN items ON items.id = ship_id";
 
 /// A character without its appearance and portrait, which are large and rarely needed.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,13 +19,16 @@ pub struct Character {
     pub school_id: i64,
     pub corporation_id: i64,
     pub station_id: i64,
+    /// The ship it's in, which is an item.
+    pub ship_id: Option<i64>,
+    pub ship_type_id: Option<i64>,
     /// Seconds since 1970.
     pub created_at: i64,
 }
 
 /// The account's characters, oldest first.
 pub fn for_account(database: &Connection, account_id: i64) -> rusqlite::Result<Vec<Character>> {
-    let query = format!("SELECT {COLUMNS} FROM characters WHERE account_id = ?1 ORDER BY id");
+    let query = format!("{SELECT} WHERE account_id = ?1 ORDER BY characters.id");
     let mut query = database.prepare(&query)?;
     let mut rows = query.query([account_id])?;
     let mut characters = Vec::new();
@@ -37,7 +42,7 @@ pub fn for_account(database: &Connection, account_id: i64) -> rusqlite::Result<V
 }
 
 pub fn find(database: &Connection, id: i64) -> rusqlite::Result<Option<Character>> {
-    let query = format!("SELECT {COLUMNS} FROM characters WHERE id = ?1");
+    let query = format!("{SELECT} WHERE characters.id = ?1");
 
     match database.query_row(&query, [id], read_character) {
         Ok(character) => Ok(Some(character)),
@@ -57,7 +62,9 @@ fn read_character(row: &Row) -> rusqlite::Result<Character> {
         school_id: row.get(6)?,
         corporation_id: row.get(7)?,
         station_id: row.get(8)?,
-        created_at: row.get(9)?,
+        ship_id: row.get(9)?,
+        ship_type_id: row.get(10)?,
+        created_at: row.get(11)?,
     })
 }
 
@@ -100,6 +107,8 @@ mod tests {
         assert_eq!(bob.school_id, 30);
         assert_eq!(bob.corporation_id, 5);
         assert_eq!(bob.station_id, 2000);
+        assert_eq!(bob.ship_id, Some(1_000_000_000_001));
+        assert_eq!(bob.ship_type_id, Some(100));
 
         assert_eq!(find(&database, id + 1).unwrap(), None);
     }

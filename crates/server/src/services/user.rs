@@ -1,6 +1,6 @@
 //! What an account has outside of its characters.
 
-use wire::DbType;
+use wire::{DbType, PyValue};
 
 use crate::packet::Call;
 use crate::services::Answer;
@@ -27,6 +27,8 @@ pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
         // Items waiting in the redeeming queue. Nothing gives them out yet
         "GetRedeemTokens" => Answer::Result(empty_table(REDEEM_TOKEN_COLUMNS)),
+        // The extra characters the account can train at once, and until when
+        "GetMultiCharactersTrainingSlots" => Answer::Result(PyValue::PyDict(vec![])),
         _ => Answer::Unhandled,
     }
 }
@@ -34,7 +36,14 @@ pub fn call(call: &Call) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::call_to;
+    use crate::services::tests::{answer_in_game, call_to};
+
+    #[test]
+    fn there_are_no_extra_training_slots() {
+        let answer = answer_in_game("userSvc", "GetMultiCharactersTrainingSlots");
+
+        assert_eq!(answer, "{}");
+    }
 
     #[test]
     fn there_is_nothing_to_redeem() {

@@ -18,8 +18,7 @@ pub struct Location {
 /// the recording's.
 pub fn selection_details(character: &Character, game_data: &StaticData) -> PyValue {
     let location = find_location(character.station_id, game_data);
-    let ship_type_id = ship_type(character, game_data);
-    let ship_name = ship_name(ship_type_id, game_data);
+    let ship_name = ship_name(character.ship_type_id, game_data);
     let created = clock::from_unix_seconds(character.created_at);
 
     key_val(vec![
@@ -51,8 +50,7 @@ pub fn selection_details(character: &Character, game_data: &StaticData) -> PyVal
         ("plexBalance", PyValue::PyInteger(0)),
         ("balanceChange", PyValue::PyFloat(0.0)),
         ("skillPoints", PyValue::PyInteger(0)),
-        // The race's first ship, until characters have ships of their own
-        ("shipTypeID", integer_or_none(ship_type_id)),
+        ("shipTypeID", integer_or_none(character.ship_type_id)),
         ("shipName", text(&ship_name)),
         ("securityRating", PyValue::PyFloat(0.0)),
         ("securityStatus", PyValue::PyFloat(0.0)),
@@ -143,13 +141,6 @@ pub fn find_location(station_id: i64, game_data: &StaticData) -> Location {
     location
 }
 
-fn ship_type(character: &Character, game_data: &StaticData) -> Option<i64> {
-    match game_data.races.get(&character.race_id) {
-        Some(race) => race.ship_type_id,
-        None => None,
-    }
-}
-
 fn ship_name(ship_type_id: Option<i64>, game_data: &StaticData) -> String {
     let ship_type_id = match ship_type_id {
         Some(id) => id,
@@ -185,6 +176,8 @@ mod tests {
             school_id: 30,
             corporation_id: 5,
             station_id: 2000,
+            ship_id: Some(1_000_000_000_001),
+            ship_type_id: Some(100),
             created_at: 0,
         }
     }

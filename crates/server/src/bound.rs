@@ -11,11 +11,19 @@ use crate::clock;
 use crate::handshake::NODE_ID;
 use crate::services::values::text;
 
+/// What a call to the object goes to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    pub service: String,
+    /// For an inventory, the ID of the place its items are in.
+    pub inventory: Option<i64>,
+}
+
 /// The objects one client has.
 pub struct BoundObjects {
     last_number: i64,
-    /// The service of each object, by the object's ID.
-    services: HashMap<String, String>,
+    /// By the object's ID.
+    targets: HashMap<String, Target>,
     /// The ones made since the last reply, with the time they were made. The reply lists them.
     new: Vec<(String, i64)>,
 }
@@ -24,13 +32,13 @@ impl BoundObjects {
     pub fn new() -> Self {
         BoundObjects {
             last_number: 0,
-            services: HashMap::new(),
+            targets: HashMap::new(),
             new: Vec::new(),
         }
     }
 
     /// Makes a new object on the service, the way the client reads it.
-    pub fn add(&mut self, service: &str) -> PyValue {
+    pub fn add(&mut self, service: &str, inventory: Option<i64>) -> PyValue {
         self.last_number += 1;
 
         let id = format!("N={NODE_ID}:{}", self.last_number);
@@ -38,18 +46,23 @@ impl BoundObjects {
 
         let object = PyValue::PyTuple(vec![text(&id), PyValue::PyInteger(time)]);
 
-        self.services.insert(id.clone(), service.to_string());
+        let target = Target {
+            service: service.to_string(),
+            inventory,
+        };
+
+        self.targets.insert(id.clone(), target);
         self.new.push((id, time));
 
         PyValue::PySubStruct(Box::new(PyValue::PySubStream(Box::new(object))))
     }
 
-    pub fn service_of(&self, id: &str) -> Option<&String> {
-        self.services.get(id)
+    pub fn target(&self, id: &str) -> Option<&Target> {
+        self.targets.get(id)
     }
 
     pub fn remove(&mut self, id: &str) {
-        self.services.remove(id);
+        self.targets.remove(id);
     }
 
     /// The objects the next reply has to list.
@@ -65,18 +78,21 @@ mod tests {
     #[test]
     fn each_object_has_its_own_id() {
         let mut objects = BoundObjects::new();
-        objects.add("invbroker");
-        objects.add("dogmaIM");
+        objects.add("invbroker", Some(2000));
+        objects.add("dogmaIM", None);
 
-        assert_eq!(objects.service_of("N=65450:1").unwrap(), "invbroker");
-        assert_eq!(objects.service_of("N=65450:2").unwrap(), "dogmaIM");
-        assert_eq!(objects.service_of("N=65450:3"), None);
+        let hangar = objects.target("N=65450:1").unwrap();
+
+        assert_eq!(hangar.service, "invbroker");
+        assert_eq!(hangar.inventory, Some(2000));
+        assert_eq!(objects.target("N=65450:2").unwrap().service, "dogmaIM");
+        assert_eq!(objects.target("N=65450:3"), None);
     }
 
     #[test]
     fn an_object_is_shaped_like_the_recording() {
         let mut objects = BoundObjects::new();
-        let object = objects.add("invbroker");
+        let object = objects.add("invbroker", None);
         let new = objects.take_new();
 
         let expected = format!("SubStruct(SubStream((b\"N=65450:1\", {})))", new[0].1);
@@ -89,11 +105,11 @@ mod tests {
     #[test]
     fn a_removed_object_is_gone_and_its_id_is_not_used_again() {
         let mut objects = BoundObjects::new();
-        objects.add("invbroker");
+        objects.add("invbroker", None);
         objects.remove("N=65450:1");
-        objects.add("dogmaIM");
+        objects.add("dogmaIM", None);
 
-        assert_eq!(objects.service_of("N=65450:1"), None);
-        assert_eq!(objects.service_of("N=65450:2").unwrap(), "dogmaIM");
+        assert_eq!(objects.target("N=65450:1"), None);
+        assert_eq!(objects.target("N=65450:2").unwrap().service, "dogmaIM");
     }
 }

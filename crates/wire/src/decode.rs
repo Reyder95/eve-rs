@@ -303,6 +303,12 @@ fn decode_packed_row(reader: &mut Reader) -> Result<PyValue, DecodeError> {
     let descriptor = decode_value(reader)?;
     let columns =
         packed_row::columns_from_descriptor(&descriptor).ok_or(DecodeError::BadPackedRow)?;
+
+    let virtual_columns = match packed_row::virtual_columns_from_descriptor(&descriptor) {
+        Some(virtual_columns) => virtual_columns,
+        None => return Err(DecodeError::BadPackedRow),
+    };
+
     let size = read_size(reader)?;
     let packed = reader.read_bytes(size)?;
     let decompressed = zero_compression::decompress(packed, packed_row::expected_length(&columns));
@@ -316,7 +322,11 @@ fn decode_packed_row(reader: &mut Reader) -> Result<PyValue, DecodeError> {
         }
     }
 
-    Ok(PyValue::PyPackedRow { columns, values })
+    Ok(PyValue::PyPackedRow {
+        columns,
+        virtual_columns,
+        values,
+    })
 }
 
 fn read_size(reader: &mut Reader) -> Result<usize, DecodeError> {
@@ -576,6 +586,7 @@ mod tests {
                 name: "typeID".to_string(),
                 db_type: DbType::I4,
             }],
+            virtual_columns: vec![],
             values: vec![PyValue::PyInteger(type_id)],
         }
     }

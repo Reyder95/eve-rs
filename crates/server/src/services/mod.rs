@@ -2,17 +2,21 @@
 
 mod agents;
 mod alert;
+mod calendar;
 mod campaigns;
 mod char_unbound;
 mod character;
 pub mod character_details;
 mod configuration;
+mod contracts;
 mod corporation;
 mod invbroker;
 mod machonet;
 mod map;
+mod notifications;
 mod population;
 mod raffle;
+mod ship;
 mod station;
 mod subscription;
 mod tutorial;
@@ -32,6 +36,8 @@ pub enum Answer {
     Result(PyValue),
     /// The player picked this character, which enters the game.
     Entered(Character),
+    /// A bound object for the items in one place. This is the place's ID.
+    Inventory(i64),
     /// The player can't do this. The client shows them the text.
     Refused(String),
     /// The server doesn't have this service or method yet.
@@ -56,7 +62,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "machoNet" => machonet::call(call),
         "charUnboundMgr" => char_unbound::call(call, caller, server),
         "config" => configuration::call(call, server),
-        "invbroker" => invbroker::call(call),
+        "invbroker" => invbroker::call(call, caller, server),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
         "subscriptionMgr" => subscription::call(call, caller),
@@ -67,6 +73,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "securityMgr" => map::call(call, caller, server),
         "structureDirectory" => map::call(call, caller, server),
         "fwWarzoneSolarsystem" => map::call(call, caller, server),
+        "dynamicBountyMgr" => map::call(call, caller, server),
         "userSvc" => user::call(call),
         "populationCap" => population::call(call, caller, server),
         "charMgr" => character::manager::call(call),
@@ -83,6 +90,13 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "agentMgr" => agents::call(call),
         "station" => station::call(call, caller, server),
         "stationSvc" => station::call(call, caller, server),
+        "ship" => ship::call(call),
+        "fighterMgr" => ship::call(call),
+        "shipKillCounter" => ship::call(call),
+        "shipCosmeticsMgr" => ship::call(call),
+        "contractProxy" => contracts::call(call),
+        "notificationMgr" => notifications::call(call),
+        "calendarProxy" => calendar::call(call),
         _ => Answer::Unhandled,
     }
 }
@@ -96,8 +110,8 @@ pub mod tests {
     use config::ServerConfig;
     use rusqlite::Connection;
     use static_data::{
-        Bloodline, Constellation, Corporation, ItemType, Position, Race, School, SolarSystem,
-        StaticData, Station,
+        Bloodline, Constellation, Corporation, Group, ItemType, Position, Race, School,
+        SolarSystem, StaticData, Station,
     };
 
     use crate::accounts;
@@ -138,6 +152,13 @@ pub mod tests {
     /// Two races with a bloodline each. The first race has a school to start at, and another
     /// one without a station. The school's station is in a solar system of its own.
     pub fn game_data() -> StaticData {
+        let group = Group {
+            id: 10,
+            category_id: 6,
+            name: "Rowing Boat".to_string(),
+            published: true,
+        };
+
         let ship = ItemType {
             id: 100,
             group_id: 10,
@@ -226,7 +247,7 @@ pub mod tests {
         StaticData {
             build: 7,
             categories: HashMap::new(),
-            groups: HashMap::new(),
+            groups: HashMap::from([(10, group)]),
             types: HashMap::from([(100, ship)]),
             regions: HashMap::new(),
             constellations: HashMap::from([(20, constellation)]),
@@ -284,6 +305,7 @@ pub mod tests {
             method: method.to_string(),
             args: PyValue::PyTuple(vec![]),
             kwargs: PyValue::PyDict(vec![]),
+            inventory: None,
         }
     }
 

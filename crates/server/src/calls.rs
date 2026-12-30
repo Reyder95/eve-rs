@@ -111,7 +111,7 @@ impl Client {
     fn bind(&mut self, call: &Call, server: &Server) -> Result<PyValue, String> {
         println!("Connection {} bound {}", self.number, call.service);
 
-        let object = self.objects.add(&call.service);
+        let object = self.objects.add(&call.service, None);
 
         let first_result = match packet::first_call(call) {
             Some(first_call) => self.run_call(&first_call, server)?,
@@ -134,6 +134,10 @@ impl Client {
                 );
 
                 Ok(result)
+            }
+            Answer::Inventory(place_id) => {
+                println!("Connection {number} opened the inventory of {place_id}");
+                Ok(self.objects.add(&call.service, Some(place_id)))
             }
             Answer::Entered(character) => {
                 println!(
@@ -277,6 +281,37 @@ mod tests {
 
         assert!(payload.to_string().contains("{200: "), "{payload}");
         assert_eq!(named, PyValue::PyDict(vec![]));
+    }
+
+    #[test]
+    fn opening_the_hangar_binds_a_second_object() {
+        let server = server();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let mut client = Client::new(1, session(), caller());
+
+        let select = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(id)]);
+        client.answer(&select, &server);
+
+        let first_call = PyValue::PyTuple(vec![
+            text("GetInventory"),
+            PyValue::PyTuple(vec![number(10004), PyValue::PyNone]),
+            PyValue::PyDict(vec![]),
+        ]);
+
+        let bind = call_to_service("invbroker", "MachoBindObject", vec![part(), first_call]);
+        let (payload, named) = answer(&mut client, &bind, &server);
+
+        // Shaped like the recording's #219
+        assert!(payload.to_string().contains("N=65450:2"), "{payload}");
+        assert!(named.to_string().contains("N=65450:2"), "{named}");
+
+        let list = call_to_object("N=65450:2", "List", vec![]);
+        let (payload, _) = answer(&mut client, &list, &server);
+
+        assert!(
+            payload.to_string().contains("itemID=1000000000001"),
+            "{payload}"
+        );
     }
 
     #[test]

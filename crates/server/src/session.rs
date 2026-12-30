@@ -27,7 +27,6 @@ pub fn enter_game(session: &Session, character: &Character, game_data: &StaticDa
         None => (None, None),
     };
 
-    // The recording also has the ship here, but characters don't have a ship of their own yet
     let values = [
         ("charid", Some(character.id)),
         ("corpid", Some(character.corporation_id)),
@@ -42,6 +41,7 @@ pub fn enter_game(session: &Session, character: &Character, game_data: &StaticDa
         ("solarsystemid2", location.solar_system_id),
         ("constellationid", location.constellation_id),
         ("regionid", location.region_id),
+        ("shipid", character.ship_id),
         ("locationid", Some(character.station_id)),
         ("corpAccountKey", Some(MAIN_WALLET)),
         ("hqID", headquarters_id),
@@ -121,7 +121,7 @@ pub mod tests {
             b\"schoolID\": (None, 30), b\"factionid\": (None, 50), b\"stationid\": (None, 2000), \
             b\"stationid2\": (None, 2000), b\"solarsystemid2\": (None, 200), \
             b\"constellationid\": (None, 20), b\"regionid\": (None, 1), \
-            b\"locationid\": (None, 2000), b\"corpAccountKey\": (None, 1000), \
+            b\"shipid\": (None, 1000000000001), b\"locationid\": (None, 2000), b\"corpAccountKey\": (None, 1000), \
             b\"hqID\": (None, 2001), b\"corprole\": (None, 0), b\"rolesAtAll\": (None, 0), \
             b\"rolesAtBase\": (None, 0), b\"rolesAtHQ\": (None, 0), \
             b\"rolesAtOther\": (None, 0)}), [65450]), {}, \
