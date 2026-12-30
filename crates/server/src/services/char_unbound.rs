@@ -3,8 +3,10 @@
 use wire::PyValue;
 
 use crate::characters::creation::{self, Choices, Refused};
+use crate::characters::saved;
 use crate::client::Server;
 use crate::packet::Call;
+use crate::services::character_details::selection_details;
 use crate::services::values::{key_val, text};
 use crate::services::{Answer, Caller};
 
@@ -13,9 +15,11 @@ const SUBSCRIPTION_END: i64 = 157_469_184_000_000_000;
 
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
-        "GetCharacterSelectionData" => Answer::Result(selection_data(caller)),
+        "GetCharacterSelectionData" => selection_data(caller, server),
         // Groups CCP sorts players into, to try things out on some of them
         "GetCohortsForUser" => Answer::Result(PyValue::PyList(vec![])),
+        // Whether the account has gone from Omega to Alpha with more than an Alpha can have
+        "GetCharOmegaDowngradeStatus" => Answer::Result(PyValue::PyBool(false)),
         "ValidateNameEx" => validate_name(call, server),
         "CreateCharacterWithDoll" => create_character(call, caller, server),
         _ => Answer::Unhandled,
@@ -119,14 +123,32 @@ fn integer_at(args: &PyValue, index: usize) -> Option<i64> {
 }
 
 /// The account, its extra skill training slots, its characters, and their wars.
-fn selection_data(caller: &Caller) -> PyValue {
-    // The list of characters is always empty for now, so there's no training and no wars
-    PyValue::PyTuple(vec![
+fn selection_data(caller: &Caller, server: &Server) -> Answer {
+    let saved = match saved::for_account(&server.lock_database(), caller.account_id) {
+        Ok(saved) => saved,
+        Err(error) => {
+            println!(
+                "Couldn't load the characters of account {}: {error}",
+                caller.account_id
+            );
+
+            return Answer::Refused("The server couldn't load your characters.".to_string());
+        }
+    };
+
+    let mut characters = Vec::new();
+
+    for character in &saved {
+        characters.push(selection_details(character, &server.game_data));
+    }
+
+    // Training slots and wars don't exist yet
+    Answer::Result(PyValue::PyTuple(vec![
         PyValue::PyList(vec![account_details(caller)]),
         PyValue::PyTuple(vec![]),
+        PyValue::PyList(characters),
         PyValue::PyList(vec![]),
-        PyValue::PyList(vec![]),
-    ])
+    ]))
 }
 
 fn account_details(caller: &Caller) -> PyValue {
@@ -177,6 +199,23 @@ mod tests {
             super::call(&call, &caller(), &server()),
             Answer::Result(expected)
         );
+    }
+
+    #[test]
+    fn a_created_character_is_in_the_list() {
+        let server = server();
+        call_with(&server, "CreateCharacterWithDoll", creation_args("Bob"));
+
+        let data = match call_with(&server, "GetCharacterSelectionData", vec![]) {
+            Answer::Result(PyValue::PyTuple(data)) => data,
+            other => panic!("expected a tuple, got {other:?}"),
+        };
+
+        let saved = saved::for_account(&server.lock_database(), caller().account_id).unwrap();
+        let bob = selection_details(&saved[0], &server.game_data);
+
+        assert_eq!(saved[0].name, "Bob");
+        assert_eq!(data[2], PyValue::PyList(vec![bob]));
     }
 
     #[test]
@@ -294,7 +333,7 @@ mod tests {
 
     #[test]
     fn other_methods_are_unhandled() {
-        let call = call_to("charUnboundMgr", "GetCharOmegaDowngradeStatus");
+        let call = call_to("charUnboundMgr", "SelectCharacterID");
 
         assert_eq!(super::call(&call, &caller(), &server()), Answer::Unhandled);
     }

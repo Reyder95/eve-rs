@@ -1,9 +1,10 @@
 //! Inventory: what items are and where they are.
 
-use wire::{Column, DbType, PyValue, descriptor_with_virtual_columns};
+use wire::{DbType, PyValue, descriptor_with_virtual_columns};
 
 use crate::packet::Call;
 use crate::services::Answer;
+use crate::services::values::columns;
 
 /// The columns of an item, as the client reads them in every inventory.
 const ITEM_COLUMNS: &[(&str, DbType)] = &[
@@ -31,16 +32,7 @@ pub fn call(call: &Call) -> Answer {
 }
 
 fn item_descriptor() -> PyValue {
-    let mut columns = Vec::new();
-
-    for (name, db_type) in ITEM_COLUMNS {
-        columns.push(Column {
-            name: name.to_string(),
-            db_type: *db_type,
-        });
-    }
-
-    descriptor_with_virtual_columns(&columns, ITEM_VIRTUAL_COLUMNS)
+    descriptor_with_virtual_columns(&columns(ITEM_COLUMNS), ITEM_VIRTUAL_COLUMNS)
 }
 
 #[cfg(test)]

@@ -3,12 +3,15 @@
 mod alert;
 mod campaigns;
 mod char_unbound;
+mod character_details;
 mod configuration;
 mod invbroker;
 mod machonet;
+mod map;
 mod raffle;
 mod subscription;
 mod tutorial;
+mod user;
 mod values;
 
 use wire::PyValue;
@@ -42,7 +45,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.service.as_str() {
         "machoNet" => machonet::call(call),
         "charUnboundMgr" => char_unbound::call(call, caller, server),
-        "config" => configuration::call(call),
+        "config" => configuration::call(call, server),
         "invbroker" => invbroker::call(call),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
@@ -50,6 +53,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "loginCampaignManager" => campaigns::call(call),
         "seasonalLoginCampaignManager" => campaigns::call(call),
         "air_npe" => tutorial::call(call),
+        "map" => map::call(call),
+        "userSvc" => user::call(call),
         _ => Answer::Unhandled,
     }
 }
@@ -62,9 +67,13 @@ pub mod tests {
 
     use config::ServerConfig;
     use rusqlite::Connection;
-    use static_data::{Bloodline, Race, School, StaticData};
+    use static_data::{
+        Bloodline, Constellation, ItemType, Position, Race, School, SolarSystem, StaticData,
+        Station,
+    };
 
     use crate::accounts;
+    use crate::characters::creation::{self, Choices};
     use crate::database;
 
     pub const ACCOUNT_ID: i64 = 1;
@@ -79,9 +88,69 @@ pub mod tests {
         database
     }
 
+    /// Choices that go together in the game data below.
+    pub fn choices(name: &str) -> Choices {
+        Choices {
+            name: name.to_string(),
+            race_id: 2,
+            bloodline_id: 14,
+            gender: 0,
+            ancestry_id: 64,
+            school_id: 30,
+            appearance: vec![1, 2, 3],
+            portrait: vec![4, 5],
+        }
+    }
+
+    pub fn create_character(database: &Connection, account_id: i64, name: &str) -> i64 {
+        creation::create(database, &game_data(), account_id, &choices(name)).unwrap()
+    }
+
     /// Two races with a bloodline each. The first race has a school to start at, and another
-    /// one without a station.
+    /// one without a station. The school's station is in a solar system of its own.
     pub fn game_data() -> StaticData {
+        let ship = ItemType {
+            id: 100,
+            group_id: 10,
+            name: "Dinghy".to_string(),
+            published: true,
+            mass: 80.5,
+            volume: 6.0,
+            packaged_volume: 2.0,
+            capacity: 1.5,
+            radius: 3.0,
+            portion_size: 1,
+            base_price: 250.0,
+            market_group_id: None,
+        };
+
+        let constellation = Constellation {
+            id: 20,
+            region_id: 1,
+            name: "North Shore".to_string(),
+        };
+
+        let system = SolarSystem {
+            id: 200,
+            constellation_id: 20,
+            name: "Little Bay".to_string(),
+            security: 0.9,
+        };
+
+        let station = Station {
+            id: 2000,
+            solar_system_id: 200,
+            type_id: 100,
+            owner_id: 5,
+            operation_id: 6,
+            name: "Little Bay II - Boat Club".to_string(),
+            position: Position {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        };
+
         let mut races = HashMap::new();
         let mut bloodlines = HashMap::new();
         let mut schools = HashMap::new();
@@ -122,11 +191,11 @@ pub mod tests {
             build: 7,
             categories: HashMap::new(),
             groups: HashMap::new(),
-            types: HashMap::new(),
+            types: HashMap::from([(100, ship)]),
             regions: HashMap::new(),
-            constellations: HashMap::new(),
-            solar_systems: HashMap::new(),
-            stations: HashMap::new(),
+            constellations: HashMap::from([(20, constellation)]),
+            solar_systems: HashMap::from([(200, system)]),
+            stations: HashMap::from([(2000, station)]),
             races,
             bloodlines,
             schools,

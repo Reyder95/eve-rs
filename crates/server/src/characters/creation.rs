@@ -160,20 +160,7 @@ fn insert(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{ACCOUNT_ID, database, game_data};
-
-    fn choices(name: &str) -> Choices {
-        Choices {
-            name: name.to_string(),
-            race_id: 2,
-            bloodline_id: 14,
-            gender: 0,
-            ancestry_id: 64,
-            school_id: 30,
-            appearance: vec![1, 2, 3],
-            portrait: vec![4, 5],
-        }
-    }
+    use crate::services::tests::{ACCOUNT_ID, choices, database, game_data};
 
     #[test]
     fn a_new_character_is_saved() {

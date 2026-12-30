@@ -1,6 +1,39 @@
 //! Shapes of value that many answers share.
 
-use wire::PyValue;
+use wire::{Column, DbType, PyValue, descriptor};
+
+/// Columns for a table, from their names and types.
+pub fn columns(columns: &[(&str, DbType)]) -> Vec<Column> {
+    let mut out = Vec::new();
+
+    for (name, db_type) in columns {
+        out.push(Column {
+            name: name.to_string(),
+            db_type: *db_type,
+        });
+    }
+
+    out
+}
+
+/// A table with these columns and no rows. The client reads the columns even when it's empty,
+/// so None instead of a table is an error there.
+pub fn empty_table(names_and_types: &[(&str, DbType)]) -> PyValue {
+    let class = PyValue::PyToken("carbon.common.script.sys.crowset.CRowset".to_string());
+    let descriptor = descriptor(&columns(names_and_types));
+
+    let header = PyValue::PyTuple(vec![
+        PyValue::PyTuple(vec![class]),
+        PyValue::PyDict(vec![(text("header"), descriptor)]),
+    ]);
+
+    PyValue::PyObjectEx {
+        is_ex2: true,
+        header: Box::new(header),
+        list: Vec::new(),
+        dict: Vec::new(),
+    }
+}
 
 /// Python bytes, which is what the client's names and keys are.
 pub fn text(value: &str) -> PyValue {
