@@ -3,6 +3,7 @@
 //! Only the fields the server uses are read. The SDE leaves a number out when it's the usual
 //! one, which is 0 for everything here except a type's radius, where it's 1.
 
+mod corporations;
 mod download;
 mod map;
 mod origins;
@@ -119,6 +120,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
     let constellations = map::read_constellations(archive)?;
     let solar_systems = map::read_solar_systems(archive)?;
     let stations = map::read_stations(archive, &solar_systems)?;
+    let corporations = corporations::read(archive)?;
     let races = origins::read_races(archive)?;
     let bloodlines = origins::read_bloodlines(archive)?;
     let schools = origins::read_schools(archive)?;
@@ -132,6 +134,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
         constellations,
         solar_systems,
         stations,
+        corporations,
         races,
         bloodlines,
         schools,

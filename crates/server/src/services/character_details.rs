@@ -8,10 +8,10 @@ use crate::clock;
 use crate::services::values::{key_val, text};
 
 /// Where a character is, from the station up.
-struct Location {
-    solar_system_id: Option<i64>,
-    constellation_id: Option<i64>,
-    region_id: Option<i64>,
+pub struct Location {
+    pub solar_system_id: Option<i64>,
+    pub constellation_id: Option<i64>,
+    pub region_id: Option<i64>,
 }
 
 /// What the character selection screen shows about one character. The fields and their order are
@@ -121,7 +121,7 @@ fn character_type(bloodline_id: i64) -> PyValue {
     PyValue::PyInteger(type_id)
 }
 
-fn find_location(station_id: i64, game_data: &StaticData) -> Location {
+pub fn find_location(station_id: i64, game_data: &StaticData) -> Location {
     let mut location = Location {
         solar_system_id: None,
         constellation_id: None,
@@ -162,7 +162,7 @@ fn ship_name(ship_type_id: Option<i64>, game_data: &StaticData) -> String {
     }
 }
 
-fn integer_or_none(number: Option<i64>) -> PyValue {
+pub fn integer_or_none(number: Option<i64>) -> PyValue {
     match number {
         Some(number) => PyValue::PyInteger(number),
         None => PyValue::PyNone,

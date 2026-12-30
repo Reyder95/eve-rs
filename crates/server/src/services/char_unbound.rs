@@ -7,7 +7,7 @@ use crate::characters::saved;
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::character_details::selection_details;
-use crate::services::values::{key_val, text};
+use crate::services::values::{argument, integer_at, integer_named, key_val, text, text_at};
 use crate::services::{Answer, Caller};
 
 /// 2100-01-01 on EVE's clock: an Omega account is subscribed for good.
@@ -20,10 +20,48 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetCohortsForUser" => Answer::Result(PyValue::PyList(vec![])),
         // Whether the account has gone from Omega to Alpha with more than an Alpha can have
         "GetCharOmegaDowngradeStatus" => Answer::Result(PyValue::PyBool(false)),
+        // Why a character can't be played, such as being up for sale. None of them are locked
+        "GetCharacterLockType" => Answer::Result(PyValue::PyNone),
         "ValidateNameEx" => validate_name(call, server),
         "CreateCharacterWithDoll" => create_character(call, caller, server),
+        "SelectCharacterID" => select_character(call, caller, server),
         _ => Answer::Unhandled,
     }
+}
+
+/// The client sends the ID first from the selection screen, and by name right after the
+/// character is created.
+fn select_character(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let id = match integer_at(&call.args, 0) {
+        Some(id) => Some(id),
+        None => integer_named(&call.kwargs, "charID"),
+    };
+
+    let id = match id {
+        Some(id) => id,
+        None => return Answer::Unhandled,
+    };
+
+    if caller.character.is_some() {
+        return Answer::Refused("A character is already in the game.".to_string());
+    }
+
+    // Only the account's own characters are looked at, so nobody can enter as someone else's
+    let characters = match saved::for_account(&server.lock_database(), caller.account_id) {
+        Ok(characters) => characters,
+        Err(error) => {
+            println!("Couldn't load character {id}: {error}");
+            return Answer::Refused("The server couldn't load this character.".to_string());
+        }
+    };
+
+    for character in characters {
+        if character.id == id {
+            return Answer::Entered(character);
+        }
+    }
+
+    Answer::Refused("This character isn't on your account.".to_string())
 }
 
 /// Whether a new character can have this name. The client asks while the player types it.
@@ -100,28 +138,6 @@ fn read_choices(args: &PyValue) -> Option<Choices> {
     })
 }
 
-fn argument(args: &PyValue, index: usize) -> Option<&PyValue> {
-    match args {
-        PyValue::PyTuple(args) => args.get(index),
-        _ => None,
-    }
-}
-
-fn text_at(args: &PyValue, index: usize) -> Option<String> {
-    match argument(args, index) {
-        Some(PyValue::PyUnicodeString(text)) => Some(text.clone()),
-        Some(PyValue::PyString(bytes)) => Some(String::from_utf8_lossy(bytes).to_string()),
-        _ => None,
-    }
-}
-
-fn integer_at(args: &PyValue, index: usize) -> Option<i64> {
-    match argument(args, index) {
-        Some(PyValue::PyInteger(number)) => Some(*number),
-        _ => None,
-    }
-}
-
 /// The account, its extra skill training slots, its characters, and their wars.
 fn selection_data(caller: &Caller, server: &Server) -> Answer {
     let saved = match saved::for_account(&server.lock_database(), caller.account_id) {
@@ -171,7 +187,8 @@ fn account_details(caller: &Caller) -> PyValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{call_to, caller, server};
+    use crate::accounts;
+    use crate::services::tests::{ACCOUNT_ID, call_to, caller, create_character, server};
 
     #[test]
     fn an_account_with_no_characters_looks_like_the_recording() {
@@ -332,8 +349,53 @@ mod tests {
     }
 
     #[test]
+    fn a_character_is_picked_by_position_or_by_name() {
+        let server = server();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let bob = saved::find(&server.lock_database(), id).unwrap().unwrap();
+
+        // From the selection screen
+        let args = vec![
+            PyValue::PyInteger(id),
+            PyValue::PyNone,
+            PyValue::PyBool(false),
+        ];
+
+        let by_position = call_with(&server, "SelectCharacterID", args);
+
+        // Right after creating the character
+        let kwargs = vec![
+            (text("charID"), PyValue::PyInteger(id)),
+            (text("secondChoiceID"), PyValue::PyNone),
+            (text("skipTutorial"), PyValue::PyBool(true)),
+        ];
+
+        let call = Call {
+            kwargs: PyValue::PyDict(kwargs),
+            ..call_to("charUnboundMgr", "SelectCharacterID")
+        };
+
+        let by_name = super::call(&call, &caller(), &server);
+
+        assert_eq!(by_position, Answer::Entered(bob.clone()));
+        assert_eq!(by_name, Answer::Entered(bob));
+    }
+
+    #[test]
+    fn a_character_on_another_account_cannot_be_picked() {
+        let server = server();
+        let other = accounts::create(&server.lock_database(), "Crimson", b"hash", true).unwrap();
+        let ann = create_character(&server.lock_database(), other.id, "Ann");
+
+        let answer = call_with(&server, "SelectCharacterID", vec![PyValue::PyInteger(ann)]);
+        let refused = "This character isn't on your account.".to_string();
+
+        assert_eq!(answer, Answer::Refused(refused));
+    }
+
+    #[test]
     fn other_methods_are_unhandled() {
-        let call = call_to("charUnboundMgr", "SelectCharacterID");
+        let call = call_to("charUnboundMgr", "GetValidRandomName");
 
         assert_eq!(super::call(&call, &caller(), &server()), Answer::Unhandled);
     }

@@ -3,19 +3,21 @@
 mod alert;
 mod campaigns;
 mod char_unbound;
-mod character_details;
+pub mod character_details;
 mod configuration;
 mod invbroker;
 mod machonet;
 mod map;
+mod population;
 mod raffle;
 mod subscription;
 mod tutorial;
 mod user;
-mod values;
+pub mod values;
 
 use wire::PyValue;
 
+use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::packet::Call;
 
@@ -24,6 +26,8 @@ pub use crate::services::values::user_error;
 #[derive(Debug, PartialEq)]
 pub enum Answer {
     Result(PyValue),
+    /// The player picked this character, which enters the game.
+    Entered(Character),
     /// The player can't do this. The client shows them the text.
     Refused(String),
     /// The server doesn't have this service or method yet.
@@ -39,6 +43,8 @@ pub struct Caller {
     pub created: i64,
     /// Omega, or Alpha with its limits.
     pub omega: bool,
+    /// The character that's in the game, once the player has picked one.
+    pub character: Option<Character>,
 }
 
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
@@ -55,6 +61,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "air_npe" => tutorial::call(call),
         "map" => map::call(call),
         "userSvc" => user::call(call),
+        "populationCap" => population::call(call, caller, server),
         _ => Answer::Unhandled,
     }
 }
@@ -68,8 +75,8 @@ pub mod tests {
     use config::ServerConfig;
     use rusqlite::Connection;
     use static_data::{
-        Bloodline, Constellation, ItemType, Position, Race, School, SolarSystem, StaticData,
-        Station,
+        Bloodline, Constellation, Corporation, ItemType, Position, Race, School, SolarSystem,
+        StaticData, Station,
     };
 
     use crate::accounts;
@@ -151,6 +158,13 @@ pub mod tests {
             },
         };
 
+        let corporation = Corporation {
+            id: 5,
+            name: "Boat Club".to_string(),
+            faction_id: Some(50),
+            headquarters_id: Some(2001),
+        };
+
         let mut races = HashMap::new();
         let mut bloodlines = HashMap::new();
         let mut schools = HashMap::new();
@@ -196,6 +210,7 @@ pub mod tests {
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),
             stations: HashMap::from([(2000, station)]),
+            corporations: HashMap::from([(5, corporation)]),
             races,
             bloodlines,
             schools,
@@ -217,6 +232,7 @@ pub mod tests {
             account_name: "Scarlet".to_string(),
             created: 134_400_000_000_000_000,
             omega: true,
+            character: None,
         }
     }
 

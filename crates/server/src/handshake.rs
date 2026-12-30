@@ -457,7 +457,7 @@ fn session_start(session: &Session, language: &str) -> PyValue {
 }
 
 /// `kind` 1 is a server node, 2 is a client.
-fn machonet_address(kind: i64, id: i64) -> PyValue {
+pub fn machonet_address(kind: i64, id: i64) -> PyValue {
     PyValue::PyObject {
         name: "carbon.common.script.net.machoNetPacket.MachoAddress".to_string(),
         args: Box::new(PyValue::PyTuple(vec![

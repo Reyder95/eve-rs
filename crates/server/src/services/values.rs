@@ -35,6 +35,52 @@ pub fn empty_table(names_and_types: &[(&str, DbType)]) -> PyValue {
     }
 }
 
+/// One of a call's arguments, counting from 0.
+pub fn argument(args: &PyValue, index: usize) -> Option<&PyValue> {
+    match args {
+        PyValue::PyTuple(args) => args.get(index),
+        _ => None,
+    }
+}
+
+pub fn text_at(args: &PyValue, index: usize) -> Option<String> {
+    match argument(args, index) {
+        Some(PyValue::PyUnicodeString(text)) => Some(text.clone()),
+        Some(PyValue::PyString(bytes)) => Some(String::from_utf8_lossy(bytes).to_string()),
+        _ => None,
+    }
+}
+
+pub fn integer_at(args: &PyValue, index: usize) -> Option<i64> {
+    match argument(args, index) {
+        Some(PyValue::PyInteger(number)) => Some(*number),
+        _ => None,
+    }
+}
+
+/// One of a call's named arguments.
+pub fn integer_named(kwargs: &PyValue, name: &str) -> Option<i64> {
+    let kwargs = match kwargs {
+        PyValue::PyDict(kwargs) => kwargs,
+        _ => return None,
+    };
+
+    let name = text(name);
+
+    for (key, value) in kwargs {
+        if *key != name {
+            continue;
+        }
+
+        return match value {
+            PyValue::PyInteger(number) => Some(*number),
+            _ => None,
+        };
+    }
+
+    None
+}
+
 /// Python bytes, which is what the client's names and keys are.
 pub fn text(value: &str) -> PyValue {
     PyValue::PyString(value.as_bytes().to_vec())

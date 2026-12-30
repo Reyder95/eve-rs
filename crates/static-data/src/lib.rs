@@ -3,6 +3,7 @@
 //! It's kept in its own SQLite file, `static.db`, apart from the players' database. The file is
 //! always written whole, and never changed after that.
 
+mod corporations;
 mod items;
 mod map;
 mod origins;
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 
+pub use crate::corporations::Corporation;
 pub use crate::items::{Category, Group, ItemType};
 pub use crate::map::{Constellation, Position, Region, SolarSystem, Station};
 pub use crate::origins::{Bloodline, Race, School};
@@ -23,7 +25,7 @@ pub use crate::origins::{Bloodline, Race, School};
 pub const STATIC_FILE: &str = "static.db";
 
 /// Goes up whenever any table changes. A file with another version has to be made again.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
@@ -39,6 +41,7 @@ pub struct StaticData {
     pub constellations: HashMap<i64, Constellation>,
     pub solar_systems: HashMap<i64, SolarSystem>,
     pub stations: HashMap<i64, Station>,
+    pub corporations: HashMap<i64, Corporation>,
     pub races: HashMap<i64, Race>,
     pub bloodlines: HashMap<i64, Bloodline>,
     pub schools: HashMap<i64, School>,
@@ -117,6 +120,7 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     transaction.execute_batch(SOURCE_TABLE)?;
     transaction.execute_batch(items::TABLES)?;
     transaction.execute_batch(map::TABLES)?;
+    transaction.execute_batch(corporations::TABLES)?;
     transaction.execute_batch(origins::TABLES)?;
 
     transaction.pragma_update(None, "user_version", VERSION)?;
@@ -124,6 +128,7 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     transaction.execute("INSERT INTO source (build) VALUES (?1)", [data.build])?;
     items::fill(&transaction, data)?;
     map::fill(&transaction, data)?;
+    corporations::fill(&transaction, data)?;
     origins::fill(&transaction, data)?;
 
     transaction.commit()
@@ -168,6 +173,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
     let constellations = map::read_constellations(database)?;
     let solar_systems = map::read_solar_systems(database)?;
     let stations = map::read_stations(database)?;
+    let corporations = corporations::read(database)?;
     let races = origins::read_races(database)?;
     let bloodlines = origins::read_bloodlines(database)?;
     let schools = origins::read_schools(database)?;
@@ -181,6 +187,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
         constellations,
         solar_systems,
         stations,
+        corporations,
         races,
         bloodlines,
         schools,
@@ -265,6 +272,14 @@ mod tests {
             },
         };
 
+        // Its headquarters doesn't exist, which is allowed
+        let corporation = Corporation {
+            id: 5,
+            name: "Boat Club".to_string(),
+            faction_id: Some(50),
+            headquarters_id: Some(2999),
+        };
+
         let race = Race {
             id: 3,
             name: "Lakelander".to_string(),
@@ -294,6 +309,7 @@ mod tests {
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),
             stations: HashMap::from([(2000, station)]),
+            corporations: HashMap::from([(5, corporation)]),
             races: HashMap::from([(3, race)]),
             bloodlines: HashMap::from([(30, bloodline)]),
             schools: HashMap::from([(300, school)]),

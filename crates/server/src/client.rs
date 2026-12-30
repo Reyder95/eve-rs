@@ -8,11 +8,11 @@ use static_data::StaticData;
 use wire::PyValue;
 
 use crate::accounts::{self, LoggedIn, Refused};
+use crate::calls::Client;
 use crate::clock;
 use crate::connection::Connection;
 use crate::handshake::{self, Handshake, Outcome, Session};
-use crate::packet::{self, Packet};
-use crate::services::{self, Answer, Caller};
+use crate::services::Caller;
 use crate::text;
 
 /// How much of a decoded message goes in the log.
@@ -49,8 +49,8 @@ impl Server {
 
 /// Returning from here drops the connection, which closes it.
 pub async fn run(mut connection: Connection, number: usize, peer: SocketAddr, server: Arc<Server>) {
-    let caller = match run_handshake(&mut connection, number, peer, &server).await {
-        Some(caller) => caller,
+    let (session, caller) = match run_handshake(&mut connection, number, peer, &server).await {
+        Some(logged_in) => logged_in,
         None => return,
     };
 
@@ -59,19 +59,18 @@ pub async fn run(mut connection: Connection, number: usize, peer: SocketAddr, se
         caller.account_name
     );
 
+    let mut client = Client::new(number, session, caller);
+
     loop {
         let value = match receive(&mut connection, number).await {
             Some(value) => value,
             None => return,
         };
 
-        let reply = match dispatch(&value, number, &caller, &server) {
-            Some(reply) => reply,
-            None => continue,
-        };
-
-        if !send(&mut connection, number, &reply).await {
-            return;
+        for message in &client.answer(&value, &server) {
+            if !send(&mut connection, number, message).await {
+                return;
+            }
         }
     }
 }
@@ -82,9 +81,9 @@ async fn run_handshake(
     number: usize,
     peer: SocketAddr,
     server: &Server,
-) -> Option<Caller> {
+) -> Option<(Session, Caller)> {
     let mut handshake = Handshake::new();
-    let mut caller = None;
+    let mut accepted = None;
 
     // The server speaks first
     if !send(connection, number, &handshake::version(PLAYERS_ONLINE)).await {
@@ -120,7 +119,7 @@ async fn run_handshake(
                     }
                 }
 
-                return caller;
+                return accepted;
             }
             Outcome::LogIn {
                 name,
@@ -148,12 +147,15 @@ async fn run_handshake(
                         address: peer.ip().to_string(),
                     };
 
-                    caller = Some(Caller {
+                    let caller = Caller {
                         account_id: account.id,
                         account_name: account.name,
                         created: clock::from_unix_seconds(account.created_at),
                         omega: account.omega,
-                    });
+                        character: None,
+                    };
+
+                    accepted = Some((session.clone(), caller));
 
                     handshake.accept(session, PLAYERS_ONLINE, server.config.image_port)
                 }
@@ -185,72 +187,6 @@ async fn run_handshake(
 fn log_in(server: &Server, name: &str, password_hash: &[u8]) -> Result<LoggedIn, Refused> {
     let database = server.lock_database();
     accounts::log_in(&database, name, password_hash, &server.config)
-}
-
-/// The reply to a packet from a logged-in client. Some packets don't get one.
-fn dispatch(message: &PyValue, number: usize, caller: &Caller, server: &Server) -> Option<PyValue> {
-    let packet = match packet::read(message) {
-        Ok(packet) => packet,
-        Err(reason) => {
-            println!("Connection {number} UNHANDLED message: {reason}");
-            return None;
-        }
-    };
-
-    match packet.kind {
-        packet::CALL_REQUEST => Some(answer_call(&packet, number, caller, server)),
-        packet::PING_REQUEST => Some(packet::ping_response(&packet)),
-        _ => {
-            println!(
-                "Connection {number} UNHANDLED {} packet: {}",
-                packet.short_name(),
-                shown(message)
-            );
-
-            None
-        }
-    }
-}
-
-/// Every call gets a response. Answering None to the ones the server can't do yet keeps the
-/// client going: an error would stop whatever it was loading.
-fn answer_call(packet: &Packet, number: usize, caller: &Caller, server: &Server) -> PyValue {
-    let call = match packet::read_call(packet) {
-        Ok(call) => call,
-        Err(reason) => {
-            println!("Connection {number} UNHANDLED call, answered None: {reason}");
-            return packet::call_response(packet, PyValue::PyNone);
-        }
-    };
-
-    match services::call(&call, caller, server) {
-        Answer::Result(result) => {
-            println!(
-                "Connection {number} called {}.{}",
-                call.service, call.method
-            );
-
-            packet::call_response(packet, result)
-        }
-        Answer::Refused(reason) => {
-            println!(
-                "Connection {number} called {}.{}, refused: {reason}",
-                call.service, call.method
-            );
-
-            packet::error_response(packet, services::user_error(&reason))
-        }
-        Answer::Unhandled => {
-            println!(
-                "Connection {number} UNHANDLED {}.{}{}, answered None",
-                call.service,
-                call.method,
-                shown(&call.args)
-            );
-
-            packet::call_response(packet, PyValue::PyNone)
-        }
-    }
 }
 
 /// Waits for the next message and decodes it. None means the connection is over, and why has
@@ -297,6 +233,7 @@ async fn send(connection: &mut Connection, number: usize, value: &PyValue) -> bo
     }
 }
 
-fn shown(value: &PyValue) -> String {
+/// The value for the log, cut short if it's long.
+pub fn shown(value: &PyValue) -> String {
     text::shorten(&value.to_string(), LOGGED_CHARACTERS)
 }
