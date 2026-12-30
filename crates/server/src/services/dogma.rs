@@ -1,0 +1,353 @@
+//! The stats of the character and their ship. EVE calls this dogma.
+//!
+//! These are the stats from the game data. What skills and modules change about them isn't
+//! worked out yet.
+
+use static_data::{Attributes, StaticData};
+use wire::{DbType, PyValue};
+
+use crate::characters::saved::Character;
+use crate::client::Server;
+use crate::clock;
+use crate::items::{self, Item};
+use crate::packet::Call;
+use crate::services::character_details::{character_type, integer_or_none};
+use crate::services::invbroker::item_row;
+use crate::services::values::{argument, columns, key_val};
+use crate::services::{Answer, Caller};
+
+const MASS: i64 = 4;
+const CAPACITOR_CHARGE: i64 = 18;
+const CARGO_CAPACITY: i64 = 38;
+const VOLUME: i64 = 161;
+const RADIUS: i64 = 162;
+const SHIELD_CAPACITY: i64 = 263;
+const SHIELD_CHARGE: i64 = 264;
+const ARMOR_DAMAGE: i64 = 266;
+const CAPACITOR_CAPACITY: i64 = 482;
+
+/// How much the modules in one row of slots heat each other up when they're overloaded.
+const HEAT_GENERATION: i64 = 1224;
+
+/// For the high, medium and low slots: the attributes for their heat, the most heat they can
+/// have, and how fast it goes away.
+const HEAT: [(i64, i64, i64); 3] = [(1175, 1178, 1179), (1176, 1199, 1196), (1177, 1200, 1198)];
+
+/// What a new character has: charisma, intelligence, memory, perception and willpower.
+const NEW_CHARACTER: [(i64, f64); 5] = [
+    (164, 19.0),
+    (165, 20.0),
+    (166, 20.0),
+    (167, 20.0),
+    (168, 20.0),
+];
+
+const STATE_COLUMNS: &[(&str, DbType)] = &[
+    ("instanceID", DbType::I8),
+    ("online", DbType::Bool),
+    ("damage", DbType::R8),
+    ("charge", DbType::R8),
+    ("skillPoints", DbType::I4),
+    ("armorDamage", DbType::R8),
+    ("shieldCharge", DbType::R8),
+    ("incapacitated", DbType::Bool),
+];
+
+pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let character = match &caller.character {
+        Some(character) => character,
+        None => return Answer::Unhandled,
+    };
+
+    match call.method.as_str() {
+        "GetAllInfo" => all_info(call, character, server),
+        _ => Answer::Unhandled,
+    }
+}
+
+/// Everything the client needs to work out stats by itself. It says whether it wants the
+/// character's too, which it does when it enters the game but not when it changes places.
+fn all_info(call: &Call, character: &Character, server: &Server) -> Answer {
+    let ship = match find_ship(character, server) {
+        Ok(ship) => ship,
+        Err(error) => {
+            println!("Couldn't load the ship of {}: {error}", character.id);
+            return Answer::Refused("The server couldn't load your ship.".to_string());
+        }
+    };
+
+    let nothing = PyValue::PyDict(vec![]);
+    let game_data = &server.game_data;
+
+    let character_info = match argument(&call.args, 0) {
+        Some(PyValue::PyBool(true)) => character_info(character, game_data),
+        _ => nothing.clone(),
+    };
+
+    let mut ship_info = nothing.clone();
+
+    if let Some(ship) = &ship {
+        let attributes = ship_attributes(ship, game_data);
+        ship_info = by_id(ship.id, item_info(ship, &attributes, game_data));
+    }
+
+    Answer::Result(key_val(vec![
+        ("systemWideEffectsOnShip", nothing.clone()),
+        ("shipModifiedCharAttribs", PyValue::PyNone),
+        ("structureInfo", nothing.clone()),
+        ("locationInfo", nothing),
+        ("shipInfo", ship_info),
+        ("activeShipID", integer_or_none(character.ship_id)),
+        ("shipState", state(character, &ship, game_data)),
+        ("charInfo", character_info),
+    ]))
+}
+
+fn find_ship(character: &Character, server: &Server) -> rusqlite::Result<Option<Item>> {
+    match character.ship_id {
+        Some(ship_id) => items::find(&server.lock_database(), ship_id),
+        None => Ok(None),
+    }
+}
+
+/// The type's stats, and the ones the game data keeps elsewhere. Ships are always undamaged
+/// for now, with a full shield and capacitor.
+fn ship_attributes(ship: &Item, game_data: &StaticData) -> Attributes {
+    let mut attributes = type_attributes(ship.type_id, game_data);
+
+    if let Some(ship_type) = game_data.types.get(&ship.type_id) {
+        attributes.insert(MASS, ship_type.mass);
+        attributes.insert(CARGO_CAPACITY, ship_type.capacity);
+        attributes.insert(VOLUME, ship_type.volume);
+        attributes.insert(RADIUS, ship_type.radius);
+    }
+
+    let shield = value(&attributes, SHIELD_CAPACITY);
+    let capacitor = value(&attributes, CAPACITOR_CAPACITY);
+
+    attributes.insert(SHIELD_CHARGE, shield);
+    attributes.insert(CAPACITOR_CHARGE, capacitor);
+    attributes.insert(ARMOR_DAMAGE, 0.0);
+
+    attributes
+}
+
+pub fn type_attributes(type_id: i64, game_data: &StaticData) -> Attributes {
+    match game_data.attributes.get(&type_id) {
+        Some(attributes) => attributes.clone(),
+        None => Attributes::new(),
+    }
+}
+
+/// One of the stats, or 0 if the type doesn't have it.
+pub fn value(attributes: &Attributes, id: i64) -> f64 {
+    match attributes.get(&id) {
+        Some(value) => *value,
+        None => 0.0,
+    }
+}
+
+/// The character as an item, followed by what their skills and implants change. That second part
+/// is a version number and three lists, for the character, the ship and structures.
+fn character_info(character: &Character, game_data: &StaticData) -> PyValue {
+    let location_id = match character.ship_id {
+        Some(ship_id) => ship_id,
+        None => character.station_id,
+    };
+
+    let item = Item {
+        id: character.id,
+        type_id: character_type(character.bloodline_id),
+        owner_id: character.id,
+        location_id,
+        flag_id: items::PILOT_FLAG,
+        quantity: 1,
+        assembled: true,
+    };
+
+    let mut attributes = type_attributes(item.type_id, game_data);
+    attributes.extend(NEW_CHARACTER);
+
+    let info = item_info(&item, &attributes, game_data);
+
+    let changes = PyValue::PyTuple(vec![
+        PyValue::PyInteger(0),
+        PyValue::PyTuple(vec![]),
+        PyValue::PyTuple(vec![]),
+        PyValue::PyTuple(vec![]),
+    ]);
+
+    PyValue::PyTuple(vec![by_id(character.id, info), changes])
+}
+
+/// One item and its stats.
+fn item_info(item: &Item, attributes: &Attributes, game_data: &StaticData) -> PyValue {
+    let now = PyValue::PyInteger(clock::now());
+    let mut values = Vec::new();
+
+    for (id, value) in attributes {
+        values.push((PyValue::PyInteger(*id), PyValue::PyFloat(*value)));
+    }
+
+    key_val(vec![
+        ("itemID", PyValue::PyInteger(item.id)),
+        ("invItem", item_row(item, game_data)),
+        ("activeEffects", PyValue::PyDict(vec![])),
+        ("time", now.clone()),
+        ("attributes", PyValue::PyDict(values)),
+        ("wallclockTime", now),
+    ])
+}
+
+/// The damage and charge of the ship and character, the ammunition in the ship's modules, a dict
+/// that's empty in the recording, and the heat of the ship's slots.
+fn state(character: &Character, ship: &Option<Item>, game_data: &StaticData) -> PyValue {
+    let mut states = vec![(
+        PyValue::PyInteger(character.id),
+        state_row(character.id, 0.0, 0.0),
+    )];
+
+    let mut ammunition = PyValue::PyDict(vec![]);
+    let mut heat = PyValue::PyDict(vec![]);
+
+    if let Some(ship) = ship {
+        let attributes = ship_attributes(ship, game_data);
+        let capacitor = value(&attributes, CAPACITOR_CHARGE);
+        let shield = value(&attributes, SHIELD_CHARGE);
+
+        states.push((
+            PyValue::PyInteger(ship.id),
+            state_row(ship.id, capacitor, shield),
+        ));
+
+        ammunition = by_id(ship.id, PyValue::PyDict(vec![]));
+        heat = slot_heat(&attributes);
+    }
+
+    PyValue::PyTuple(vec![
+        PyValue::PyDict(states),
+        ammunition,
+        PyValue::PyDict(vec![]),
+        heat,
+    ])
+}
+
+fn state_row(id: i64, capacitor: f64, shield: f64) -> PyValue {
+    PyValue::PyPackedRow {
+        columns: columns(STATE_COLUMNS),
+        virtual_columns: Vec::new(),
+        values: vec![
+            PyValue::PyInteger(id),
+            PyValue::PyBool(false),
+            PyValue::PyFloat(0.0),
+            PyValue::PyFloat(capacitor),
+            PyValue::PyInteger(0),
+            PyValue::PyFloat(0.0),
+            PyValue::PyFloat(shield),
+            PyValue::PyBool(false),
+        ],
+    }
+}
+
+/// Each row of slots with its heat, the most it can have, the heat coming in, how much modules
+/// heat each other up, how fast the heat goes away, and when this was the case.
+fn slot_heat(attributes: &Attributes) -> PyValue {
+    let mut slots = Vec::new();
+
+    for (heat, capacity, cooling) in HEAT {
+        let state = PyValue::PyTuple(vec![
+            PyValue::PyFloat(0.0),
+            PyValue::PyFloat(value(attributes, capacity)),
+            PyValue::PyInteger(0),
+            PyValue::PyFloat(value(attributes, HEAT_GENERATION)),
+            PyValue::PyFloat(value(attributes, cooling)),
+            PyValue::PyInteger(clock::now()),
+        ]);
+
+        slots.push((PyValue::PyInteger(heat), state));
+    }
+
+    PyValue::PyDict(slots)
+}
+
+/// A dict with one thing in it.
+fn by_id(id: i64, value: PyValue) -> PyValue {
+    PyValue::PyDict(vec![(PyValue::PyInteger(id), value)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::tests::{bob_in_game, call_to};
+
+    fn ask(with_character: bool) -> String {
+        let (server, caller) = bob_in_game();
+
+        let call = Call {
+            args: PyValue::PyTuple(vec![
+                PyValue::PyBool(with_character),
+                PyValue::PyBool(true),
+                PyValue::PyNone,
+            ]),
+            ..call_to("dogmaIM", "GetAllInfo")
+        };
+
+        let answer = match super::call(&call, &caller, &server) {
+            Answer::Result(answer) => answer,
+            other => panic!("expected a result, got {other:?}"),
+        };
+
+        assert_eq!(wire::decode(&wire::encode(&answer)).unwrap(), answer);
+        answer.to_string()
+    }
+
+    // The three below are shaped like the recording's #86
+    #[test]
+    fn the_ship_has_its_stats() {
+        let answer = ask(true);
+
+        let start = "util.KeyVal({b\"systemWideEffectsOnShip\": {}, \
+            b\"shipModifiedCharAttribs\": None, b\"structureInfo\": {}, b\"locationInfo\": {}, \
+            b\"shipInfo\": {1000000000001: util.KeyVal({b\"itemID\": 1000000000001, \
+            b\"invItem\": Row(itemID=1000000000001, typeID=100,";
+
+        // Mass, capacitor, cargo, turrets, volume, radius, shield twice, armor damage, capacitor
+        let attributes = "b\"attributes\": {4: 80.5, 18: 125.0, 38: 1.5, 102: 2.0, 161: 6.0, \
+            162: 3.0, 263: 175.0, 264: 175.0, 266: 0.0, 482: 125.0}";
+
+        assert!(answer.starts_with(start), "{answer}");
+        assert!(answer.contains(attributes), "{answer}");
+        assert!(answer.contains("b\"activeShipID\": 1000000000001"));
+    }
+
+    #[test]
+    fn the_ship_is_undamaged() {
+        let state = "1000000000001: Row(instanceID=1000000000001, online=False, damage=0.0, \
+            charge=125.0, skillPoints=0, armorDamage=0.0, shieldCharge=175.0, \
+            incapacitated=False)}, {1000000000001: {}}, {}, {1175: (0.0, ";
+
+        let answer = ask(true);
+
+        assert!(answer.contains(state), "{answer}");
+    }
+
+    #[test]
+    fn the_character_is_in_the_ship() {
+        let item = "b\"charInfo\": ({90000001: util.KeyVal({b\"itemID\": 90000001, \
+            b\"invItem\": Row(itemID=90000001, typeID=1386, ownerID=90000001, \
+            locationID=1000000000001, flagID=57, quantity=-1,";
+
+        let answer = ask(true);
+
+        assert!(answer.contains(item), "{answer}");
+        assert!(answer.contains("{164: 19.0, 165: 20.0, 166: 20.0,"));
+        assert!(answer.ends_with("}, (0, (), (), ()))})"), "{answer}");
+    }
+
+    #[test]
+    fn the_character_is_left_out_when_not_asked_for() {
+        let answer = ask(false);
+
+        assert!(answer.ends_with("b\"charInfo\": {}})"), "{answer}");
+    }
+}

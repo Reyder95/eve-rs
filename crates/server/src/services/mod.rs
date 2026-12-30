@@ -10,6 +10,7 @@ pub mod character_details;
 mod configuration;
 mod contracts;
 mod corporation;
+mod dogma;
 mod invbroker;
 mod machonet;
 mod map;
@@ -63,6 +64,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "charUnboundMgr" => char_unbound::call(call, caller, server),
         "config" => configuration::call(call, server),
         "invbroker" => invbroker::call(call, caller, server),
+        "dogmaIM" => dogma::call(call, caller, server),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
         "subscriptionMgr" => subscription::call(call, caller),
@@ -110,7 +112,7 @@ pub mod tests {
     use config::ServerConfig;
     use rusqlite::Connection;
     use static_data::{
-        Bloodline, Constellation, Corporation, Group, ItemType, Position, Race, School,
+        Attributes, Bloodline, Constellation, Corporation, Group, ItemType, Position, Race, School,
         SolarSystem, StaticData, Station,
     };
 
@@ -173,6 +175,9 @@ pub mod tests {
             base_price: 250.0,
             market_group_id: None,
         };
+
+        // Turrets, shield and capacitor
+        let ship_attributes = Attributes::from([(102, 2.0), (263, 175.0), (482, 125.0)]);
 
         let constellation = Constellation {
             id: 20,
@@ -249,6 +254,7 @@ pub mod tests {
             categories: HashMap::new(),
             groups: HashMap::from([(10, group)]),
             types: HashMap::from([(100, ship)]),
+            attributes: HashMap::from([(100, ship_attributes)]),
             regions: HashMap::new(),
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),
@@ -279,8 +285,8 @@ pub mod tests {
         }
     }
 
-    /// The answer to a player whose character is in the game, as text.
-    pub fn answer_in_game(service: &str, method: &str) -> String {
+    /// A server with Bob in the game, and Bob's player.
+    pub fn bob_in_game() -> (Server, Caller) {
         let server = server();
         let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
         let character = saved::find(&server.lock_database(), id).unwrap();
@@ -289,6 +295,13 @@ pub mod tests {
             character,
             ..caller()
         };
+
+        (server, caller)
+    }
+
+    /// The answer to a player whose character is in the game, as text.
+    pub fn answer_in_game(service: &str, method: &str) -> String {
+        let (server, caller) = bob_in_game();
 
         let answer = match super::call(&call_to(service, method), &caller, &server) {
             Answer::Result(answer) => answer,

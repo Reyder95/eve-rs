@@ -3,6 +3,7 @@
 //! Only the fields the server uses are read. The SDE leaves a number out when it's the usual
 //! one, which is 0 for everything here except a type's radius, where it's 1.
 
+mod attributes;
 mod corporations;
 mod download;
 mod map;
@@ -116,6 +117,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
     let categories = read_categories(archive)?;
     let groups = read_groups(archive)?;
     let types = read_types(archive)?;
+    let attributes = attributes::read(archive)?;
     let regions = map::read_regions(archive)?;
     let constellations = map::read_constellations(archive)?;
     let solar_systems = map::read_solar_systems(archive)?;
@@ -130,6 +132,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
         categories,
         groups,
         types,
+        attributes,
         regions,
         constellations,
         solar_systems,
@@ -289,6 +292,7 @@ mod tests {
             ("categories.jsonl", one_line(CATEGORY)),
             ("groups.jsonl", one_line(GROUP)),
             ("types.jsonl", types.to_string()),
+            ("typeDogma.jsonl", String::new()),
             ("mapRegions.jsonl", String::new()),
             ("mapConstellations.jsonl", String::new()),
             ("mapSolarSystems.jsonl", String::new()),

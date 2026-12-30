@@ -18,6 +18,7 @@ pub struct Location {
 /// the recording's.
 pub fn selection_details(character: &Character, game_data: &StaticData) -> PyValue {
     let location = find_location(character.station_id, game_data);
+    let type_id = character_type(character.bloodline_id);
     let ship_name = ship_name(character.ship_type_id, game_data);
     let created = clock::from_unix_seconds(character.created_at);
 
@@ -27,7 +28,7 @@ pub fn selection_details(character: &Character, game_data: &StaticData) -> PyVal
         // Set while a character is waiting to be deleted
         ("deletePrepareDateTime", PyValue::PyNone),
         ("gender", PyValue::PyInteger(character.gender)),
-        ("typeID", character_type(character.bloodline_id)),
+        ("typeID", PyValue::PyInteger(type_id)),
         ("raceID", PyValue::PyInteger(character.race_id)),
         ("bloodlineID", PyValue::PyInteger(character.bloodline_id)),
         ("ancestryID", PyValue::PyInteger(character.ancestry_id)),
@@ -89,7 +90,7 @@ pub fn owner_row(character: &Character) -> PyValue {
     PyValue::PyTuple(vec![
         PyValue::PyInteger(character.id),
         text(&character.name),
-        character_type(character.bloodline_id),
+        PyValue::PyInteger(character_type(character.bloodline_id)),
         PyValue::PyInteger(character.gender),
         // For names that are translated, which a player's isn't
         PyValue::PyNone,
@@ -98,8 +99,8 @@ pub fn owner_row(character: &Character) -> PyValue {
 
 /// Every character is an item too, and its type goes by its bloodline. The game data doesn't
 /// say which is which.
-fn character_type(bloodline_id: i64) -> PyValue {
-    let type_id = match bloodline_id {
+pub fn character_type(bloodline_id: i64) -> i64 {
+    match bloodline_id {
         1 => 1373,
         2 => 1374,
         3 => 1375,
@@ -114,9 +115,7 @@ fn character_type(bloodline_id: i64) -> PyValue {
         14 => 1386,
         // The type that's just called "CharacterType"
         _ => 1373,
-    };
-
-    PyValue::PyInteger(type_id)
+    }
 }
 
 pub fn find_location(station_id: i64, game_data: &StaticData) -> Location {

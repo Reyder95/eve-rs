@@ -114,6 +114,7 @@ mod tests {
             categories: HashMap::new(),
             groups: HashMap::new(),
             types: HashMap::new(),
+            attributes: HashMap::new(),
             regions: HashMap::new(),
             constellations: HashMap::new(),
             solar_systems: HashMap::new(),

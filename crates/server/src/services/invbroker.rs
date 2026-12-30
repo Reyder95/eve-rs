@@ -9,10 +9,13 @@ use crate::items::{self, Item};
 use crate::packet::Call;
 use crate::services::character_details::integer_or_none;
 use crate::services::values::{columns, integer_at, integer_named, set, text};
-use crate::services::{Answer, Caller};
+use crate::services::{Answer, Caller, dogma};
 
 /// The client's number for the hangar of the station the character is in.
 const HANGAR: i64 = 10004;
+
+/// The attribute for how many turrets fit on a ship.
+const TURRET_SLOTS: i64 = 102;
 
 /// The quantity the client expects for an assembled item.
 const ASSEMBLED: i64 = -1;
@@ -51,6 +54,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetInventoryFromId" => open_place(call, character, server),
         "List" => list(call, character, server),
         "GetSelfInvItem" => place_itself(call, character, server),
+        "GetAvailableTurretSlots" => turret_slots(call, character, server),
         _ => Answer::Unhandled,
     }
 }
@@ -147,12 +151,35 @@ fn place_itself(call: &Call, character: &Character, server: &Server) -> Answer {
     }
 }
 
+/// How many more turrets fit on the ship. Nothing can be fitted yet, so it's all of them.
+fn turret_slots(call: &Call, character: &Character, server: &Server) -> Answer {
+    let ship_id = match call.inventory {
+        Some(ship_id) => ship_id,
+        None => return Answer::Unhandled,
+    };
+
+    let ship = match items::find(&server.lock_database(), ship_id) {
+        Ok(Some(ship)) => ship,
+        Ok(None) => return Answer::Unhandled,
+        Err(error) => return couldnt_load(ship_id, error),
+    };
+
+    if ship.owner_id != character.id {
+        return Answer::Refused("This item belongs to someone else.".to_string());
+    }
+
+    let attributes = dogma::type_attributes(ship.type_id, &server.game_data);
+    let slots = dogma::value(&attributes, TURRET_SLOTS);
+
+    Answer::Result(PyValue::PyInteger(slots as i64))
+}
+
 fn couldnt_load(id: i64, error: rusqlite::Error) -> Answer {
     println!("Couldn't load the items of {id}: {error}");
     Answer::Refused("The server couldn't load these items.".to_string())
 }
 
-fn item_row(item: &Item, game_data: &StaticData) -> PyValue {
+pub fn item_row(item: &Item, game_data: &StaticData) -> PyValue {
     let mut group_id = None;
     let mut category_id = None;
 
@@ -207,8 +234,9 @@ fn virtual_columns() -> Vec<VirtualColumn> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::characters::saved;
-    use crate::services::tests::{ACCOUNT_ID, call_to, caller, create_character, server};
+    use crate::services::tests::{
+        ACCOUNT_ID, bob_in_game, call_to, caller, create_character, server,
+    };
 
     const STATION_ID: i64 = 2000;
     const SHIP_ID: i64 = 1_000_000_000_001;
@@ -216,20 +244,6 @@ mod tests {
     /// The way the recording's #223 shows a ship.
     const SHIP_ROW: &str = "Row(itemID=1000000000001, typeID=100, ownerID=90000001, \
         locationID=2000, flagID=4, quantity=-1, groupID=10, categoryID=6, customInfo=b\"\")";
-
-    /// A server with Bob on it, and Bob's player.
-    fn bob_in_game() -> (Server, Caller) {
-        let server = server();
-        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
-        let character = saved::find(&server.lock_database(), id).unwrap();
-
-        let caller = Caller {
-            character,
-            ..caller()
-        };
-
-        (server, caller)
-    }
 
     fn open(method: &str, id: i64) -> Answer {
         let (server, caller) = bob_in_game();
@@ -301,6 +315,13 @@ mod tests {
         assert_eq!(ask("List", STATION_ID, PyValue::PyInteger(4)), ships);
         assert_eq!(ask("List", STATION_ID, PyValue::PyInteger(5)), nothing);
         assert_eq!(ask("List", SHIP_ID, PyValue::PyNone), nothing);
+    }
+
+    #[test]
+    fn turrets_fit_on_the_ship() {
+        let slots = ask("GetAvailableTurretSlots", SHIP_ID, PyValue::PyNone);
+
+        assert_eq!(slots, "2");
     }
 
     #[test]

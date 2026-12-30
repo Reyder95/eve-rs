@@ -5,6 +5,9 @@ use rusqlite::{Connection, Row};
 /// The flag of what's in a station's hangar.
 pub const HANGAR_FLAG: i64 = 4;
 
+/// The flag of the character flying a ship.
+pub const PILOT_FLAG: i64 = 57;
+
 const COLUMNS: &str = "id, type_id, owner_id, location_id, flag_id, quantity, assembled";
 
 #[derive(Debug, Clone, PartialEq)]

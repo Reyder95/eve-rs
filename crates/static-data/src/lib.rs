@@ -3,6 +3,7 @@
 //! It's kept in its own SQLite file, `static.db`, apart from the players' database. The file is
 //! always written whole, and never changed after that.
 
+mod attributes;
 mod corporations;
 mod items;
 mod map;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 
+pub use crate::attributes::Attributes;
 pub use crate::corporations::Corporation;
 pub use crate::items::{Category, Group, ItemType};
 pub use crate::map::{Constellation, Position, Region, SolarSystem, Station};
@@ -25,7 +27,7 @@ pub use crate::origins::{Bloodline, Race, School};
 pub const STATIC_FILE: &str = "static.db";
 
 /// Goes up whenever any table changes. A file with another version has to be made again.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
@@ -37,6 +39,8 @@ pub struct StaticData {
     pub categories: HashMap<i64, Category>,
     pub groups: HashMap<i64, Group>,
     pub types: HashMap<i64, ItemType>,
+    /// By type ID. Types without any stats aren't in it.
+    pub attributes: HashMap<i64, Attributes>,
     pub regions: HashMap<i64, Region>,
     pub constellations: HashMap<i64, Constellation>,
     pub solar_systems: HashMap<i64, SolarSystem>,
@@ -119,6 +123,7 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     let transaction = database.transaction()?;
     transaction.execute_batch(SOURCE_TABLE)?;
     transaction.execute_batch(items::TABLES)?;
+    transaction.execute_batch(attributes::TABLES)?;
     transaction.execute_batch(map::TABLES)?;
     transaction.execute_batch(corporations::TABLES)?;
     transaction.execute_batch(origins::TABLES)?;
@@ -127,6 +132,7 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
 
     transaction.execute("INSERT INTO source (build) VALUES (?1)", [data.build])?;
     items::fill(&transaction, data)?;
+    attributes::fill(&transaction, data)?;
     map::fill(&transaction, data)?;
     corporations::fill(&transaction, data)?;
     origins::fill(&transaction, data)?;
@@ -169,6 +175,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
     let categories = items::read_categories(database)?;
     let groups = items::read_groups(database)?;
     let types = items::read_types(database)?;
+    let attributes = attributes::read(database)?;
     let regions = map::read_regions(database)?;
     let constellations = map::read_constellations(database)?;
     let solar_systems = map::read_solar_systems(database)?;
@@ -183,6 +190,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
         categories,
         groups,
         types,
+        attributes,
         regions,
         constellations,
         solar_systems,
@@ -305,6 +313,7 @@ mod tests {
             categories: HashMap::from([(1, category)]),
             groups: HashMap::from([(10, group)]),
             types: HashMap::from([(100, item)]),
+            attributes: HashMap::from([(100, Attributes::from([(9, 150.0), (70, 4.35)]))]),
             regions: HashMap::from([(2, region)]),
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),
