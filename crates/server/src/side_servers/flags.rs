@@ -105,13 +105,13 @@ async fn answer(request: Request<Incoming>) -> Result<Response<Reply>, Infallibl
             (StatusCode::OK, Reply::all(NO_FLAGS), "application/json")
         }
         Answer::FlagStream => {
-            println!("Flags: {method} {shown} answered with no flags, and kept open");
+            println!("Flags: {method} {shown} answered with no flags, connection kept open");
 
             let reply = Reply::kept_open(NO_FLAGS_STREAM);
             (StatusCode::OK, reply, "text/event-stream")
         }
         Answer::Report => {
-            println!("Flags: {method} {shown} thrown away");
+            println!("Flags: {method} {shown} discarded");
             (StatusCode::ACCEPTED, Reply::all(""), "text/plain")
         }
         Answer::Preflight => (StatusCode::NO_CONTENT, Reply::all(""), "text/plain"),

@@ -38,11 +38,10 @@ impl fmt::Display for Refused {
         match self {
             Refused::UnknownAccount(name) => write!(
                 f,
-                "there's no account called {name}, and autoCreateAccounts is off in \
-                 config/server.json"
+                "account {name} doesn't exist, and autoCreateAccounts is off in config/server.json"
             ),
             Refused::WrongPassword(name) => write!(f, "wrong password for {name}"),
-            Refused::Database(error) => write!(f, "the database failed: {error}"),
+            Refused::Database(error) => write!(f, "database error: {error}"),
         }
     }
 }
@@ -271,8 +270,7 @@ mod tests {
 
         assert_eq!(
             refused(log_in(&database, "Scarlet", b"hash", &config)),
-            "there's no account called Scarlet, and autoCreateAccounts is off in \
-             config/server.json"
+            "account Scarlet doesn't exist, and autoCreateAccounts is off in config/server.json"
         );
 
         assert_eq!(find(&database, "Scarlet").unwrap(), None);

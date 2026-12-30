@@ -27,7 +27,7 @@ fn check_clean(contents: &[u8], name: &str, clean_sha256: &str) -> Result<(), St
         Ok(())
     } else {
         Err(format!(
-            "{name} isn't the one from a clean client of build 3724492"
+            "{name} doesn't match a clean client of build 3724492"
         ))
     }
 }

@@ -52,7 +52,7 @@ pub fn block(client_folder: &Path) -> Result<(), String> {
     }
 
     if let Err(error) = run(&as_administrator(&commands.join("; "))) {
-        return Err(format!("the firewall rules weren't added: {error}"));
+        return Err(format!("couldn't add the firewall rules: {error}"));
     }
 
     check(client_folder)
@@ -67,7 +67,7 @@ pub fn unblock(client_folder: &Path) -> Result<bool, String> {
 
     let found = match run(&list) {
         Ok(found) => found,
-        Err(error) => return Err(format!("couldn't ask Windows about its firewall: {error}")),
+        Err(error) => return Err(format!("couldn't read the firewall rules: {error}")),
     };
 
     if found.trim().is_empty() {
@@ -76,14 +76,14 @@ pub fn unblock(client_folder: &Path) -> Result<bool, String> {
 
     match run(&as_administrator(&remove)) {
         Ok(_) => Ok(true),
-        Err(error) => Err(format!("the firewall rules weren't removed: {error}")),
+        Err(error) => Err(format!("couldn't remove the firewall rules: {error}")),
     }
 }
 
 fn ask_windows() -> Result<String, String> {
     match run(QUERY) {
         Ok(report) => Ok(report),
-        Err(error) => Err(format!("couldn't ask Windows about its firewall: {error}")),
+        Err(error) => Err(format!("couldn't read the firewall rules: {error}")),
     }
 }
 
@@ -173,8 +173,7 @@ fn check_profiles(report: &str) -> Result<(), String> {
 
         if parts.len() == 3 && parts[0] == "profile" && parts[2] != "True" {
             let reason = format!(
-                "Windows Firewall is off for the {} profile, so its rules do nothing. \
-                 Turn it on in Windows Security",
+                "Windows Firewall is off for the {} profile. Turn it on in Windows Security",
                 parts[1]
             );
 
@@ -211,9 +210,8 @@ fn missing_rule(path: &str, program: &str) -> String {
     let command = add_command(path, program);
 
     format!(
-        "Windows Firewall has no rule, switched on, blocking {path} from reaching outside this \
-         computer, so it could reach CCP's servers. To add one, run this in PowerShell as \
-         administrator:\n  {command}"
+        "Windows Firewall has no active rule blocking {path}, so it could connect to CCP's \
+         servers. To add the rule, run this in PowerShell as administrator:\n  {command}"
     )
 }
 

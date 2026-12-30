@@ -107,7 +107,7 @@ pub fn read_call(packet: &Packet) -> Result<Call, String> {
         Some(service) => service,
         None => {
             let reason = format!(
-                "the call isn't to a service: it's to {}",
+                "the call isn't addressed to a service: {}",
                 text::shorten(&packet.destination.to_string(), SHOWN_CHARACTERS)
             );
 
@@ -119,7 +119,7 @@ pub fn read_call(packet: &Packet) -> Result<Call, String> {
         Some(body) => body,
         None => {
             let reason = format!(
-                "the call to {service} isn't shaped like a call: {}",
+                "the call to {service} has an invalid format: {}",
                 text::shorten(&packet.payload.to_string(), SHOWN_CHARACTERS)
             );
 
@@ -129,7 +129,7 @@ pub fn read_call(packet: &Packet) -> Result<Call, String> {
 
     let method = match &body[1] {
         PyValue::PyString(method) => String::from_utf8_lossy(method).to_string(),
-        other => return Err(format!("the call to {service} has {other} for its method")),
+        other => return Err(format!("invalid method in the call to {service}: {other}")),
     };
 
     Ok(Call {
@@ -397,7 +397,7 @@ mod tests {
 
         assert_eq!(
             read_call(&ping),
-            Err("the call isn't to a service: it's to \
+            Err("the call isn't addressed to a service: \
                  carbon.common.script.net.machoNetAddress.MachoAddress((8, None, None))"
                 .to_string())
         );

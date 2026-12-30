@@ -17,6 +17,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -94,6 +95,31 @@ async fn main() {
         );
     }
 
+    let gateway_address = SocketAddr::new(config.address, config.gateway_port);
+
+    // Listening on every address includes this computer's own, which the proxy can reach
+    let gateway_target = if config.address.is_unspecified() {
+        SocketAddr::from(([127, 0, 0, 1], config.gateway_port))
+    } else {
+        gateway_address
+    };
+
+    // The proxy starts first, so it can tell the start tool that the server is still starting.
+    // Getting the game data can take minutes the first time
+    let proxy_address = SocketAddr::new(config.address, config.proxy_port);
+    let proxy_setting = "proxyPort in config/server.json";
+    let proxy_listener = listen(proxy_address, "the proxy", proxy_setting).await;
+
+    let up = Arc::new(AtomicBool::new(false));
+    let proxy_server = proxy::run(
+        proxy_listener,
+        config.image_port,
+        gateway_target,
+        up.clone(),
+    );
+
+    tokio::spawn(proxy_server);
+
     let game_data = match game_data::load(&data_folder) {
         Ok(game_data) => game_data,
         Err(error) => {
@@ -113,22 +139,9 @@ async fn main() {
     let setting = "port in config/server.json or with --port";
     let listener = listen(address, "the game", setting).await;
 
-    let proxy_address = SocketAddr::new(config.address, config.proxy_port);
-    let proxy_setting = "proxyPort in config/server.json";
-    let proxy_listener = listen(proxy_address, "the proxy", proxy_setting).await;
-
     let image_address = SocketAddr::new(config.address, config.image_port);
     let image_setting = "imagePort in config/server.json";
     let image_listener = listen(image_address, "pictures", image_setting).await;
-
-    let gateway_address = SocketAddr::new(config.address, config.gateway_port);
-
-    // Listening on every address includes this computer's own, which the proxy can reach
-    let gateway_target = if config.address.is_unspecified() {
-        SocketAddr::from(([127, 0, 0, 1], config.gateway_port))
-    } else {
-        gateway_address
-    };
 
     tokio::spawn(images::run(image_listener));
 
@@ -149,12 +162,11 @@ async fn main() {
             tokio::spawn(flags::run(flags_listener, acceptor));
             tokio::spawn(gateway::run(gateway_listener, gateway_acceptor));
         }
-        None => println!("The feature flags server and the gateway are off"),
+        None => println!("The feature flags and gateway servers are off"),
     }
 
-    // Started last: its health check says the server is up, so every port has to be open first
-    let proxy_server = proxy::run(proxy_listener, config.image_port, gateway_target);
-    tokio::spawn(proxy_server);
+    // Every port is open now
+    up.store(true, Ordering::Release);
 
     let server = Arc::new(Server {
         config,
@@ -190,12 +202,9 @@ async fn main() {
 /// The certificate for the HTTPS side servers, or None after saying why there isn't one.
 fn https_certificates(folder: &Path) -> Option<TlsAcceptor> {
     if !folder.join(config::CERTIFICATE_FILE).exists() {
-        println!("There are no certificates in {}.", folder.display());
+        println!("Couldn't find any certificates in {}.", folder.display());
 
-        println!(
-            "They're made when the client is set up. If they're somewhere else, set \
-             certificatesFolder in config/server.json"
-        );
+        println!("Did you set up the client? Patch the client before starting the server.");
 
         return None;
     }
@@ -239,7 +248,7 @@ fn choose_folder(given: &Option<PathBuf>, name: &str, argument: &str) -> PathBuf
         None => match config::beside_exe(name) {
             Ok(folder) => folder,
             Err(error) => {
-                println!("Couldn't work out where the server is installed: {error}");
+                println!("Couldn't find where the server is installed: {error}");
                 println!("Use {argument} to say where the {name} folder is.");
                 process::exit(1);
             }

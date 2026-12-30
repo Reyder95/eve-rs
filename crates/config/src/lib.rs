@@ -338,7 +338,7 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
                 }
             }
             _ => {
-                let message = format!("{name} isn't an argument the server knows");
+                let message = format!("{name} isn't a valid argument");
                 return Err(ConfigError::BadArgument(message));
             }
         }
@@ -353,7 +353,7 @@ fn value_after(args: &[String], index: usize) -> Result<&str, ConfigError> {
     match args.get(index + 1) {
         Some(value) => Ok(value.as_str()),
         None => {
-            let message = format!("{} needs a value after it", args[index]);
+            let message = format!("{} needs a value", args[index]);
             Err(ConfigError::BadArgument(message))
         }
     }
@@ -595,18 +595,15 @@ mod tests {
     #[test]
     fn bad_arguments_are_errors() {
         let bad = [
-            (vec!["--port"], "--port needs a value after it"),
-            (vec!["--config"], "--config needs a value after it"),
-            (vec!["--data"], "--data needs a value after it"),
+            (vec!["--port"], "--port needs a value"),
+            (vec!["--config"], "--config needs a value"),
+            (vec!["--data"], "--data needs a value"),
             (vec!["--port", "lots"], "--port lots isn't a port number"),
             (
                 vec!["--address", "home"],
                 "--address home isn't an IP address",
             ),
-            (
-                vec!["--speed", "9"],
-                "--speed isn't an argument the server knows",
-            ),
+            (vec!["--speed", "9"], "--speed isn't a valid argument"),
         ];
 
         for (args, expected) in bad {

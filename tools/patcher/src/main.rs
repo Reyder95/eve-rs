@@ -11,11 +11,11 @@ use patch::certificates;
 use patch::files::{self, State};
 
 const USAGE: &str = "Usage: patcher [client folder] [--check | --undo] [--yes]
-Sets up a clean client of build 3724492 for this server. The folder is the client's own, or the
-tq folder inside it. Without one, it asks.
---check only says how the client is now. Nothing is changed.
---undo puts the client's files back, and removes the firewall rules.
---yes goes ahead without asking first.";
+Patches a clean client of build 3724492 for this server. The client folder can be the install
+folder or its tq folder. If it isn't given, the patcher asks for it.
+--check shows the client's current state without changing anything.
+--undo restores the original files and removes the firewall rules.
+--yes skips the confirmation.";
 
 #[derive(Debug, PartialEq)]
 enum Action {
@@ -71,12 +71,12 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             "--undo" => set_action(&mut options, Action::Undo)?,
             other => {
                 if other.starts_with("--") {
-                    return Err(format!("{other} isn't an option the patcher knows"));
+                    return Err(format!("{other} isn't a valid option"));
                 }
 
                 if options.client.is_some() {
-                    let reason = "only one client folder at a time. Put quotes around a folder \
-                                  with spaces in it";
+                    let reason = "only one client folder can be given. Use quotes if the path has \
+                                  spaces";
 
                     return Err(reason.to_string());
                 }
@@ -91,7 +91,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
 
 fn set_action(options: &mut Options, action: Action) -> Result<(), String> {
     if options.action != Action::Patch {
-        return Err("--check and --undo don't go together".to_string());
+        return Err("--check and --undo can't be used together".to_string());
     }
 
     options.action = action;
@@ -107,7 +107,7 @@ fn run(options: &Options) -> Result<(), String> {
     };
 
     let client = tq_folder(&given)?;
-    println!("The client in {}", client.display());
+    println!("Client folder: {}", client.display());
 
     match options.action {
         Action::Patch => patch_client(&client, settings, options.yes),
@@ -140,7 +140,7 @@ fn load_settings() -> Result<Settings, String> {
 }
 
 fn ask_for_client() -> Result<PathBuf, String> {
-    let answer = ask("Which folder is the client in? ")?;
+    let answer = ask("Enter the client folder: ")?;
 
     // Windows' "Copy as path" puts quotes around it
     let answer = answer.trim_matches('"');
@@ -156,7 +156,7 @@ fn ask(question: &str) -> Result<String, String> {
     print!("{question}");
 
     if let Err(error) = io::stdout().flush() {
-        return Err(format!("couldn't ask: {error}"));
+        return Err(format!("couldn't show the question: {error}"));
     }
 
     let mut answer = String::new();
@@ -182,7 +182,7 @@ fn tq_folder(given: &Path) -> Result<PathBuf, String> {
     }
 
     Err(format!(
-        "there's no client in {}. Its tq folder has start.ini in it",
+        "couldn't find a client in {}. The tq folder needs to contain start.ini",
         full.display()
     ))
 }
@@ -199,16 +199,16 @@ fn check_client(client: &Path, settings: &Settings) -> Result<(), String> {
     for file in files::all() {
         let state = match files::state(client, file, server, authority.as_deref())? {
             State::Clean => "clean",
-            State::Patched => "set up for this server",
-            State::Changed => "changed some other way, with its clean original kept",
-            State::Unknown => "not from a clean client of build 3724492",
+            State::Patched => "patched",
+            State::Changed => "modified, original available",
+            State::Unknown => "doesn't match a clean client of build 3724492",
         };
 
         println!("  {}: {state}", file.path);
     }
 
     match firewall::check(client) {
-        Ok(()) => println!("  Windows Firewall stops it reaching outside this computer"),
+        Ok(()) => println!("  Windows Firewall: external connections blocked"),
         Err(reason) => println!("  {reason}"),
     }
 
@@ -221,45 +221,48 @@ fn patch_client(client: &Path, settings: Settings, yes: bool) -> Result<(), Stri
 
         if state == State::Unknown {
             return Err(format!(
-                "{} isn't from a clean client of build 3724492, and there's no clean original \
-                 beside it. Nothing was changed",
+                "{} doesn't match a clean client of build 3724492, and no clean original was \
+                 found. No files were changed",
                 file.path
             ));
         }
     }
 
     if !yes && !confirmed()? {
-        return Err("nothing was changed".to_string());
+        return Err("no files were changed".to_string());
     }
 
     // Before the files, so a client set up for this server is never without them
-    println!("Checking Windows Firewall. Windows asks for permission if it needs new rules");
+    println!("Checking Windows Firewall. Adding rules requires administrator permission");
     firewall::block(client)?;
-    println!("  It stops this client reaching outside this computer");
+    println!("  External connections blocked for this client");
 
     let certificates_folder = certificates_folder(&settings);
     let authority = certificates::find_or_make(&certificates_folder)?;
-    println!("Certificates are in {}", certificates_folder.display());
+    println!("Certificates folder: {}", certificates_folder.display());
 
     let changes = files::changes(client, settings.start.server_address, &authority)?;
     files::apply(client, &changes)?;
-    println!("Changed {} files, with the originals kept", changes.len());
+    println!(
+        "Patched {} files. The originals are saved as .original",
+        changes.len()
+    );
 
     save_settings(client, settings)?;
 
     println!();
-    println!("The client is set up. Restart the server if it's running, then use Start.bat");
+    println!("Client patched. Restart the server if it's running, then run Start.bat");
     Ok(())
 }
 
 fn confirmed() -> Result<bool, String> {
     println!();
-    println!("This changes six of the client's files, so it only talks to your own server, and");
-    println!("adds two Windows Firewall rules that keep it off the internet.");
-    println!("Don't do this to the client you play the real EVE with.");
-    println!("--undo puts everything back.");
+    println!("This patches six client files to connect to your server, and adds two Windows");
+    println!("Firewall rules that block the client's external connections.");
+    println!("Do not patch the client you use for the official EVE servers.");
+    println!("To restore the client, run the patcher with --undo.");
 
-    let answer = ask("Go ahead? [y/N] ")?.to_lowercase();
+    let answer = ask("Continue? [y/N] ")?.to_lowercase();
     println!();
     Ok(answer == "y" || answer == "yes")
 }
@@ -273,7 +276,7 @@ fn save_settings(client: &Path, settings: Settings) -> Result<(), String> {
         return Err(error.to_string());
     }
 
-    println!("Start.bat now starts this client");
+    println!("Start.bat is set to this client");
 
     let mut server = settings.server;
 
@@ -288,21 +291,21 @@ fn save_settings(client: &Path, settings: Settings) -> Result<(), String> {
         return Err(error.to_string());
     }
 
-    println!("The server now uses the new certificates, not the ones in");
+    println!("The server is set to the new certificates. The previous certificates folder was:");
     println!("  {}", old.display());
-    println!("A client that trusts those needs certificatesFolder set back to that folder");
+    println!("Clients patched with the previous certificates need certificatesFolder set to it");
     Ok(())
 }
 
 fn undo_client(client: &Path) -> Result<(), String> {
     files::undo(client, &files::all())?;
-    println!("The client's files are the clean ones again");
+    println!("Original client files restored");
 
     // After the files, so a client set up for this server is never without them
     if firewall::unblock(client)? {
-        println!("The firewall rules for it are gone, so it can reach the internet again");
+        println!("Firewall rules removed. The client can connect to the internet");
     } else {
-        println!("It has no firewall rules of ours to remove");
+        println!("No firewall rules to remove");
     }
 
     Ok(())
@@ -348,8 +351,8 @@ mod tests {
     #[test]
     fn bad_options_say_what_is_wrong() {
         let bad = [
-            (vec!["--fix"], "--fix isn't an option"),
-            (vec!["--check", "--undo"], "don't go together"),
+            (vec!["--fix"], "--fix isn't a valid option"),
+            (vec!["--check", "--undo"], "can't be used together"),
             (vec!["D:\\EVE", "Online"], "only one client folder"),
         ];
 

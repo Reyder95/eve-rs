@@ -63,7 +63,7 @@ pub fn acceptor(folder: &Path, protocols: &[&str]) -> Result<TlsAcceptor, String
         Ok(config) => config,
         Err(error) => {
             let reason = format!(
-                "the certificate in {} doesn't go with its key: {error}",
+                "the certificate in {} doesn't match its key: {error}",
                 folder.display()
             );
 

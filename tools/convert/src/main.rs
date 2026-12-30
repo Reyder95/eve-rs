@@ -8,8 +8,8 @@ use std::time::Instant;
 use static_data::STATIC_FILE;
 
 const USAGE: &str = "Usage: convert <SDE zip> [data folder]
-Makes static.db, the game data the server reads, from the zip CCP publishes. The data folder is
-the one beside this program unless another is given.";
+Makes static.db, the server's game data, from CCP's SDE zip. The default data folder is the one
+beside this program.";
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -26,7 +26,7 @@ fn main() {
         None => match config::beside_exe(config::DATA_FOLDER) {
             Ok(folder) => folder,
             Err(error) => {
-                println!("Couldn't work out where the data folder is: {error}");
+                println!("Couldn't find the data folder: {error}");
                 process::exit(1);
             }
         },
@@ -58,16 +58,16 @@ fn convert(zip: &Path, output: &Path) -> Result<(), String> {
 
     let loaded = match static_data::load(output) {
         Ok(loaded) => loaded,
-        Err(error) => return Err(format!("couldn't read it back: {error}")),
+        Err(error) => return Err(format!("couldn't load the new file: {error}")),
     };
 
     let load_time = started.elapsed().as_millis();
 
     if loaded != data {
-        return Err("what was read back isn't what was written".to_string());
+        return Err("the loaded data doesn't match the written data".to_string());
     }
 
-    println!("Read it back in {load_time} ms, and it's all there:");
+    println!("Loaded and verified in {load_time} ms:");
     println!("  build {}", loaded.build);
     println!("  {} categories", loaded.categories.len());
     println!("  {} groups", loaded.groups.len());

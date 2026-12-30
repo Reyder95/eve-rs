@@ -62,12 +62,12 @@ async fn answer(request: Request<Incoming>) -> Result<Response<Reply>, Infallibl
 
     match decide(&path) {
         Line::Notices => {
-            println!("Gateway: {path} opened, and kept open with no news");
+            println!("Gateway: {path} opened, no notices to send");
             tokio::spawn(throw_away(body));
             Ok(kept_open())
         }
         Line::Events => {
-            println!("Gateway: {path} opened, and the events sent on it are thrown away");
+            println!("Gateway: {path} opened, received events are discarded");
             tokio::spawn(throw_away(body));
             Ok(kept_open())
         }
@@ -113,7 +113,7 @@ fn unimplemented() -> Response<Reply> {
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/grpc"));
     headers.insert("grpc-status", HeaderValue::from_static(UNIMPLEMENTED));
-    headers.insert("grpc-message", HeaderValue::from_static("Not built yet"));
+    headers.insert("grpc-message", HeaderValue::from_static("Not implemented"));
 
     response
 }

@@ -250,12 +250,12 @@ fn station_name(
 
     let system = match systems.get(&station.solar_system_id) {
         Some(system) => &system.name,
-        None => return Err(format!("station {id} has a system that isn't there")),
+        None => return Err(format!("station {id} has a system that doesn't exist")),
     };
 
     let owner = match parts.corporations.get(&station.owner_id) {
         Some(owner) => owner,
-        None => return Err(format!("station {id} has an owner that isn't there")),
+        None => return Err(format!("station {id} has an owner that doesn't exist")),
     };
 
     let place = place_name(station.orbit_id, system, parts)?;
@@ -266,7 +266,7 @@ fn station_name(
 
     match parts.operations.get(&station.operation_id) {
         Some(operation) => Ok(format!("{place} - {owner} {operation}")),
-        None => Err(format!("station {id} has an operation that isn't there")),
+        None => Err(format!("station {id} has an operation that doesn't exist")),
     }
 }
 
@@ -291,7 +291,10 @@ fn place_name(orbit_id: i64, system: &str, parts: &NameParts) -> Result<String, 
             let planet = planet_name(planet, system);
             Ok(format!("{planet} - Moon {}", moon.number))
         }
-        None => Err(format!("moon {} is at a planet that isn't there", moon.id)),
+        None => Err(format!(
+            "moon {} is at a planet that doesn't exist",
+            moon.id
+        )),
     }
 }
 

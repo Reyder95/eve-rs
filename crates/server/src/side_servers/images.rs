@@ -46,7 +46,7 @@ async fn answer(request: Request<Incoming>) -> Result<Response<Full<Bytes>>, Inf
 pub fn picture(path: &str) -> Response<Full<Bytes>> {
     println!("Images: {path} not found");
 
-    let mut response = Response::new(Full::new(Bytes::from("No picture here yet")));
+    let mut response = Response::new(Full::new(Bytes::from("Picture not found")));
     *response.status_mut() = StatusCode::NOT_FOUND;
     response
 }

@@ -12,12 +12,12 @@ pub fn with_windows(process_ids: &[u32]) -> Result<Vec<u32>, String> {
 
     let output = match output {
         Ok(output) => output,
-        Err(error) => return Err(format!("couldn't ask Windows about its windows: {error}")),
+        Err(error) => return Err(format!("couldn't check for client windows: {error}")),
     };
 
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("couldn't ask Windows about its windows: {error}"));
+        return Err(format!("couldn't check for client windows: {error}"));
     }
 
     let report = String::from_utf8_lossy(&output.stdout);

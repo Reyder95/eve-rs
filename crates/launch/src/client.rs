@@ -16,7 +16,7 @@ const CRYPTO_PACK: &str = "Placebo";
 pub fn check(client_folder: &Path, server_address: IpAddr) -> Result<(), String> {
     if client_folder.as_os_str().is_empty() {
         let reason = "clientFolder isn't set in config/start.json. Set it to the client's tq \
-                      folder, the one with start.ini in it";
+                      folder, which contains start.ini";
 
         return Err(reason.to_string());
     }
@@ -27,7 +27,7 @@ pub fn check(client_folder: &Path, server_address: IpAddr) -> Result<(), String>
         Ok(text) => text,
         Err(error) => {
             let reason = format!(
-                "couldn't read {}: {error}. Is clientFolder the client's tq folder?",
+                "couldn't read {}: {error}. Check that clientFolder is the client's tq folder",
                 path.display()
             );
 
@@ -45,16 +45,14 @@ fn check_settings(text: &str, server_address: IpAddr) -> Result<(), String> {
     match setting(text, "server") {
         Some(server) => {
             if server != wanted {
-                let reason = format!(
-                    "start.ini says server = {server}, but this server is at {wanted}. \
-                     The client would connect somewhere else"
-                );
+                let reason =
+                    format!("start.ini has server = {server}, but needs server = {wanted}");
 
                 return Err(reason);
             }
         }
         None => {
-            let reason = format!("start.ini doesn't name a server. It needs server = {wanted}");
+            let reason = format!("start.ini has no server setting. Add server = {wanted}");
             return Err(reason);
         }
     }
@@ -63,14 +61,18 @@ fn check_settings(text: &str, server_address: IpAddr) -> Result<(), String> {
         Some(pack) => {
             if pack != CRYPTO_PACK {
                 let reason = format!(
-                    "start.ini has cryptoPack = {pack}. It needs cryptoPack = {CRYPTO_PACK}, \
-                     the only one this server speaks"
+                    "start.ini has cryptoPack = {pack}, but needs cryptoPack = {CRYPTO_PACK}"
                 );
 
                 return Err(reason);
             }
         }
-        None => return Err(format!("start.ini needs cryptoPack = {CRYPTO_PACK}")),
+        None => {
+            let reason =
+                format!("start.ini has no cryptoPack setting. Add cryptoPack = {CRYPTO_PACK}");
+
+            return Err(reason);
+        }
     }
 
     Ok(())
@@ -118,7 +120,7 @@ mod tests {
 
         let text = SET_UP.replace("server = 127.0.0.1\n", "");
         let error = check_settings(&text, THIS_COMPUTER).unwrap_err();
-        assert!(error.contains("doesn't name a server"), "{error}");
+        assert!(error.contains("no server setting"), "{error}");
     }
 
     #[test]
@@ -129,7 +131,7 @@ mod tests {
 
         let text = SET_UP.replace("cryptoPack = Placebo\n", "");
         let error = check_settings(&text, THIS_COMPUTER).unwrap_err();
-        assert!(error.contains("needs cryptoPack = Placebo"), "{error}");
+        assert!(error.contains("Add cryptoPack = Placebo"), "{error}");
     }
 
     #[test]

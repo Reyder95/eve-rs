@@ -73,7 +73,7 @@ fn game_files_folder(client_folder: &Path) -> Result<PathBuf, String> {
     let install = match client_folder.parent() {
         Some(install) => install,
         None => {
-            let reason = format!("{} has no folder above it", client_folder.display());
+            let reason = format!("{} doesn't have a parent folder", client_folder.display());
             return Err(reason);
         }
     };
@@ -82,8 +82,8 @@ fn game_files_folder(client_folder: &Path) -> Result<PathBuf, String> {
 
     if !folder.is_dir() {
         let reason = format!(
-            "the client's game files should be in {}, but that folder isn't there. Copy the \
-             whole client, not only its tq folder",
+            "couldn't find the client's game files in {}. Did you copy just the \
+             tq/ folder? You must copy the entire client instead.",
             folder.display()
         );
 
@@ -123,7 +123,7 @@ pub fn closed(child: &mut Child) -> Result<Option<i32>, String> {
     let status = match child.try_wait() {
         Ok(Some(status)) => status,
         Ok(None) => return Ok(None),
-        Err(error) => return Err(format!("couldn't check on the client: {error}")),
+        Err(error) => return Err(format!("couldn't check if the client is running: {error}")),
     };
 
     match exit_code(status) {

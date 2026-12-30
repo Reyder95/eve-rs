@@ -3,6 +3,7 @@
 //! Only the fields the server uses are read. The SDE leaves a number out when it's the usual
 //! one, which is 0 for everything here except a type's radius, where it's 1.
 
+mod download;
 mod map;
 
 use std::collections::HashMap;
@@ -14,6 +15,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use static_data::{Category, Group, ItemType, StaticData};
 use zip::ZipArchive;
+
+pub use crate::download::download;
 
 /// The SDE that goes with the client this server is for. CCP doesn't make one for every client
 /// build, and this one has the same items as the client.
@@ -104,7 +107,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
 
     if build != BUILD {
         return Err(format!(
-            "this is the SDE for build {build}, but the server needs the one for build {BUILD}"
+            "the SDE is for build {build}, but the server needs build {BUILD}"
         ));
     }
 
@@ -133,7 +136,7 @@ fn read_build<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<i64, String
 
     match lines.first() {
         Some(line) => Ok(line.build),
-        None => Err("_sde.jsonl doesn't say which build it's for".to_string()),
+        None => Err("_sde.jsonl doesn't have a build number".to_string()),
     }
 }
 
@@ -226,9 +229,7 @@ where
         match serde_json::from_str(&line) {
             Ok(value) => out.push(value),
             Err(error) => {
-                return Err(format!(
-                    "{name}, line {number} isn't what was expected: {error}"
-                ));
+                return Err(format!("{name}, line {number} is invalid: {error}"));
             }
         }
     }

@@ -41,8 +41,8 @@ impl fmt::Display for DatabaseError {
             DatabaseError::Sqlite(error) => write!(f, "{error}"),
             DatabaseError::TooNew { version, known } => write!(
                 f,
-                "it was made by a newer version of the server (database version {version}, \
-                 this server knows up to {known}). Use the newer server, or a backup"
+                "database version {version} is newer than this server supports ({known}). \
+                 Use a newer server or restore a backup"
             ),
         }
     }
@@ -213,8 +213,8 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "it was made by a newer version of the server (database version 2, \
-             this server knows up to 1). Use the newer server, or a backup"
+            "database version 2 is newer than this server supports (1). \
+             Use a newer server or restore a backup"
         );
     }
 

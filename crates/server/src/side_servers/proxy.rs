@@ -9,6 +9,8 @@
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
@@ -33,6 +35,9 @@ const RESOURCES_PATH: &str = "/resfiles/";
 /// Where the start tool asks whether the server is up.
 const HEALTH_PATH: &str = "/health";
 
+/// The answer to everything until the server is up. The start tool looks for this exact text.
+const STARTING: &str = "starting";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Decision {
     Gateway,
@@ -44,15 +49,15 @@ pub enum Decision {
     CrashReport,
     /// Bound for somewhere other than this computer.
     Blocked,
-    /// Whether the server is up. Every port is open before the proxy answers anything, so a
-    /// yes here means all of them are.
+    /// Whether the server is up. A yes means every port is open.
     Health,
     /// Meant for this server, which has nothing there.
     NotFound,
 }
 
-/// `image_port` is where this server's pictures are, and `gateway` where its gateway is.
-pub async fn run(listener: TcpListener, image_port: u16, gateway: SocketAddr) {
+/// `image_port` is where this server's pictures are, and `gateway` where its gateway is. `up` is
+/// set once the rest of the server is up.
+pub async fn run(listener: TcpListener, image_port: u16, gateway: SocketAddr, up: Arc<AtomicBool>) {
     loop {
         let (socket, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -62,12 +67,18 @@ pub async fn run(listener: TcpListener, image_port: u16, gateway: SocketAddr) {
             }
         };
 
-        tokio::spawn(serve(socket, peer, image_port, gateway));
+        tokio::spawn(serve(socket, peer, image_port, gateway, up.clone()));
     }
 }
 
-async fn serve(socket: TcpStream, peer: SocketAddr, image_port: u16, gateway: SocketAddr) {
-    let service = service_fn(move |request| answer(request, image_port, gateway));
+async fn serve(
+    socket: TcpStream,
+    peer: SocketAddr,
+    image_port: u16,
+    gateway: SocketAddr,
+    up: Arc<AtomicBool>,
+) {
+    let service = service_fn(move |request| answer(request, image_port, gateway, up.clone()));
 
     // Upgrades are what let a CONNECT become a line of its own once it's answered
     let connection = http1::Builder::new()
@@ -83,7 +94,14 @@ async fn answer(
     request: Request<Incoming>,
     image_port: u16,
     gateway: SocketAddr,
+    up: Arc<AtomicBool>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
+    if !up.load(Ordering::Acquire) {
+        let mut response = Response::new(Full::new(Bytes::from(STARTING)));
+        *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+        return Ok(response);
+    }
+
     let method = request.method();
     let uri = request.uri();
     let decision = decide(method, uri, image_port);
@@ -92,27 +110,27 @@ async fn answer(
         Decision::Picture => return Ok(images::picture(uri.path())),
         Decision::CrashReport => {
             let path = uri.path();
-            println!("Proxy: {method} {path} is a crash report, thrown away");
+            println!("Proxy: {method} {path} crash report discarded");
             (StatusCode::OK, "{}")
         }
         Decision::Gateway => match TcpStream::connect(gateway).await {
             Ok(gateway_line) => {
-                println!("Proxy: {method} {uri} goes to this server's gateway");
+                println!("Proxy: {method} {uri} connected to the gateway");
                 tokio::spawn(tunnel(request, gateway_line));
                 (StatusCode::OK, "")
             }
             Err(error) => {
                 println!("Proxy: {method} {uri} couldn't reach the gateway at {gateway}: {error}");
 
-                let text = "This server's gateway is off";
+                let text = "The gateway is off";
                 (StatusCode::BAD_GATEWAY, text)
             }
         },
         Decision::MissingResource => {
-            println!("Proxy: {method} {uri} is a game file the client is missing");
+            println!("Proxy: {method} {uri} game file missing from the client");
 
-            let text = "This game file is missing from the client, and nothing here downloads \
-                        it. Repair the client, then start it again";
+            let text = "This game file is missing from the client. \
+                        Repair the client, then start it again";
 
             (StatusCode::NOT_FOUND, text)
         }
@@ -122,7 +140,7 @@ async fn answer(
             // A plain request gets an empty answer instead, which the client takes more
             // calmly than an error
             if *method == Method::CONNECT {
-                let text = "Blocked: nothing leaves this computer";
+                let text = "Blocked";
                 (StatusCode::FORBIDDEN, text)
             } else {
                 (StatusCode::NO_CONTENT, "")
@@ -132,7 +150,7 @@ async fn answer(
         Decision::Health => (StatusCode::OK, "ok"),
         Decision::NotFound => {
             println!("Proxy: {method} {uri} not found");
-            (StatusCode::NOT_FOUND, "Nothing here")
+            (StatusCode::NOT_FOUND, "Not found")
         }
     };
 
@@ -147,7 +165,7 @@ async fn tunnel(request: Request<Incoming>, mut gateway_line: TcpStream) {
     let upgraded = match hyper::upgrade::on(request).await {
         Ok(upgraded) => upgraded,
         Err(error) => {
-            println!("Proxy: the line to the gateway never opened: {error}");
+            println!("Proxy: couldn't open the gateway connection: {error}");
             return;
         }
     };
@@ -155,7 +173,7 @@ async fn tunnel(request: Request<Incoming>, mut gateway_line: TcpStream) {
     let mut client_line = TokioIo::new(upgraded);
 
     if let Err(error) = io::copy_bidirectional(&mut client_line, &mut gateway_line).await {
-        println!("Proxy: the line to the gateway broke: {error}");
+        println!("Proxy: the gateway connection failed: {error}");
     }
 }
 
@@ -351,8 +369,29 @@ mod tests {
     async fn start_proxy(gateway: SocketAddr) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(run(listener, IMAGE_PORT, gateway));
+        let up = Arc::new(AtomicBool::new(true));
+        tokio::spawn(run(listener, IMAGE_PORT, gateway, up));
         address
+    }
+
+    #[tokio::test]
+    async fn it_says_starting_until_the_server_is_up() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let up = Arc::new(AtomicBool::new(false));
+        tokio::spawn(run(listener, IMAGE_PORT, nowhere().await, up.clone()));
+
+        let health = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        let mut stream = TcpStream::connect(address).await.unwrap();
+
+        let answer = ask(&mut stream, health).await;
+        assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
+        assert!(answer.ends_with("\r\n\r\nstarting"), "{answer}");
+
+        up.store(true, Ordering::Release);
+
+        let answer = ask(&mut stream, health).await;
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
     }
 
     /// An address nothing is listening on.
