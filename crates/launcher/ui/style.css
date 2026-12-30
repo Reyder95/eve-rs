@@ -8,6 +8,7 @@
   --bad: #ff7a7a;
   --glass: rgba(14, 21, 36, 0.62);
   --line: rgba(255, 255, 255, 0.12);
+  --corner: 8px;
 }
 
 * {
@@ -147,7 +148,7 @@ nav {
 nav button {
   width: 48px;
   height: 48px;
-  border-radius: 14px;
+  border-radius: var(--corner);
   color: var(--muted);
   transition: background 0.2s, color 0.2s;
 }
@@ -275,7 +276,7 @@ h3 {
 
 .primary,
 .secondary {
-  border-radius: 999px;
+  border-radius: var(--corner);
   font-weight: 600;
   transition: transform 0.15s, filter 0.15s, background 0.15s;
 }
@@ -333,7 +334,7 @@ h3 {
   max-width: 760px;
   padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--corner);
   background: var(--glass);
 }
 
@@ -347,7 +348,7 @@ h3 {
   flex: 1;
   overflow: hidden;
   padding: 9px 16px;
-  border-radius: 999px;
+  border-radius: var(--corner);
   background: rgba(0, 0, 0, 0.35);
   color: var(--muted);
   text-overflow: ellipsis;
