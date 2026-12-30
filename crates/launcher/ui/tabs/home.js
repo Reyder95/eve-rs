@@ -69,22 +69,28 @@ function showServerButton() {
     return;
   }
 
-  const { state, startedHere } = shared.server;
-  const active = !shared.external.enabled && (state === "starting" || state === "running");
-  const startedElsewhere = active && !startedHere;
-
   serverButton.classList.remove("loading");
-  serverButton.classList.toggle("stop", active);
-  serverButton.textContent = active ? "Stop Server" : "Start Server";
-  serverButton.disabled = shared.serverBusy || shared.external.enabled || startedElsewhere;
+  serverButton.classList.toggle("stop", serverActive());
+  serverButton.disabled = shared.serverBusy || shared.external.enabled;
+  serverButton.title = "";
 
   if (shared.external.enabled) {
+    serverButton.textContent = "Start Server";
     serverButton.title = "An external server is enabled in Settings";
-  } else if (startedElsewhere) {
+  } else if (serverStartedHere()) {
+    serverButton.textContent = "Stop Server";
+  } else if (serverActive()) {
+    serverButton.textContent = "Force Stop Server";
     serverButton.title = "The server was started outside the launcher";
   } else {
-    serverButton.title = "";
+    serverButton.textContent = "Start Server";
   }
+}
+
+// Whether the server on this computer is on, wherever it was started
+function serverActive() {
+  const { state } = shared.server;
+  return !shared.external.enabled && (state === "starting" || state === "running");
 }
 
 function showGameButton() {
@@ -134,6 +140,8 @@ async function startOrStopServer() {
   try {
     if (serverStartedHere()) {
       await invoke("stop_server");
+    } else if (serverActive()) {
+      await invoke("force_stop_server");
     } else {
       clearLog();
       await invoke("start_server");

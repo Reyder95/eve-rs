@@ -1,7 +1,7 @@
 //! The server's state, and starting and stopping it.
 //!
 //! The state comes from the server's health check, so a server started with Server.bat or in
-//! Docker is seen too. Only one started here can be stopped here.
+//! Docker is seen too. This only stops one started here; `force_stop` is for the others.
 
 use std::env::consts::EXE_SUFFIX;
 use std::io::{BufRead, BufReader, Read};
@@ -204,7 +204,7 @@ pub fn command() -> Result<Command, String> {
     Ok(command)
 }
 
-fn proxy_address() -> Result<SocketAddr, String> {
+pub fn proxy_address() -> Result<SocketAddr, String> {
     let config_folder = client::config_folder()?;
     let start = client::load_start(&config_folder)?;
 

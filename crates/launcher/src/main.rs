@@ -5,6 +5,7 @@
 
 mod client;
 mod external;
+mod force_stop;
 mod game;
 #[cfg(windows)]
 mod job;
@@ -49,6 +50,7 @@ fn main() {
             server_status,
             start_server,
             stop_server,
+            force_stop_server,
             external_server,
             enable_external_server,
             set_external_server,
@@ -228,6 +230,23 @@ async fn stop_server(app: AppHandle) -> Result<(), String> {
         Ok(result) => result,
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// Stops a server on this computer that wasn't started here.
+#[tauri::command]
+async fn force_stop_server() -> Result<(), String> {
+    match async_runtime::spawn_blocking(force_stop).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn force_stop() -> Result<(), String> {
+    if external::settings()?.enabled {
+        return Err("an external server can't be stopped from here".to_string());
+    }
+
+    force_stop::stop(server::proxy_address()?)
 }
 
 #[tauri::command]
