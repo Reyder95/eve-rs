@@ -1,6 +1,7 @@
 //! The eve-rs server.
 
 mod accounts;
+mod characters;
 mod client;
 mod clock;
 mod connection;

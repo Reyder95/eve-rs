@@ -2,6 +2,7 @@
 
 use wire::PyValue;
 
+use crate::characters::names;
 use crate::packet::Call;
 use crate::services::values::{key_val, text};
 use crate::services::{Answer, Caller};
@@ -16,7 +17,33 @@ pub fn call(call: &Call, caller: &Caller) -> Answer {
         "GetCharacterSelectionData" => Answer::Result(selection_data(caller)),
         // Groups CCP sorts players into, to try things out on some of them
         "GetCohortsForUser" => Answer::Result(PyValue::PyList(vec![])),
+        "ValidateNameEx" => validate_name(call),
         _ => Answer::Unhandled,
+    }
+}
+
+/// Whether a new character can have this name. The client asks while the player types it.
+fn validate_name(call: &Call) -> Answer {
+    let name = match first_text(&call.args) {
+        Some(name) => name,
+        None => return Answer::Unhandled,
+    };
+
+    let check = names::check(&name);
+    Answer::Result(PyValue::PyInteger(check.code()))
+}
+
+/// The first argument, if it's text.
+fn first_text(args: &PyValue) -> Option<String> {
+    let args = match args {
+        PyValue::PyTuple(args) => args,
+        _ => return None,
+    };
+
+    match args.first() {
+        Some(PyValue::PyUnicodeString(text)) => Some(text.clone()),
+        Some(PyValue::PyString(bytes)) => Some(String::from_utf8_lossy(bytes).to_string()),
+        _ => None,
     }
 }
 
@@ -103,6 +130,36 @@ mod tests {
         let expected = Answer::Result(PyValue::PyList(vec![]));
 
         assert_eq!(super::call(&call, &caller()), expected);
+    }
+
+    fn validate(args: Vec<PyValue>) -> Answer {
+        let call = Call {
+            args: PyValue::PyTuple(args),
+            ..call_to("charUnboundMgr", "ValidateNameEx")
+        };
+
+        super::call(&call, &caller())
+    }
+
+    #[test]
+    fn names_are_checked() {
+        let unicode = PyValue::PyUnicodeString("Scarlet".to_string());
+
+        assert_eq!(
+            validate(vec![unicode]),
+            Answer::Result(PyValue::PyInteger(1))
+        );
+
+        assert_eq!(
+            validate(vec![text("Al")]),
+            Answer::Result(PyValue::PyInteger(-1))
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_not_text_is_unhandled() {
+        assert_eq!(validate(vec![]), Answer::Unhandled);
+        assert_eq!(validate(vec![PyValue::PyInteger(5)]), Answer::Unhandled);
     }
 
     #[test]

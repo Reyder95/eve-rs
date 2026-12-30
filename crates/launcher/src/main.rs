@@ -6,6 +6,8 @@
 mod client;
 mod external;
 mod game;
+#[cfg(windows)]
+mod job;
 mod server;
 mod tray;
 

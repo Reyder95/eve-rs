@@ -18,6 +18,8 @@ use launch::server::{self, Health};
 use serde::Serialize;
 
 use crate::client;
+#[cfg(windows)]
+use crate::job;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +48,9 @@ pub struct Server {
 struct Process {
     child: Option<Child>,
     failed: bool,
+    /// Never read, but the server ends when this is dropped.
+    #[cfg(windows)]
+    _job: Option<win32job::Job>,
 }
 
 impl Server {
@@ -99,6 +104,15 @@ impl Server {
             Ok(child) => child,
             Err(error) => return Err(format!("couldn't start the server: {error}")),
         };
+
+        #[cfg(windows)]
+        match job::end_with_launcher(&child) {
+            Ok(job) => process._job = Some(job),
+            Err(error) => {
+                let _ = child.kill();
+                return Err(format!("couldn't tie the server to the launcher: {error}"));
+            }
+        }
 
         let on_line = Arc::new(on_line);
 
