@@ -10,6 +10,7 @@ use launch::{start, window};
 use patch::setup;
 
 use crate::client::{self, ClientState};
+use crate::external;
 
 /// How long the client gets to open its window.
 const WINDOW_WAIT: Duration = Duration::from_secs(60);
@@ -19,6 +20,11 @@ const BETWEEN_LOOKS: Duration = Duration::from_millis(500);
 
 /// Starts a client and waits for its window to open.
 pub fn launch() -> Result<(), String> {
+    // The client is patched to connect only to the server beside the launcher
+    if external::settings()?.enabled {
+        return Err("joining an external server isn't implemented".to_string());
+    }
+
     let settings = setup::load_settings(client::config_folder()?)?;
     let address = settings.start.server_address;
     let proxy = SocketAddr::new(address, settings.server.proxy_port);

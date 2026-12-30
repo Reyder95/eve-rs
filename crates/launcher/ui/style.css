@@ -237,6 +237,10 @@ section.active {
   backdrop-filter: blur(22px);
 }
 
+#settings {
+  overflow-y: auto;
+}
+
 h1 {
   font-size: 68px;
   font-weight: 700;
@@ -417,6 +421,23 @@ h3 {
   animation: spin 0.8s linear infinite;
 }
 
+#stop-progress {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.spinner {
+  width: 24px;
+  height: 24px;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--text);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -429,6 +450,82 @@ h3 {
   border: 1px solid var(--line);
   border-radius: var(--corner);
   background: var(--glass);
+}
+
+.card + .card {
+  margin-top: 20px;
+}
+
+.badge {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border: 1px solid rgba(255, 209, 102, 0.4);
+  border-radius: 4px;
+  background: rgba(255, 209, 102, 0.12);
+  color: var(--gold);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+}
+
+.note {
+  color: var(--muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.checkbox input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--gold);
+}
+
+.external {
+  display: flex;
+  gap: 16px;
+  margin: 16px 0 12px;
+}
+
+.external label {
+  width: 120px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.external label:first-child {
+  flex: 1;
+}
+
+.external input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 9px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+}
+
+.external input:focus {
+  border-color: var(--gold);
+  outline: none;
+}
+
+.external input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+#external-message.error {
+  color: var(--bad);
 }
 
 .folder {
@@ -502,6 +599,27 @@ dialog {
 
 dialog::backdrop {
   background: rgba(3, 6, 12, 0.7);
+}
+
+dialog[open] {
+  animation: dialog-in 0.25s ease-out;
+}
+
+dialog[open]::backdrop {
+  animation: backdrop-in 0.25s ease-out;
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
 }
 
 dialog p {
@@ -647,7 +765,8 @@ dialog form {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  dialog[open]::backdrop {
     animation: none !important;
     transition: none !important;
   }

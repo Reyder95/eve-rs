@@ -4,10 +4,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod client;
+mod external;
 mod game;
 mod server;
 mod tray;
 
+use config::ExternalServer;
 use serde::Serialize;
 use tauri::async_runtime;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewWindow};
@@ -45,6 +47,9 @@ fn main() {
             server_status,
             start_server,
             stop_server,
+            external_server,
+            enable_external_server,
+            set_external_server,
             start_game,
             hide_to_tray
         ])
@@ -167,12 +172,23 @@ fn show_step(app: &AppHandle, percent: u8, text: &str) {
     let _ = app.emit(CLIENT_STEP_EVENT, ClientStep { percent, text });
 }
 
+/// The external server's status if it's enabled, otherwise the status of the one here.
 #[tauri::command]
 async fn server_status(app: AppHandle) -> Result<ServerStatus, String> {
-    match async_runtime::spawn_blocking(move || app.state::<Server>().status()).await {
+    match async_runtime::spawn_blocking(move || status(&app)).await {
         Ok(status) => status,
         Err(error) => Err(error.to_string()),
     }
+}
+
+fn status(app: &AppHandle) -> Result<ServerStatus, String> {
+    let external = external::settings()?;
+
+    if external.enabled {
+        return Ok(external::status(&external));
+    }
+
+    app.state::<Server>().status()
 }
 
 #[tauri::command]
@@ -184,6 +200,10 @@ async fn start_server(app: AppHandle) -> Result<(), String> {
 }
 
 fn start(app: &AppHandle) -> Result<(), String> {
+    if external::settings()?.enabled {
+        return Err("an external server is enabled in Settings".to_string());
+    }
+
     let server = app.state::<Server>();
 
     match server.status()?.state {
@@ -204,6 +224,39 @@ fn start(app: &AppHandle) -> Result<(), String> {
 async fn stop_server(app: AppHandle) -> Result<(), String> {
     match async_runtime::spawn_blocking(move || app.state::<Server>().stop()).await {
         Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn external_server() -> Result<ExternalServer, String> {
+    match async_runtime::spawn_blocking(external::settings).await {
+        Ok(settings) => settings,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Enabling it stops the server if it was started here.
+#[tauri::command]
+async fn enable_external_server(app: AppHandle, enabled: bool) -> Result<ExternalServer, String> {
+    let enable = move || {
+        if enabled {
+            app.state::<Server>().stop()?;
+        }
+
+        external::enable(enabled)
+    };
+
+    match async_runtime::spawn_blocking(enable).await {
+        Ok(settings) => settings,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn set_external_server(address: String, port: String) -> Result<ExternalServer, String> {
+    match async_runtime::spawn_blocking(move || external::set(&address, &port)).await {
+        Ok(settings) => settings,
         Err(error) => Err(error.to_string()),
     }
 }

@@ -108,6 +108,38 @@ pub fn start_file(folder: &Path) -> PathBuf {
     folder.join("start.json")
 }
 
+/// `config/launcher.json`
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct LauncherConfig {
+    pub external_server: ExternalServer,
+}
+
+/// A server on another computer, used instead of the one beside the launcher.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ExternalServer {
+    pub enabled: bool,
+    /// None until it's set.
+    pub address: Option<IpAddr>,
+    /// The server's `proxyPort`, which answers whether the server is up.
+    pub port: u16,
+}
+
+impl Default for ExternalServer {
+    fn default() -> Self {
+        ExternalServer {
+            enabled: false,
+            address: None,
+            port: ServerConfig::default().proxy_port,
+        }
+    }
+}
+
+pub fn launcher_file(folder: &Path) -> PathBuf {
+    folder.join("launcher.json")
+}
+
 /// A folder beside the server's exe, like `config` or `data`. Going by the exe rather than the
 /// folder the server was started from means a shortcut or the launcher finds the same files.
 pub fn beside_exe(folder: &str) -> io::Result<PathBuf> {
@@ -478,6 +510,25 @@ mod tests {
 
         assert_eq!(config.client_folder, PathBuf::from("E:/EVE/tq"));
         assert_eq!(config.server_address, IpAddr::from([192, 168, 1, 20]));
+    }
+
+    #[test]
+    fn the_external_server_is_off_until_it_is_enabled() {
+        let path = test_file("launcher");
+
+        let mut config: LauncherConfig = load(&path).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\n  \"externalServer\": {\n    \"enabled\": false,\n    \
+             \"address\": null,\n    \"port\": 26002\n  }\n}\n"
+        );
+
+        config.external_server.enabled = true;
+        config.external_server.address = Some(IpAddr::from([192, 168, 1, 20]));
+        store(&path, &config).unwrap();
+
+        assert_eq!(load::<LauncherConfig>(&path).unwrap(), config);
     }
 
     #[test]

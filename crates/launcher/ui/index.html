@@ -5,6 +5,7 @@
   <title>eve-rs</title>
   <link rel="stylesheet" href="style.css">
   <script src="background.js" defer></script>
+  <script src="external.js" defer></script>
   <script src="main.js" defer></script>
 </head>
 <body>
@@ -81,6 +82,31 @@
         <p id="client-message"></p>
         <button id="restore" class="secondary" disabled>Restore Client</button>
       </div>
+
+      <div class="card">
+        <h3>External Server <span class="badge">UNIMPLEMENTED</span></h3>
+
+        <label class="checkbox">
+          <input id="external-enabled" type="checkbox" disabled>
+          Connect to an external server
+        </label>
+
+        <p class="note">Enabling this stops the server started from this launcher</p>
+
+        <div class="external">
+          <label>
+            IP Address
+            <input id="external-address" type="text" placeholder="192.168.1.20" spellcheck="false" autocomplete="off" disabled>
+          </label>
+
+          <label>
+            Port
+            <input id="external-port" type="text" inputmode="numeric" maxlength="5" autocomplete="off" disabled>
+          </label>
+        </div>
+
+        <p id="external-message" class="note"></p>
+      </div>
     </section>
   </main>
 
@@ -112,6 +138,23 @@
       <button id="client-dialog-close" class="secondary" autofocus>Cancel</button>
       <button id="client-dialog-confirm" class="primary" type="button"></button>
     </form>
+  </dialog>
+
+  <dialog id="stop-dialog">
+    <div id="stop-question">
+      <h3>Stop Server</h3>
+      <p>The server is running. Enabling an external server stops it and disconnects all players.</p>
+
+      <form method="dialog">
+        <button class="secondary" autofocus>Cancel</button>
+        <button id="stop-confirm" class="secondary" type="button">Stop Server</button>
+      </form>
+    </div>
+
+    <div id="stop-progress" hidden>
+      <span class="spinner"></span>
+      Stopping Server...
+    </div>
   </dialog>
 
   <dialog id="close-dialog">

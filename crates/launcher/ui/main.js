@@ -146,7 +146,11 @@ function updateGameButton() {
     ? "Waiting For Server..."
     : CLIENT_STATES[lastClientState].button;
 
-  gameButton.disabled = needsServer;
+  // The client can be patched while an external server is enabled, but not started
+  const cantJoin = lastClientState === "patched" && externalServer.enabled;
+
+  gameButton.disabled = needsServer || cantJoin;
+  gameButton.title = cantJoin ? "Joining an external server isn't implemented" : "";
 }
 
 function showError(error) {
@@ -328,6 +332,11 @@ function showNotes(notes) {
 }
 
 function showServer(status) {
+  if (externalServer.enabled) {
+    showExternalServer(status);
+    return;
+  }
+
   const shown = SERVER_STATES[status.state];
   const active = status.state === "starting" || status.state === "running";
   const startedElsewhere = active && !status.startedHere;
@@ -338,13 +347,8 @@ function showServer(status) {
   }
 
   serverStartedHere = status.startedHere;
-  serverDot.className = `dot ${shown.dot}`;
+  showServerState(status.state);
 
-  for (const state of Object.keys(SERVER_STATES)) {
-    serverTab.classList.toggle(state, state === status.state);
-  }
-
-  serverStateText.textContent = shown.text;
   serverMessage.textContent = startedElsewhere
     ? "The server was started outside the launcher, so its log isn't available"
     : shown.message;
@@ -358,6 +362,17 @@ function showServer(status) {
   serverRunning = status.state === "running";
   
   updateGameButton();
+}
+
+function showServerState(state) {
+  const shown = SERVER_STATES[state];
+
+  serverDot.className = `dot ${shown.dot}`;
+  serverStateText.textContent = shown.text;
+
+  for (const name of Object.keys(SERVER_STATES)) {
+    serverTab.classList.toggle(name, name === state);
+  }
 }
 
 function showServerError(error) {
@@ -393,6 +408,7 @@ async function watchServer() {
 async function startOrStopServer() {
   serverBusy = true;
   serverButton.disabled = true;
+  externalEnabled.disabled = true;
 
   try {
     if (serverStartedHere) {
@@ -409,6 +425,7 @@ async function startOrStopServer() {
     serverButton.disabled = false;
   }
 
+  externalEnabled.disabled = false;
   serverBusy = false;
 }
 
@@ -493,4 +510,6 @@ clientDialog.addEventListener("keydown", (event) => {
 });
 
 loadClient();
-watchServer();
+
+// The external server's settings decide which server is shown
+loadExternalServer().then(watchServer);
