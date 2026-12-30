@@ -8,6 +8,12 @@
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+use crate::start::CREATE_NO_WINDOW;
+
 /// The client's programs that could reach the internet: the game, and the one that sends crash
 /// reports.
 const PROGRAMS: [&str; 2] = ["bin64\\exefile.exe", "bin64\\eve_crashmon.exe"];
@@ -89,11 +95,14 @@ fn ask_windows() -> Result<String, String> {
 
 /// Runs a PowerShell script and gives what it printed.
 fn run(script: &str) -> Result<String, String> {
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output();
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
 
-    let output = match output {
+    // The launcher has no console, so PowerShell would open a window of its own
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+
+    let output = match command.output() {
         Ok(output) => output,
         Err(error) => return Err(error.to_string()),
     };

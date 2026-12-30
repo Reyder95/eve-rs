@@ -2,6 +2,7 @@
 /recordings
 /config
 /.env
+/crates/launcher/gen
 
 eve-online-static-data-*
 static.db*

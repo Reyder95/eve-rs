@@ -2,11 +2,11 @@
 
 use std::env;
 use std::io::{self, Write};
-use std::path::{self, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process;
 
 use config::{ServerConfig, StartConfig};
-use launch::firewall;
+use launch::{client, firewall};
 use patch::certificates;
 use patch::files::{self, State};
 
@@ -106,7 +106,7 @@ fn run(options: &Options) -> Result<(), String> {
         None => ask_for_client()?,
     };
 
-    let client = tq_folder(&given)?;
+    let client = client::find_folder(&given)?;
     println!("Client folder: {}", client.display());
 
     match options.action {
@@ -165,26 +165,6 @@ fn ask(question: &str) -> Result<String, String> {
         Ok(_) => Ok(answer.trim().to_string()),
         Err(error) => Err(format!("couldn't read the answer: {error}")),
     }
-}
-
-/// The client's `tq` folder, given that or the folder it's in. It's made a full path, since it
-/// goes in the settings and the firewall rules.
-fn tq_folder(given: &Path) -> Result<PathBuf, String> {
-    let full = match path::absolute(given) {
-        Ok(full) => full,
-        Err(error) => return Err(format!("couldn't use {}: {error}", given.display())),
-    };
-
-    for folder in [full.join("tq"), full.clone()] {
-        if folder.join(patch::text::START_INI).is_file() {
-            return Ok(folder);
-        }
-    }
-
-    Err(format!(
-        "couldn't find a client in {}. The tq folder needs to contain start.ini",
-        full.display()
-    ))
 }
 
 fn certificates_folder(settings: &Settings) -> PathBuf {
@@ -314,7 +294,6 @@ fn undo_client(client: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     fn parsed(args: &[&str]) -> Result<Options, String> {
         let mut strings = Vec::new();
@@ -360,17 +339,5 @@ mod tests {
             let reason = parsed(&args).unwrap_err();
             assert!(reason.contains(expected), "{reason}");
         }
-    }
-
-    #[test]
-    fn either_folder_finds_the_client() {
-        let install = env::temp_dir().join("eve-rs-patcher-folders");
-        let tq = install.join("tq");
-        fs::create_dir_all(&tq).unwrap();
-        fs::write(tq.join("start.ini"), "").unwrap();
-
-        assert_eq!(tq_folder(&install), Ok(tq.clone()));
-        assert_eq!(tq_folder(&tq), Ok(tq));
-        assert!(tq_folder(&env::temp_dir().join("eve-rs-no-client")).is_err());
     }
 }

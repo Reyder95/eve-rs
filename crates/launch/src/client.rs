@@ -5,11 +5,31 @@
 
 use std::fs;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{self, Path, PathBuf};
 
 pub const START_INI: &str = "start.ini";
 
 const CRYPTO_PACK: &str = "Placebo";
+
+/// The client's `tq` folder, given that or its install folder. Always a full path, since it goes
+/// in the settings and the firewall rules.
+pub fn find_folder(given: &Path) -> Result<PathBuf, String> {
+    let full = match path::absolute(given) {
+        Ok(full) => full,
+        Err(error) => return Err(format!("couldn't use {}: {error}", given.display())),
+    };
+
+    for folder in [full.join("tq"), full.clone()] {
+        if folder.join(START_INI).is_file() {
+            return Ok(folder);
+        }
+    }
+
+    Err(format!(
+        "couldn't find a client in {}. The tq folder needs to contain start.ini",
+        full.display()
+    ))
+}
 
 /// Checks the client in `client_folder` connects to `server_address`. Says what's wrong if it
 /// doesn't, in words a person can act on.
@@ -106,6 +126,18 @@ mod tests {
     // Part of the start.ini of a client set up for this server
     const SET_UP: &str = "[main]\nversion = 24.02\ncryptoPack = Placebo\n\
                           server = 127.0.0.1\nport=26000\n";
+
+    #[test]
+    fn either_folder_finds_the_client() {
+        let install = std::env::temp_dir().join("eve-rs-launch-folders");
+        let tq = install.join("tq");
+        fs::create_dir_all(&tq).unwrap();
+        fs::write(tq.join(START_INI), "").unwrap();
+
+        assert_eq!(find_folder(&install), Ok(tq.clone()));
+        assert_eq!(find_folder(&tq), Ok(tq));
+        assert!(find_folder(&std::env::temp_dir().join("eve-rs-no-client")).is_err());
+    }
 
     #[test]
     fn a_client_set_up_for_this_server_passes() {

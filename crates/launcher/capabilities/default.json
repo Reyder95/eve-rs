@@ -1,0 +1,10 @@
+{
+  "identifier": "default",
+  "description": "What the launcher's page can do with its window",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-close"
+  ]
+}

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>eve-rs</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="background.js" defer></script>
+  <script src="main.js" defer></script>
+</head>
+<body>
+  <div class="nebula"></div>
+  <canvas id="stars"></canvas>
+  <div class="planet"></div>
+  <div class="shade"></div>
+
+  <header data-tauri-drag-region>
+    <button id="minimize" aria-label="Minimize">
+      <svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
+    </button>
+    <button id="close" aria-label="Close">
+      <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7m0-7l-7 7"/></svg>
+    </button>
+  </header>
+
+  <nav>
+    <button data-tab="home" class="active" aria-label="Home" title="Home">
+      <svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>
+    </button>
+    <button data-tab="characters" aria-label="Characters" title="Characters">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/></svg>
+    </button>
+    <button data-tab="settings" class="last" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
+    </button>
+  </nav>
+
+  <main>
+    <section id="home" class="active">
+      <div class="title">
+        <h1>EVE-RS</h1>
+      </div>
+
+      <div class="play">
+        <ul class="statuses">
+          <li><span class="dot"></span>Server <b>Not checked</b></li>
+          <li><span class="dot" id="client-dot"></span>Client <b id="client-state">Checking...</b></li>
+        </ul>
+
+        <div class="buttons">
+          <button id="server-button" class="secondary" disabled>Start Server</button>
+          <button id="game-button" class="primary" disabled>Start Game</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="characters">
+      <h2>Characters</h2>
+      <p class="empty">No characters</p>
+    </section>
+
+    <section id="settings">
+      <h2>Settings</h2>
+
+      <div class="card">
+        <h3>Client folder</h3>
+
+        <div class="folder">
+          <span id="client-folder">Not selected</span>
+          <button id="browse" class="secondary">Browse</button>
+        </div>
+
+        <p id="client-message"></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

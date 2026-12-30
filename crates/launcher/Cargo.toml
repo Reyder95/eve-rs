@@ -1,0 +1,18 @@
+[package]
+name = "launcher"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+config = { path = "../config" }
+launch = { path = "../launch" }
+patch = { path = "../patch" }
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+tauri = "2.13.1"
+
+[build-dependencies]
+tauri-build = "2.8.1"
+
+[lints]
+workspace = true
