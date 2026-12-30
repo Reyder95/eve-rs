@@ -363,6 +363,66 @@ h3 {
   color: #8c98ab;
 }
 
+/* Green to start the server, red to stop it */
+
+#server-button {
+  border-color: rgba(95, 227, 161, 0.35);
+  opacity: 0.8;
+  background: #1c6b47;
+}
+
+#server-button:hover:enabled {
+  opacity: 0.8;
+  background: #238357;
+}
+
+#server-button.stop {
+  opacity: 0.8;
+  border-color: rgba(255, 122, 122, 0.35);
+  background: #7d2a33;
+}
+
+#server-button.stop:hover:enabled {
+  opacity: 0.8;
+  background: #98343f;
+}
+
+#server-button:disabled {
+  opacity: 0.45;
+}
+
+/* A circle in place of the text until the first status arrives */
+
+#server-button.loading {
+  border-color: var(--line);
+  background: var(--glass);
+  opacity: 1;
+}
+
+.buttons .loading:disabled {
+  position: relative;
+  color: transparent;
+}
+
+.loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 24px;
+  height: 24px;
+  margin: auto;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top-color: var(--text);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .card {
   max-width: 760px;
   padding: 24px;
@@ -431,9 +491,9 @@ h3 {
 }
 
 dialog {
-  width: 420px;
+  width: 600px;
   margin: auto;
-  padding: 24px;
+  padding: 32px;
   border: 1px solid var(--line);
   border-radius: var(--corner);
   background: #111a2c;
@@ -452,17 +512,12 @@ dialog p {
   display: none !important;
 }
 
-#client-dialog {
-  width: 600px;
-  padding: 32px;
-}
-
-#client-dialog h3 {
+dialog h3 {
   margin-bottom: 20px;
   font-size: 22px;
 }
 
-#client-dialog .primary {
+dialog .primary {
   width: auto;
   padding: 8px 28px;
   font-size: 15px;

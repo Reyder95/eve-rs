@@ -15,6 +15,8 @@ const serverStateText = document.getElementById("server-state");
 const serverMessage = document.getElementById("server-message");
 const serverLog = document.getElementById("server-log");
 const closeDialog = document.getElementById("close-dialog");
+const closeText = document.getElementById("close-text");
+const closeConfirm = document.getElementById("close-confirm");
 const restoreButton = document.getElementById("restore");
 const clientDialog = document.getElementById("client-dialog");
 const clientDialogTitle = document.getElementById("client-dialog-title");
@@ -89,6 +91,12 @@ const CLIENT_ACTIONS = {
 // The last state from client.rs, which decides what the game button does
 let lastClientState = null;
 
+// Set while the game is starting or a client folder is being chosen
+let gameButtonBusy = false;
+
+// Null until the first status arrives
+let serverRunning = null;
+
 let clientAction = null;
 
 // Set while the client is being patched or restored
@@ -120,18 +128,36 @@ function showClient(status) {
   clientFolder.textContent = status.folder || "Not selected";
   clientMessage.textContent = status.message;
 
-  gameButton.textContent = shown.button;
-
-  // Starting the game isn't connected yet
-  gameButton.disabled = status.state === "patched";
   restoreButton.disabled = status.state !== "patched" && status.state !== "patchedElsewhere";
   lastClientState = status.state;
+  updateGameButton();
+}
+
+function updateGameButton() {
+  if (gameButtonBusy || lastClientState === null || serverRunning === null) {
+    return;
+  }
+
+  gameButton.classList.remove("loading");
+
+  const needsServer = lastClientState === "patched" && !serverRunning;
+
+  gameButton.textContent = needsServer
+    ? "Waiting For Server..."
+    : CLIENT_STATES[lastClientState].button;
+
+  gameButton.disabled = needsServer;
 }
 
 function showError(error) {
   clientDot.className = "dot bad";
   clientState.textContent = "Error";
   clientMessage.textContent = error;
+
+  if (lastClientState === null) {
+    gameButton.classList.remove("loading");
+    gameButton.textContent = "Start Game";
+  }
 }
 
 async function loadClient() {
@@ -143,6 +169,7 @@ async function loadClient() {
 }
 
 async function chooseClient() {
+  gameButtonBusy = true;
   browseButton.disabled = true;
   gameButton.disabled = true;
 
@@ -162,14 +189,56 @@ async function chooseClient() {
   }
 
   browseButton.disabled = false;
+  gameButtonBusy = false;
+  updateGameButton();
 }
 
 function pressGameButton() {
-  if (lastClientState === "notPatched" || lastClientState === "patchedElsewhere") {
+  if (lastClientState === "patched") {
+    startGame();
+  } else if (lastClientState === "notPatched" || lastClientState === "patchedElsewhere") {
     openClientDialog(CLIENT_ACTIONS.patch);
   } else {
     chooseClient();
   }
+}
+
+async function startGame() {
+  gameButtonBusy = true;
+  browseButton.disabled = true;
+  restoreButton.disabled = true;
+  gameButton.disabled = true;
+  gameButton.textContent = "Starting...";
+
+  try {
+    await invoke("start_game");
+  } catch (error) {
+    showGameError(error);
+  }
+
+  // The client may have changed since the last check, which would be why it didn't start
+  await loadClient();
+  browseButton.disabled = false;
+  gameButtonBusy = false;
+  updateGameButton();
+}
+
+function showGameError(error) {
+  clientDialogTitle.textContent = "Couldn't Start the Game";
+  clientDetails.hidden = true;
+  clientProgress.hidden = false;
+  clientProgress.className = "failed";
+  clientBar.style.width = "100%";
+  clientStep.textContent = capitalized(error);
+  clientNotes.replaceChildren();
+  clientDialogConfirm.hidden = true;
+  clientDialogClose.textContent = "Close";
+  clientDialog.showModal();
+}
+
+// Error reasons start in lowercase, since they often come after something else
+function capitalized(text) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function openClientDialog(action) {
@@ -193,9 +262,12 @@ async function runClientAction() {
   clientDialogClose.hidden = true;
   clientDialogConfirm.hidden = true;
   clientDialogTitle.textContent = clientAction.running;
+  
   clientDetails.hidden = true;
+  
   clientProgress.hidden = false;
   clientProgress.className = "running";
+  
   clientBar.style.width = "0";
   clientStep.replaceChildren();
   clientNotes.replaceChildren();
@@ -222,7 +294,7 @@ async function runClientAction() {
   } else {
     clientProgress.className = "failed";
     clientDialogTitle.textContent = clientAction.failed;
-    clientStep.textContent = failure.charAt(0).toUpperCase() + failure.slice(1);
+    clientStep.textContent = capitalized(failure);
     clientDialogConfirm.textContent = "Try Again";
     clientDialogConfirm.hidden = false;
   }
@@ -230,6 +302,7 @@ async function runClientAction() {
   clientDialogClose.textContent = "Close";
   clientDialogClose.hidden = false;
   clientDialogClose.focus();
+  
   clientBusy = false;
 }
 
@@ -277,14 +350,27 @@ function showServer(status) {
     : shown.message;
 
   serverButton.textContent = active ? "Stop Server" : "Start Server";
+  serverButton.classList.toggle("stop", active);
+  serverButton.classList.remove("loading");
   serverButton.title = startedElsewhere ? "The server was started outside the launcher" : "";
   serverButton.disabled = startedElsewhere;
+
+  serverRunning = status.state === "running";
+  
+  updateGameButton();
 }
 
 function showServerError(error) {
   serverDot.className = "dot bad";
   serverStateText.textContent = "Error";
   serverMessage.textContent = error;
+
+  if (serverRunning === null) {
+    serverButton.classList.remove("loading");
+    serverButton.textContent = "Start Server";
+    serverRunning = false;
+    updateGameButton();
+  }
 }
 
 async function watchServer() {
@@ -350,35 +436,52 @@ for (const button of document.querySelectorAll("nav button")) {
 
 // Every way of closing the window comes through here, including Alt+F4
 launcherWindow.onCloseRequested((event) => {
-  // Closing now could leave the client half patched
-  if (clientBusy) {
-    event.preventDefault();
+  event.preventDefault();
+
+  // Closing while patching could leave the client half patched
+  if (clientBusy || closeDialog.open) {
     return;
   }
 
-  if (serverStartedHere) {
-    event.preventDefault();
+  closeText.textContent = serverStartedHere
+    ? "The server is running. Closing the launcher stops it and disconnects all players."
+    : "Minimizing keeps the launcher available in the system tray.";
 
-    if (!closeDialog.open) {
-      closeDialog.returnValue = "";
-      closeDialog.showModal();
-    }
-  }
+  closeConfirm.textContent = serverStartedHere ? "Stop Server and Close" : "Close";
+  
+  closeDialog.returnValue = "";
+  closeDialog.showModal();
 });
 
-closeDialog.addEventListener("close", () => {
+closeDialog.addEventListener("close", async () => {
   if (closeDialog.returnValue === "close") {
     launcherWindow.destroy();
+  }
+
+  if (closeDialog.returnValue === "tray") {
+    try {
+      await invoke("hide_to_tray");
+    } catch (error) {
+      // The taskbar still works if the tray doesn't
+      addLogLine(error);
+      launcherWindow.minimize();
+    }
   }
 });
 
 document.getElementById("minimize").addEventListener("click", () => launcherWindow.minimize());
 document.getElementById("close").addEventListener("click", () => launcherWindow.close());
+
 browseButton.addEventListener("click", chooseClient);
+
 gameButton.addEventListener("click", pressGameButton);
+
 restoreButton.addEventListener("click", () => openClientDialog(CLIENT_ACTIONS.restore));
+
 clientDialogConfirm.addEventListener("click", runClientAction);
+
 serverButton.addEventListener("click", startOrStopServer);
+
 listen("server-log", (event) => addLogLine(event.payload));
 listen("client-step", (event) => queueStep(event.payload));
 

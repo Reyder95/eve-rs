@@ -139,6 +139,11 @@ impl Server {
         Ok(())
     }
 
+    /// Whether a server started here is running.
+    pub fn started_here(&self) -> bool {
+        self.lock().is_running()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Process> {
         match self.process.lock() {
             Ok(process) => process,

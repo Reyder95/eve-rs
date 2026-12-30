@@ -23,9 +23,9 @@ pub enum ClientState {
 
 #[derive(Debug, Serialize)]
 pub struct ClientStatus {
-    folder: PathBuf,
-    state: ClientState,
-    message: String,
+    pub folder: PathBuf,
+    pub state: ClientState,
+    pub message: String,
 }
 
 pub fn status() -> Result<ClientStatus, String> {

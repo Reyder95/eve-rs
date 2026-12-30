@@ -4,7 +4,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod client;
+mod game;
 mod server;
+mod tray;
 
 use serde::Serialize;
 use tauri::async_runtime;
@@ -26,7 +28,14 @@ struct ClientStep<'a> {
 }
 
 fn main() {
+    // Opening the launcher again shows this one, and the second one closes. It has to be the first
+    // plugin, so the second one closes before it does anything else
+    let one_launcher = tauri_plugin_single_instance::init(|app, _args, _folder| {
+        tray::show_window(app);
+    });
+
     let result = tauri::Builder::default()
+        .plugin(one_launcher)
         .manage(Server::default())
         .invoke_handler(tauri::generate_handler![
             client_status,
@@ -35,7 +44,9 @@ fn main() {
             restore_client,
             server_status,
             start_server,
-            stop_server
+            stop_server,
+            start_game,
+            hide_to_tray
         ])
         .build(tauri::generate_context!());
 
@@ -194,5 +205,29 @@ async fn stop_server(app: AppHandle) -> Result<(), String> {
     match async_runtime::spawn_blocking(move || app.state::<Server>().stop()).await {
         Ok(result) => result,
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Starts the game, then minimizes the launcher once the game's window opens.
+#[tauri::command]
+async fn start_game(window: WebviewWindow) -> Result<(), String> {
+    match async_runtime::spawn_blocking(game::launch).await {
+        Ok(result) => result?,
+        Err(error) => return Err(error.to_string()),
+    }
+
+    // Minimizing a window that's hidden in the tray would put it back on the taskbar
+    if let Ok(true) = window.is_visible() {
+        let _ = window.minimize();
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    match tray::hide_window(&app) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(format!("couldn't minimize to the system tray: {error}")),
     }
 }

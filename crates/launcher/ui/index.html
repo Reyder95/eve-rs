@@ -50,8 +50,8 @@
         </ul>
 
         <div class="buttons">
-          <button id="server-button" class="secondary" disabled>Start Server</button>
-          <button id="game-button" class="primary" disabled>Start Game</button>
+          <button id="server-button" class="secondary loading" disabled>Checking...</button>
+          <button id="game-button" class="primary loading" disabled>Checking...</button>
         </div>
       </div>
     </section>
@@ -115,12 +115,13 @@
   </dialog>
 
   <dialog id="close-dialog">
-    <h3>Close the launcher?</h3>
-    <p>The server is running. Closing the launcher stops it and disconnects all players.</p>
+    <h3>Close Launcher</h3>
+    <p id="close-text"></p>
 
     <form method="dialog">
       <button class="secondary" value="cancel" autofocus>Cancel</button>
-      <button class="secondary" value="close">Stop and close</button>
+      <button id="close-confirm" class="secondary" value="close"></button>
+      <button class="secondary" value="tray">Minimize to Tray</button>
     </form>
   </dialog>
 </body>
