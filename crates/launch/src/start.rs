@@ -16,7 +16,7 @@ const PROGRAM: &str = "bin64\\exefile.exe";
 const TRUST_LIST: &str = "cacert.pem";
 
 #[cfg(windows)]
-pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Addresses on the client's own computer, which it reaches without the proxy. The feature
 /// flags are on `https://localhost`.

@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 config = { path = "../config" }
+launch = { path = "../launch" }
 rcgen = "0.14"
 sha2 = "0.10"
 

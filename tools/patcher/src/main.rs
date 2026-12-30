@@ -5,10 +5,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 
-use config::{ServerConfig, StartConfig};
 use launch::{client, firewall};
 use patch::certificates;
 use patch::files::{self, State};
+use patch::setup::{self, Settings};
 
 const USAGE: &str = "Usage: patcher [client folder] [--check | --undo] [--yes]
 Patches a clean client of build 3724492 for this server. The client folder can be the install
@@ -29,13 +29,6 @@ struct Options {
     client: Option<PathBuf>,
     action: Action,
     yes: bool,
-}
-
-/// The settings the tool reads, and changes once a client is set up.
-struct Settings {
-    folder: PathBuf,
-    start: StartConfig,
-    server: ServerConfig,
 }
 
 fn main() {
@@ -117,26 +110,14 @@ fn run(options: &Options) -> Result<(), String> {
 }
 
 fn load_settings() -> Result<Settings, String> {
-    let folder = match config::beside_exe(config::CONFIG_FOLDER) {
-        Ok(folder) => folder,
-        Err(error) => return Err(format!("couldn't find the config folder: {error}")),
-    };
+    match config::beside_exe(config::CONFIG_FOLDER) {
+        Ok(folder) => setup::load_settings(folder),
+        Err(error) => Err(format!("couldn't find the config folder: {error}")),
+    }
+}
 
-    let start = match config::load(&config::start_file(&folder)) {
-        Ok(start) => start,
-        Err(error) => return Err(error.to_string()),
-    };
-
-    let server = match config::load(&config::server_file(&folder)) {
-        Ok(server) => server,
-        Err(error) => return Err(error.to_string()),
-    };
-
-    Ok(Settings {
-        folder,
-        start,
-        server,
-    })
+fn print_step(_percent: u8, step: &str) {
+    println!("{step}");
 }
 
 fn ask_for_client() -> Result<PathBuf, String> {
@@ -167,13 +148,8 @@ fn ask(question: &str) -> Result<String, String> {
     }
 }
 
-fn certificates_folder(settings: &Settings) -> PathBuf {
-    // Never the folder in certificatesFolder, which may belong to something else
-    ServerConfig::default().certificates_in(&settings.folder)
-}
-
 fn check_client(client: &Path, settings: &Settings) -> Result<(), String> {
-    let authority = certificates::authority_in(&certificates_folder(settings))?;
+    let authority = certificates::authority_in(&setup::certificates_folder(&settings.folder))?;
     let server = settings.start.server_address;
 
     for file in files::all() {
@@ -196,99 +172,54 @@ fn check_client(client: &Path, settings: &Settings) -> Result<(), String> {
 }
 
 fn patch_client(client: &Path, settings: Settings, yes: bool) -> Result<(), String> {
-    for file in files::all() {
-        let state = files::state(client, file, settings.start.server_address, None)?;
-
-        if state == State::Unknown {
-            return Err(format!(
-                "{} doesn't match a clean client of build 3724492, and no clean original was \
-                 found. No files were changed",
-                file.path
-            ));
-        }
-    }
+    // Before asking, so nobody confirms a client that can't be patched
+    setup::check_files(client, &settings)?;
 
     if !yes && !confirmed()? {
         return Err("no files were changed".to_string());
     }
 
-    // Before the files, so a client set up for this server is never without them
-    println!("Checking Windows Firewall. Adding rules requires administrator permission");
-    firewall::block(client)?;
-    println!("  External connections blocked for this client");
-
-    let certificates_folder = certificates_folder(&settings);
-    let authority = certificates::find_or_make(&certificates_folder)?;
-    println!("Certificates folder: {}", certificates_folder.display());
-
-    let changes = files::changes(client, settings.start.server_address, &authority)?;
-    files::apply(client, &changes)?;
-    println!(
-        "Patched {} files. The originals are saved as .original",
-        changes.len()
-    );
-
-    save_settings(client, settings)?;
+    let patched = setup::patch(client, settings, &print_step)?;
 
     println!();
-    println!("Client patched. Restart the server if it's running, then run Start.bat");
-    Ok(())
-}
+    println!("Client patched. The original files are saved as .original");
 
-fn confirmed() -> Result<bool, String> {
-    println!();
-    println!("This patches six client files to connect to your server, and adds two Windows");
-    println!("Firewall rules that block the client's external connections.");
-    println!("Do not patch the client you use for the official EVE servers.");
-    println!("To restore the client, run the patcher with --undo.");
-
-    let answer = ask("Continue? [y/N] ")?.to_lowercase();
-    println!();
-    Ok(answer == "y" || answer == "yes")
-}
-
-/// Start.bat starts this client from now on, and the server uses the certificates it trusts.
-fn save_settings(client: &Path, settings: Settings) -> Result<(), String> {
-    let mut start = settings.start;
-    start.client_folder = client.to_path_buf();
-
-    if let Err(error) = config::store(&config::start_file(&settings.folder), &start) {
-        return Err(error.to_string());
+    if let Some(folder) = patched.previous_certificates {
+        println!("The server is set to the new certificates. The previous folder was:");
+        println!("  {}", folder.display());
+        println!("Clients patched with those certificates need certificatesFolder set to it");
     }
 
-    println!("Start.bat is set to this client");
-
-    let mut server = settings.server;
-
-    if server.certificates_folder.as_os_str().is_empty() {
-        return Ok(());
-    }
-
-    let old = server.certificates_folder;
-    server.certificates_folder = PathBuf::new();
-
-    if let Err(error) = config::store(&config::server_file(&settings.folder), &server) {
-        return Err(error.to_string());
-    }
-
-    println!("The server is set to the new certificates. The previous certificates folder was:");
-    println!("  {}", old.display());
-    println!("Clients patched with the previous certificates need certificatesFolder set to it");
+    println!("Restart the server if it's running, then run Start.bat");
     Ok(())
 }
 
 fn undo_client(client: &Path) -> Result<(), String> {
-    files::undo(client, &files::all())?;
+    let rules_removed = setup::undo(client, &print_step)?;
+
+    println!();
     println!("Original client files restored");
 
-    // After the files, so a client set up for this server is never without them
-    if firewall::unblock(client)? {
+    if rules_removed {
         println!("Firewall rules removed. The client can connect to the internet");
     } else {
         println!("No firewall rules to remove");
     }
 
     Ok(())
+}
+
+fn confirmed() -> Result<bool, String> {
+    println!();
+    println!("Files:    Six client files are changed. The originals are saved as .original");
+    println!("Firewall: Two Windows Firewall rules block the client's external connections");
+    println!("Undo:     Run the patcher with --undo to restore the client");
+    println!();
+    println!("A patched client can't connect to the official EVE servers. Use a separate copy.");
+
+    let answer = ask("Continue? [y/N] ")?.to_lowercase();
+    println!();
+    Ok(answer == "y" || answer == "yes")
 }
 
 #[cfg(test)]

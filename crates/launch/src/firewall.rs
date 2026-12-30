@@ -114,13 +114,14 @@ fn run(script: &str) -> Result<String, String> {
     }
 }
 
-/// A script that runs `script` in a second PowerShell, which Windows asks permission for.
+/// A script that runs `script` in a second PowerShell, which Windows asks permission for. Its
+/// window is hidden, so only Windows' question is shown.
 fn as_administrator(script: &str) -> String {
     let script = quoted(&format!("$ErrorActionPreference = 'Stop'; {script}"));
 
     format!(
         "$ErrorActionPreference = 'Stop'; \
-         $second = Start-Process powershell -Verb RunAs -Wait -PassThru \
+         $second = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru \
          -ArgumentList '-NoProfile', '-NonInteractive', '-Command', {script}; \
          exit $second.ExitCode"
     )

@@ -29,6 +29,9 @@
     <button data-tab="characters" aria-label="Characters" title="Characters">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/></svg>
     </button>
+    <button id="server-tab" data-tab="server" aria-label="Server" title="Server">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>
+    </button>
     <button data-tab="settings" class="last" aria-label="Settings" title="Settings">
       <svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
     </button>
@@ -42,7 +45,7 @@
 
       <div class="play">
         <ul class="statuses">
-          <li><span class="dot"></span>Server <b>Not checked</b></li>
+          <li><span class="dot" id="server-dot"></span>Server <b id="server-state">Checking...</b></li>
           <li><span class="dot" id="client-dot"></span>Client <b id="client-state">Checking...</b></li>
         </ul>
 
@@ -58,6 +61,12 @@
       <p class="empty">No characters</p>
     </section>
 
+    <section id="server">
+      <h2>Server</h2>
+      <p id="server-message"></p>
+      <div id="server-log"></div>
+    </section>
+
     <section id="settings">
       <h2>Settings</h2>
 
@@ -70,8 +79,49 @@
         </div>
 
         <p id="client-message"></p>
+        <button id="restore" class="secondary" disabled>Restore Client</button>
       </div>
     </section>
   </main>
+
+  <dialog id="client-dialog">
+    <h3 id="client-dialog-title"></h3>
+
+    <div id="client-details">
+      <dl>
+        <dt>Client</dt>
+        <dd id="client-details-folder"></dd>
+        <dt>Files</dt>
+        <dd id="client-details-files"></dd>
+        <dt>Firewall</dt>
+        <dd id="client-details-firewall"></dd>
+        <dt>Server</dt>
+        <dd id="client-details-server"></dd>
+      </dl>
+
+      <p id="client-warning"></p>
+    </div>
+
+    <div id="client-progress">
+      <div class="bar"><div id="client-bar"></div></div>
+      <p id="client-step"></p>
+      <div id="client-notes"></div>
+    </div>
+
+    <form method="dialog">
+      <button id="client-dialog-close" class="secondary" autofocus>Cancel</button>
+      <button id="client-dialog-confirm" class="primary" type="button"></button>
+    </form>
+  </dialog>
+
+  <dialog id="close-dialog">
+    <h3>Close the launcher?</h3>
+    <p>The server is running. Closing the launcher stops it and disconnects all players.</p>
+
+    <form method="dialog">
+      <button class="secondary" value="cancel" autofocus>Cancel</button>
+      <button class="secondary" value="close">Stop and close</button>
+    </form>
+  </dialog>
 </body>
 </html>

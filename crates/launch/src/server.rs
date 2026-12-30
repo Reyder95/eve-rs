@@ -16,7 +16,8 @@ const TRY_TIME: Duration = Duration::from_millis(500);
 /// The most of an answer that's read. The server's own are much shorter.
 const ANSWER_LIMIT: u64 = 1024;
 
-enum Health {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Health {
     Up,
     Starting,
     NoAnswer,
@@ -65,7 +66,8 @@ fn no_answer(proxy: SocketAddr, was_starting: bool) -> String {
     )
 }
 
-fn health(proxy: SocketAddr) -> Health {
+/// Asks once. Takes up to about a second if there's no answer.
+pub fn health(proxy: SocketAddr) -> Health {
     let mut stream = match TcpStream::connect_timeout(&proxy, TRY_TIME) {
         Ok(stream) => stream,
         Err(_) => return Health::NoAnswer,

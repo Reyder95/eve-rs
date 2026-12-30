@@ -4,20 +4,55 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod client;
+mod server;
 
-use tauri::WebviewWindow;
+use serde::Serialize;
 use tauri::async_runtime;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewWindow};
 
 use crate::client::ClientStatus;
+use crate::server::{Server, ServerState, ServerStatus};
+
+/// Sent to the page with each line the server prints.
+const SERVER_LOG_EVENT: &str = "server-log";
+
+/// Sent to the page with each step of patching or restoring the client.
+const CLIENT_STEP_EVENT: &str = "client-step";
+
+#[derive(Clone, Serialize)]
+struct ClientStep<'a> {
+    percent: u8,
+    text: &'a str,
+}
 
 fn main() {
     let result = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![client_status, choose_client])
-        .run(tauri::generate_context!());
+        .manage(Server::default())
+        .invoke_handler(tauri::generate_handler![
+            client_status,
+            choose_client,
+            patch_client,
+            restore_client,
+            server_status,
+            start_server,
+            stop_server
+        ])
+        .build(tauri::generate_context!());
 
-    if let Err(error) = result {
-        println!("Couldn't start the launcher: {error}");
-    }
+    let app = match result {
+        Ok(app) => app,
+        Err(error) => {
+            println!("Couldn't start the launcher: {error}");
+            return;
+        }
+    };
+
+    app.run(|app, event| {
+        // The server's output goes to the launcher, so it can't run without it
+        if let RunEvent::Exit = event {
+            let _ = app.state::<Server>().stop();
+        }
+    });
 }
 
 #[tauri::command]
@@ -44,6 +79,120 @@ async fn choose_client(window: WebviewWindow) -> Result<Option<ClientStatus>, St
     match async_runtime::spawn_blocking(move || client::choose(&folder)).await {
         Ok(Ok(status)) => Ok(Some(status)),
         Ok(Err(reason)) => Err(reason),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Gives notes to show once the client is patched.
+#[tauri::command]
+async fn patch_client(app: AppHandle) -> Result<Vec<String>, String> {
+    match async_runtime::spawn_blocking(move || patch(&app)).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn patch(app: &AppHandle) -> Result<Vec<String>, String> {
+    let patched = client::patch(&|percent, text| show_step(app, percent, text))?;
+    let mut notes = Vec::new();
+
+    if let Some(folder) = patched.previous_certificates {
+        notes.push(format!(
+            "The server is set to the new certificates. The previous certificates folder was {}. \
+             Clients patched with the previous certificates need certificatesFolder set to it",
+            folder.display()
+        ));
+    }
+
+    if !patched.certificates_changed {
+        return Ok(notes);
+    }
+
+    // The client is patched either way, so a server that can't restart is only a note
+    match restart_server(app) {
+        Ok(Some(note)) => notes.push(note),
+        Ok(None) => {}
+        Err(reason) => notes.push(format!("The server didn't restart: {reason}")),
+    }
+
+    Ok(notes)
+}
+
+/// Restarts the server if it was started here. Gives a note if it's running but wasn't.
+fn restart_server(app: &AppHandle) -> Result<Option<String>, String> {
+    let server = app.state::<Server>();
+    let status = server.status()?;
+
+    if status.started_here {
+        show_step(app, 90, "Restarting the server");
+        server.stop()?;
+        start(app)?;
+        return Ok(None);
+    }
+
+    match status.state {
+        ServerState::Running | ServerState::Starting => {
+            let note = "Restart the server to use the new certificates".to_string();
+            Ok(Some(note))
+        }
+        ServerState::Off | ServerState::Failed => Ok(None),
+    }
+}
+
+/// Gives notes to show once the client is restored.
+#[tauri::command]
+async fn restore_client(app: AppHandle) -> Result<Vec<String>, String> {
+    let restore = move || client::restore(&|percent, text| show_step(&app, percent, text));
+
+    match async_runtime::spawn_blocking(restore).await {
+        Ok(Ok(true)) => Ok(Vec::new()),
+        Ok(Ok(false)) => Ok(vec!["No firewall rules to remove".to_string()]),
+        Ok(Err(reason)) => Err(reason),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn show_step(app: &AppHandle, percent: u8, text: &str) {
+    let _ = app.emit(CLIENT_STEP_EVENT, ClientStep { percent, text });
+}
+
+#[tauri::command]
+async fn server_status(app: AppHandle) -> Result<ServerStatus, String> {
+    match async_runtime::spawn_blocking(move || app.state::<Server>().status()).await {
+        Ok(status) => status,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn start_server(app: AppHandle) -> Result<(), String> {
+    match async_runtime::spawn_blocking(move || start(&app)).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn start(app: &AppHandle) -> Result<(), String> {
+    let server = app.state::<Server>();
+
+    match server.status()?.state {
+        ServerState::Running | ServerState::Starting => {
+            return Err("the server is already running".to_string());
+        }
+        ServerState::Off | ServerState::Failed => {}
+    }
+
+    let page = app.clone();
+
+    server.start(server::command()?, move |line| {
+        let _ = page.emit(SERVER_LOG_EVENT, line);
+    })
+}
+
+#[tauri::command]
+async fn stop_server(app: AppHandle) -> Result<(), String> {
+    match async_runtime::spawn_blocking(move || app.state::<Server>().stop()).await {
+        Ok(result) => result,
         Err(error) => Err(error.to_string()),
     }
 }
