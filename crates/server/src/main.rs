@@ -9,6 +9,7 @@ mod clock;
 mod connection;
 mod database;
 mod game_data;
+mod game_masters;
 mod giving;
 mod handshake;
 mod items;
@@ -46,10 +47,12 @@ use crate::side_servers::{flags, gateway, images, proxy, tls};
 const USAGE: &str = "Usage: server [--config <folder>] [--data <folder>] [--certificates <folder>]
               [--address <ip>] [--port <number>] [--reset-password <account>]
               [--give-item <character> <item> <quantity>]
+              [--make-gm <account>] [--remove-gm <account>]
 Settings given here win over config/server.json. The config and data folders are beside the
 server unless --config or --data say otherwise. --reset-password asks for a new password and
 doesn't start the server. --give-item puts items in the character's hangar and doesn't start the
-server either. The item is a name or a type ID, and names with spaces need quotes.";
+server either. The item is a name or a type ID, and names with spaces need quotes. --make-gm lets
+an account use GM commands, --remove-gm stops it, and neither one starts the server.";
 
 #[tokio::main]
 async fn main() {
@@ -80,7 +83,10 @@ async fn main() {
     let database_file = database::file(&data_folder);
 
     // Opening the database would create it
-    let needs_database = arguments.reset_password.is_some() || arguments.give_item.is_some();
+    let needs_database = arguments.reset_password.is_some()
+        || arguments.give_item.is_some()
+        || arguments.make_gm.is_some()
+        || arguments.remove_gm.is_some();
 
     if needs_database && !database_file.exists() {
         println!("Couldn't find a database at {}", database_file.display());
@@ -141,6 +147,24 @@ async fn main() {
 
         if let Err(reason) = result {
             println!("Couldn't give the item: {reason}");
+            process::exit(1);
+        }
+
+        return;
+    }
+
+    if let Some(name) = &arguments.make_gm {
+        if let Err(reason) = game_masters::add(&database, name) {
+            println!("Couldn't make the account a GM: {reason}");
+            process::exit(1);
+        }
+
+        return;
+    }
+
+    if let Some(name) = &arguments.remove_gm {
+        if let Err(reason) = game_masters::remove(&database, name) {
+            println!("Couldn't remove the GM: {reason}");
             process::exit(1);
         }
 

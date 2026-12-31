@@ -25,6 +25,17 @@ pub fn find_balance(database: &Connection, character_id: i64) -> rusqlite::Resul
     database.query_row(query, [character_id], |row| row.get(0))
 }
 
+/// Adds to the character's balance, and returns the new one. Both are in cents. The balance stops
+/// at the largest one that can be saved.
+pub fn deposit(database: &Connection, character_id: i64, cents: i64) -> rusqlite::Result<i64> {
+    let balance = find_balance(database, character_id)?.saturating_add(cents);
+
+    let update = "UPDATE characters SET isk_cents = ?1 WHERE id = ?2";
+    database.execute(update, (balance, character_id))?;
+
+    Ok(balance)
+}
+
 /// The base price of everything the character owns, in ISK. Blueprints aren't counted.
 pub fn asset_worth(
     database: &Connection,
@@ -66,6 +77,20 @@ mod tests {
         assert_eq!(to_cents(100_000), 10_000_000);
         assert_eq!(to_cents(u64::MAX), i64::MAX);
         assert_eq!(to_isk(12_345), 123.45);
+    }
+
+    #[test]
+    fn a_deposit_adds_to_one_wallet() {
+        let database = database();
+        let bob = create_character(&database, ACCOUNT_ID, "Bob");
+        let ann = create_character(&database, ACCOUNT_ID, "Ann");
+
+        assert_eq!(deposit(&database, bob, 50).unwrap(), 10_000_050);
+        assert_eq!(find_balance(&database, bob).unwrap(), 10_000_050);
+        assert_eq!(find_balance(&database, ann).unwrap(), 10_000_000);
+
+        assert_eq!(deposit(&database, bob, i64::MAX).unwrap(), i64::MAX);
+        assert_eq!(find_balance(&database, bob).unwrap(), i64::MAX);
     }
 
     #[test]

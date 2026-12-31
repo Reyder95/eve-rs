@@ -283,6 +283,14 @@ impl Client {
 
                 Err(services::user_error(&reason))
             }
+            Answer::CommandFailed(reason) => {
+                println!(
+                    "Connection {number} called {}.{}, failed: {reason}",
+                    call.service, call.method
+                );
+
+                Err(services::command_error(&reason))
+            }
             Answer::Question(name) => {
                 println!(
                     "Connection {number} called {}.{}, asked the player: {name}",

@@ -52,7 +52,7 @@ pub fn run(database: &Connection, game_data: &StaticData, gift: &GiveItem) -> Re
 
 /// By its ID or name. Capital letters don't matter. By name, it's only the types that players can
 /// get, since others can have the same name.
-fn find_type<'a>(game_data: &'a StaticData, wanted: &str) -> Result<&'a ItemType, String> {
+pub fn find_type<'a>(game_data: &'a StaticData, wanted: &str) -> Result<&'a ItemType, String> {
     if let Ok(id) = wanted.parse::<i64>() {
         return match game_data.types.get(&id) {
             Some(item_type) => Ok(item_type),

@@ -44,6 +44,9 @@ const BOOT_REGION: &[u8] = b"ccp";
 /// A player's roles: the base roles every session has, with no GM roles on top.
 const PLAYER_ROLE: i64 = 0x6000_0000_8000_0000;
 
+/// A GM's roles on top of those: GML and WORLDMOD. The client shows its GM menus with them.
+const GM_ROLES: i64 = 0x0040_0000_0000_1000;
+
 /// 30 is a normal player account. 5 is a game session.
 const USER_TYPE: i64 = 30;
 const SESSION_TYPE: i64 = 5;
@@ -78,6 +81,17 @@ pub struct Session {
     pub session_id: i64,
     /// The client's IP address, as text.
     pub address: String,
+    pub gm: bool,
+}
+
+impl Session {
+    fn role(&self) -> i64 {
+        if self.gm {
+            PLAYER_ROLE | GM_ROLES
+        } else {
+            PLAYER_ROLE
+        }
+    }
 }
 
 /// What the connection should do after a message.
@@ -410,7 +424,7 @@ fn acknowledgement(session: &Session, language: &str) -> PyValue {
         (key("userid"), PyValue::PyInteger(session.user_id)),
         (key("maxSessionTime"), PyValue::PyNone),
         (key("userType"), PyValue::PyInteger(USER_TYPE)),
-        (key("role"), PyValue::PyInteger(PLAYER_ROLE)),
+        (key("role"), PyValue::PyInteger(session.role())),
         (key("address"), bytes(session.address.as_bytes())),
         (key("inDetention"), PyValue::PyNone),
     ]);
@@ -431,7 +445,7 @@ fn session_start(session: &Session, language: &str) -> PyValue {
     let state = PyValue::PyDict(vec![
         (key("userid"), PyValue::PyInteger(session.user_id)),
         (key("userType"), PyValue::PyInteger(USER_TYPE)),
-        (key("role"), PyValue::PyInteger(PLAYER_ROLE)),
+        (key("role"), PyValue::PyInteger(session.role())),
         (key("address"), bytes(session.address.as_bytes())),
         (key("languageID"), bytes(language.as_bytes())),
         (key("countryCode"), bytes(COUNTRY_CODE)),
@@ -775,7 +789,26 @@ mod tests {
             client_id: 20000065450,
             session_id: 26971395421240,
             address: "172.19.0.1".to_string(),
+            gm: false,
         }
+    }
+
+    #[test]
+    fn only_gms_get_the_gm_roles() {
+        let player = recorded_session();
+
+        let gm = Session {
+            gm: true,
+            ..recorded_session()
+        };
+
+        let role = format!("b\"role\": {}", PLAYER_ROLE | GM_ROLES);
+
+        assert_eq!(gm.role() - player.role(), GM_ROLES);
+        assert!(acknowledgement(&gm, "EN").to_string().contains(&role));
+        assert!(session_start(&gm, "EN").to_string().contains(&role));
+        assert!(!acknowledgement(&player, "EN").to_string().contains(&role));
+        assert!(!session_start(&player, "EN").to_string().contains(&role));
     }
 
     fn function_result() -> PyValue {

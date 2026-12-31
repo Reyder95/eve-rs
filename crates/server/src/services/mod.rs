@@ -23,6 +23,7 @@ mod population;
 mod raffle;
 mod ship;
 mod skill_bonuses;
+mod slash;
 mod station;
 mod subscription;
 mod tutorial;
@@ -37,7 +38,7 @@ use crate::client::Server;
 use crate::items::Change;
 use crate::packet::Call;
 
-pub use crate::services::values::{no_space_error, question, user_error};
+pub use crate::services::values::{command_error, no_space_error, question, user_error};
 
 #[derive(Debug, PartialEq)]
 pub enum Answer {
@@ -79,6 +80,8 @@ pub enum Answer {
     },
     /// The player can't do this. The client shows them the text.
     Refused(String),
+    /// A GM command didn't work. The client shows the text where the command was typed.
+    CommandFailed(String),
     /// The player has to agree to this first. This is the client's name for the question. The
     /// client sends the call again if the answer is yes.
     Question(&'static str),
@@ -103,6 +106,7 @@ pub struct Caller {
     pub created: i64,
     /// Omega, or Alpha with its limits.
     pub omega: bool,
+    pub gm: bool,
     /// The character that's in the game, once the player has picked one.
     pub character: Option<Character>,
 }
@@ -175,6 +179,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "LPSvc" => wallet::call(call, caller, server),
         "rewardMgr" => wallet::call(call, caller, server),
         "marketProxy" => wallet::call(call, caller, server),
+        "slash" => slash::call(call, caller, server),
         _ => Answer::Unhandled,
     }
 }
@@ -419,6 +424,7 @@ pub mod tests {
             account_name: "Scarlet".to_string(),
             created: 134_400_000_000_000_000,
             omega: true,
+            gm: false,
             character: None,
         }
     }

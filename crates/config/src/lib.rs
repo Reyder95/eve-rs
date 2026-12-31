@@ -318,6 +318,10 @@ pub struct Arguments {
     pub reset_password: Option<String>,
     /// Items to give a character, instead of starting the server.
     pub give_item: Option<GiveItem>,
+    /// The account to make a GM, instead of starting the server.
+    pub make_gm: Option<String>,
+    /// The account that stops being a GM, instead of starting the server.
+    pub remove_gm: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -391,6 +395,14 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
             "--reset-password" => {
                 let value = value_after(args, index)?;
                 arguments.reset_password = Some(value.to_string());
+            }
+            "--make-gm" => {
+                let value = value_after(args, index)?;
+                arguments.make_gm = Some(value.to_string());
+            }
+            "--remove-gm" => {
+                let value = value_after(args, index)?;
+                arguments.remove_gm = Some(value.to_string());
             }
             "--give-item" => {
                 let gift = read_give_item(args, index)?;
@@ -681,6 +693,10 @@ mod tests {
             "1",
             "--reset-password",
             "Scarlet",
+            "--make-gm",
+            "Crimson",
+            "--remove-gm",
+            "Ruby",
         ]);
 
         let arguments = parse_arguments(&args).unwrap();
@@ -699,6 +715,8 @@ mod tests {
                     item: "Long Rope".to_string(),
                     quantity: 40,
                 }),
+                make_gm: Some("Crimson".to_string()),
+                remove_gm: Some("Ruby".to_string()),
             }
         );
     }

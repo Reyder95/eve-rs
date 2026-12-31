@@ -113,6 +113,8 @@ pub const MIGRATIONS: &[&str] = &[
         quantity INTEGER NOT NULL CHECK (quantity > 0)
     );
     CREATE INDEX fitting_items_by_fitting ON fitting_items (fitting_id);",
+    // 13. Whether an account is a GM (1), which can use commands.
+    "ALTER TABLE accounts ADD COLUMN gm INTEGER NOT NULL DEFAULT 0 CHECK (gm IN (0, 1));",
 ];
 
 #[derive(Debug)]

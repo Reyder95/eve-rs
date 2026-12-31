@@ -10,6 +10,8 @@ use rusqlite::{Connection, Row};
 
 use crate::clock;
 
+const COLUMNS: &str = "id, name, password_hash, created_at, omega, gm";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
     pub id: i64,
@@ -19,6 +21,8 @@ pub struct Account {
     pub created_at: i64,
     /// Omega, or Alpha with its limits.
     pub omega: bool,
+    /// A GM can use commands, such as creating items.
+    pub gm: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -65,9 +69,9 @@ impl Refused {
 
 /// The account with this name, whatever its case.
 pub fn find(database: &Connection, name: &str) -> rusqlite::Result<Option<Account>> {
-    let query = "SELECT id, name, password_hash, created_at, omega FROM accounts WHERE name = ?1";
+    let query = format!("SELECT {COLUMNS} FROM accounts WHERE name = ?1");
 
-    match database.query_row(query, [name], read_account) {
+    match database.query_row(&query, [name], read_account) {
         Ok(account) => Ok(Some(account)),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(error) => Err(error),
@@ -75,9 +79,9 @@ pub fn find(database: &Connection, name: &str) -> rusqlite::Result<Option<Accoun
 }
 
 pub fn find_by_id(database: &Connection, id: i64) -> rusqlite::Result<Option<Account>> {
-    let query = "SELECT id, name, password_hash, created_at, omega FROM accounts WHERE id = ?1";
+    let query = format!("SELECT {COLUMNS} FROM accounts WHERE id = ?1");
 
-    match database.query_row(query, [id], read_account) {
+    match database.query_row(&query, [id], read_account) {
         Ok(account) => Ok(Some(account)),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(error) => Err(error),
@@ -103,7 +107,13 @@ pub fn create(
         password_hash: password_hash.to_vec(),
         created_at,
         omega,
+        gm: false,
     })
+}
+
+pub fn set_gm(database: &Connection, id: i64, gm: bool) -> rusqlite::Result<()> {
+    database.execute("UPDATE accounts SET gm = ?1 WHERE id = ?2", (gm, id))?;
+    Ok(())
 }
 
 /// Finds the account and checks its password, or makes a new account, as the config says.
@@ -153,6 +163,7 @@ fn read_account(row: &Row) -> rusqlite::Result<Account> {
     let password_hash = row.get(2)?;
     let created_at = row.get(3)?;
     let omega = row.get(4)?;
+    let gm = row.get(5)?;
 
     Ok(Account {
         id,
@@ -160,6 +171,7 @@ fn read_account(row: &Row) -> rusqlite::Result<Account> {
         password_hash,
         created_at,
         omega,
+        gm,
     })
 }
 

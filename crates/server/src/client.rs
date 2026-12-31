@@ -190,6 +190,7 @@ async fn run_handshake(
                         client_id: (number as i64 + 1) * CLIENT_ID_STEP + handshake::NODE_ID,
                         session_id: server.first_session_id + number as i64,
                         address: peer.ip().to_string(),
+                        gm: account.gm,
                     };
 
                     let caller = Caller {
@@ -197,6 +198,7 @@ async fn run_handshake(
                         account_name: account.name,
                         created: clock::from_unix_seconds(account.created_at),
                         omega: account.omega,
+                        gm: account.gm,
                         character: None,
                     };
 

@@ -191,6 +191,11 @@ pub fn user_error(info: &str) -> PyValue {
     client_error("CustomInfo", vec![(text("info"), text(info))])
 }
 
+/// The client's error for a GM command that didn't work.
+pub fn command_error(reason: &str) -> PyValue {
+    client_error("SlashError", vec![(text("reason"), text(reason))])
+}
+
 /// One of the client's own errors that it shows as a yes/no question, by the client's name for it.
 pub fn question(name: &str) -> PyValue {
     client_error(name, Vec::new())

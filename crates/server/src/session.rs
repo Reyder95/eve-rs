@@ -111,6 +111,7 @@ pub mod tests {
             client_id: 20000065450,
             session_id: 26971395421240,
             address: "127.0.0.1".to_string(),
+            gm: false,
         }
     }
 
