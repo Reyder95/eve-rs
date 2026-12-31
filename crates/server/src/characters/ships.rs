@@ -1,4 +1,4 @@
-//! The ship each character starts with.
+//! The ship each character is in, starting with the one they get when they're made.
 
 use rusqlite::Connection;
 use static_data::StaticData;
@@ -21,6 +21,11 @@ pub fn give(
         items::HANGAR_FLAG,
     )?;
 
+    board(database, character_id, ship_id)
+}
+
+/// Puts the character in a ship they already have.
+pub fn board(database: &Connection, character_id: i64, ship_id: i64) -> rusqlite::Result<()> {
     let update = "UPDATE characters SET ship_id = ?1 WHERE id = ?2";
     database.execute(update, (ship_id, character_id))?;
 

@@ -35,15 +35,27 @@ fn trash(
 
         let item = find_item(&transaction, character, *id)?;
 
-        for content in items::in_location(&transaction, item.id, character.id)? {
-            changes.push(items::remove(&transaction, &content)?);
-        }
-
+        remove_contents(&transaction, character, item.id, &mut changes)?;
         changes.push(items::remove(&transaction, &item)?);
     }
 
     transaction.commit()?;
     Ok(changes)
+}
+
+/// Destroys everything inside an item, along with what's inside those.
+pub fn remove_contents(
+    database: &Connection,
+    character: &Character,
+    item_id: i64,
+    changes: &mut Vec<Change>,
+) -> rusqlite::Result<()> {
+    for content in items::in_location(database, item_id, character.id)? {
+        remove_contents(database, character, content.id, changes)?;
+        changes.push(items::remove(database, &content)?);
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

@@ -64,6 +64,13 @@ pub fn enter_game(session: &Session, character: &Character, game_data: &StaticDa
     notification(session, changes)
 }
 
+/// The change for a character that boards another ship.
+pub fn change_ship(session: &Session, old: Option<i64>, new: Option<i64>) -> PyValue {
+    let change = PyValue::PyTuple(vec![integer_or_none(old), integer_or_none(new)]);
+
+    notification(session, vec![(text("shipid"), change)])
+}
+
 /// The packet has the same fields as the others, but its payload isn't wrapped in a substream.
 fn notification(session: &Session, changes: Vec<(PyValue, PyValue)>) -> PyValue {
     // The 0 was the same in every recording

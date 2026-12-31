@@ -13,6 +13,7 @@
 
 use wire::PyValue;
 
+use crate::signed_function::SIGNED_FUNCTION;
 use crate::text;
 
 /// The client build this server talks to, and the values that go with it.
@@ -33,14 +34,6 @@ pub const NODE_ID: i64 = 65450;
 
 /// What the client asks for its password to be sent as: 2 means hashed.
 const PASSWORD_VERSION: i64 = 2;
-
-/// The signed function: a Python expression that turns off the client's automatic login.
-///
-/// The login screen repeats that login until the client has its account ID, which arrives shortly
-/// after the login finishes. A repeat in between replaces the connection that just logged in, and
-/// the client shows "Connection Lost".
-const SIGNED_FUNCTION: &str =
-    "setattr(sm.GetService('connection'), 'TryAutomaticLogin', lambda: None)";
 
 /// From CCP's code, as the recording has them. The client answers the challenge with its own
 /// number, and nothing checks either.

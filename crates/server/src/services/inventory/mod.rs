@@ -1,7 +1,8 @@
 //! Inventory: what items are and where they are.
 
 mod moving;
-mod places;
+pub mod places;
+mod repackaging;
 pub mod rows;
 mod stacking;
 mod trash;
@@ -13,7 +14,7 @@ use crate::client::Server;
 use crate::items::{self, Item};
 use crate::packet::Call;
 use crate::services::inventory::rows::{item_descriptor, item_row};
-use crate::services::values::{integer_at, integer_named, set};
+use crate::services::values::{integer_at, integer_named, named, set};
 use crate::services::{Answer, Caller, dogma};
 
 /// The client's number for the hangar of the station the character is in.
@@ -22,6 +23,7 @@ const HANGAR: i64 = 10004;
 /// The attribute for how many turrets fit on a ship.
 const TURRET_SLOTS: i64 = 102;
 
+/// Answers for `invbroker` and `repackagingSvc`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     // The client asks for this one before a character is picked
     if call.method == "GetItemDescriptor" {
@@ -37,6 +39,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetInventory" => open_container(call, character),
         "GetInventoryFromId" => open_place(call, character, server),
         "List" => list(call, character, server),
+        "ListByFlags" => list_by_flags(call, character, server),
         "GetSelfInvItem" => place_itself(call, character, server),
         "GetAvailableTurretSlots" => turret_slots(call, character, server),
         "Add" => moving::add(call, character, server),
@@ -45,6 +48,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "StackAll" => stacking::stack_all(call, character, server),
         "SplitStack" => stacking::split_stack(call, character, server),
         "TrashItems" => trash::trash_items(call, character, server),
+        "RepackageItems" => repackaging::repackage_items(call, character, server),
         _ => Answer::Unhandled,
     }
 }
@@ -104,6 +108,35 @@ fn list(call: &Call, character: &Character, server: &Server) -> Answer {
     }
 
     Answer::Result(set(rows))
+}
+
+/// The character's items with any of these flags. The client asks for a ship's module slots and
+/// drone bay this way.
+fn list_by_flags(call: &Call, character: &Character, server: &Server) -> Answer {
+    let place_id = match call.inventory {
+        Some(place_id) => place_id,
+        None => return Answer::Unhandled,
+    };
+
+    let flags = match named(&call.kwargs, "flags") {
+        Some(PyValue::PyList(flags)) => flags,
+        _ => return Answer::Unhandled,
+    };
+
+    let items = match items::in_location(&server.lock_database(), place_id, character.id) {
+        Ok(items) => items,
+        Err(error) => return couldnt_load(place_id, error),
+    };
+
+    let mut rows = Vec::new();
+
+    for item in &items {
+        if flags.contains(&PyValue::PyInteger(item.flag_id)) {
+            rows.push(item_row(item, &server.game_data));
+        }
+    }
+
+    Answer::Result(PyValue::PyList(rows))
 }
 
 /// The ship or station the bound inventory belongs to, as an item.
@@ -254,6 +287,35 @@ mod tests {
         assert_eq!(ask("List", STATION_ID, PyValue::PyInteger(4)), ships);
         assert_eq!(ask("List", STATION_ID, PyValue::PyInteger(5)), nothing);
         assert_eq!(ask("List", SHIP_ID, PyValue::PyNone), nothing);
+    }
+
+    #[test]
+    fn items_are_listed_by_their_flags() {
+        let (server, caller) = bob_in_game();
+
+        let cases = [
+            (vec![27, 4], format!("[{SHIP_ROW}]")),
+            (vec![27, 87], "[]".to_string()),
+        ];
+
+        for (flags, expected) in cases {
+            let mut list = Vec::new();
+
+            for flag in flags {
+                list.push(PyValue::PyInteger(flag));
+            }
+
+            let call = Call {
+                kwargs: PyValue::PyDict(vec![(text("flags"), PyValue::PyList(list))]),
+                inventory: Some(STATION_ID),
+                ..call_to("invbroker", "ListByFlags")
+            };
+
+            match super::call(&call, &caller, &server) {
+                Answer::Result(answer) => assert_eq!(answer.to_string(), expected),
+                other => panic!("expected a result, got {other:?}"),
+            }
+        }
     }
 
     #[test]

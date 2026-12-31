@@ -186,6 +186,24 @@ impl Client {
 
                 Ok(result)
             }
+            Answer::Boarded { character, result } => {
+                let old_ship_id = match &self.caller.character {
+                    Some(before) => before.ship_id,
+                    None => None,
+                };
+
+                println!(
+                    "Connection {number} called {}.{}, {} changed ships",
+                    call.service, call.method, character.name
+                );
+
+                let change = session::change_ship(&self.session, old_ship_id, character.ship_id);
+
+                self.notifications.push(change);
+                self.caller.character = Some(character);
+
+                Ok(result)
+            }
             Answer::Refused(reason) => {
                 println!(
                     "Connection {number} called {}.{}, refused: {reason}",
@@ -193,6 +211,14 @@ impl Client {
                 );
 
                 Err(services::user_error(&reason))
+            }
+            Answer::Question(name) => {
+                println!(
+                    "Connection {number} called {}.{}, asked the player: {name}",
+                    call.service, call.method
+                );
+
+                Err(services::question(name))
             }
             Answer::NoSpace { available, volume } => {
                 println!(
@@ -399,6 +425,33 @@ mod tests {
         assert_eq!(fields(&moved[0])[0], number(12));
         assert_eq!(fields(&moved[0])[5].to_string(), "{b\"sn\": 0}");
         assert_eq!(fields(&moved[1])[0], number(7));
+    }
+
+    #[test]
+    fn boarding_a_ship_changes_the_session_before_the_reply() {
+        let server = server();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let old = 1_000_000_000_001;
+        let new = items::create_assembled(&server.lock_database(), 100, id, 2000, 4).unwrap();
+        let mut client = Client::new(1, session(), caller());
+
+        let select = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(id)]);
+        client.answer(&select, &server);
+
+        let board = call_to_service("ship", "Board", vec![number(new), number(old)]);
+        let messages = client.answer(&board, &server);
+
+        assert_eq!(messages.len(), 2);
+        assert_eq!(fields(&messages[0])[0], number(16));
+
+        let change = fields(&messages[0])[4].to_string();
+        let expected = format!("{{b\"shipid\": ({old}, {new})}}");
+
+        assert!(change.contains(&expected), "{change}");
+        assert_eq!(fields(&messages[1])[0], number(7));
+
+        // The next call comes from someone in the new ship
+        assert_eq!(client.caller.character.unwrap().ship_id, Some(new));
     }
 
     #[test]

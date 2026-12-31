@@ -20,6 +20,7 @@ mod random;
 mod services;
 mod session;
 mod side_servers;
+mod signed_function;
 mod text;
 
 use std::env;

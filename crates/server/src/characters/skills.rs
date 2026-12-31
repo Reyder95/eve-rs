@@ -6,6 +6,16 @@ use static_data::StaticData;
 /// How long a skill takes to train, compared to the quickest ones.
 const RANK_ATTRIBUTE: i64 = 275;
 
+/// The attributes for the skills it takes to use a type, each with the one for the level.
+const REQUIRED_SKILLS: [(i64, i64); 6] = [
+    (182, 277),
+    (183, 278),
+    (184, 279),
+    (1285, 1286),
+    (1289, 1287),
+    (1290, 1288),
+];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Skill {
     pub type_id: i64,
@@ -45,6 +55,50 @@ pub fn rank(type_id: i64, game_data: &StaticData) -> i64 {
         Some(rank) => *rank as i64,
         None => 1,
     }
+}
+
+/// Whether the character has the skills to use this type.
+pub fn can_use(
+    database: &Connection,
+    character_id: i64,
+    type_id: i64,
+    game_data: &StaticData,
+) -> rusqlite::Result<bool> {
+    let attributes = match game_data.attributes.get(&type_id) {
+        Some(attributes) => attributes,
+        None => return Ok(true),
+    };
+
+    let skills = for_character(database, character_id)?;
+
+    for (skill_attribute, level_attribute) in REQUIRED_SKILLS {
+        let skill_type_id = match attributes.get(&skill_attribute) {
+            Some(skill_type_id) => *skill_type_id as i64,
+            None => continue,
+        };
+
+        let needed = match attributes.get(&level_attribute) {
+            Some(level) => *level as i64,
+            None => 1,
+        };
+
+        if level_of(&skills, skill_type_id) < needed {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
+}
+
+/// 0 for a skill the character doesn't have.
+fn level_of(skills: &[Skill], type_id: i64) -> i64 {
+    for skill in skills {
+        if skill.type_id == type_id {
+            return skill.level;
+        }
+    }
+
+    0
 }
 
 /// The skill points it takes to reach a level from nothing. A skill of rank 1 takes 250, 1415,
@@ -156,6 +210,24 @@ mod tests {
 
         let bob = saved::find(&database, id).unwrap().unwrap();
         assert_eq!(bob.skill_points, 16_000);
+    }
+
+    #[test]
+    fn using_a_type_takes_every_skill_it_needs() {
+        let database = database();
+        let id = create_character(&database, ACCOUNT_ID, "Bob");
+        let mut game_data = game_data();
+
+        assert!(can_use(&database, id, 100, &game_data).unwrap());
+
+        // Bob has Rowing at level 3, and Sailing at level 0
+        let ship = game_data.attributes.get_mut(&100).unwrap();
+        ship.extend([(182, 102.0), (277, 3.0)]);
+        assert!(can_use(&database, id, 100, &game_data).unwrap());
+
+        let ship = game_data.attributes.get_mut(&100).unwrap();
+        ship.extend([(183, 103.0), (278, 1.0)]);
+        assert!(!can_use(&database, id, 100, &game_data).unwrap());
     }
 
     #[test]

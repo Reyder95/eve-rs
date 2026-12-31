@@ -201,7 +201,7 @@ fn item_info(item: &Item, attributes: &Attributes, game_data: &StaticData) -> Py
 
 /// The damage and charge of the ship and character, the ammunition in the ship's modules, a dict
 /// that's empty in the recording, and the heat of the ship's slots.
-fn state(character: &Character, ship: &Option<Item>, game_data: &StaticData) -> PyValue {
+pub fn state(character: &Character, ship: &Option<Item>, game_data: &StaticData) -> PyValue {
     let mut states = vec![(
         PyValue::PyInteger(character.id),
         state_row(character.id, 0.0, 0.0),

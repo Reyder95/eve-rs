@@ -14,6 +14,7 @@ const ASSEMBLED: i64 = -1;
 const LOCATION_COLUMN: i64 = 3;
 const FLAG_COLUMN: i64 = 4;
 const STACK_SIZE_COLUMN: i64 = 9;
+const ASSEMBLED_COLUMN: i64 = 10;
 
 /// The columns of an item, as the client reads them in every inventory.
 const ITEM_COLUMNS: &[(&str, DbType)] = &[
@@ -111,6 +112,11 @@ fn old_values(change: &Change) -> PyValue {
                 ),
                 (FLAG_COLUMN, before.flag_id, change.after.flag_id),
                 (STACK_SIZE_COLUMN, before.quantity, change.after.quantity),
+                (
+                    ASSEMBLED_COLUMN,
+                    i64::from(before.assembled),
+                    i64::from(change.after.assembled),
+                ),
             ];
 
             for (column, old, new) in columns {
@@ -156,6 +162,27 @@ mod tests {
             quantity,
             assembled: false,
         }
+    }
+
+    #[test]
+    fn an_assembled_ship_was_packaged() {
+        let packaged = Item {
+            type_id: 100,
+            ..rope(1, 2000, 4, 1)
+        };
+
+        let change = Change {
+            before: Some(packaged.clone()),
+            after: Item {
+                assembled: true,
+                ..packaged
+            },
+        };
+
+        let notice = change_notices(&[change], &game_data())[0].to_string();
+
+        assert!(notice.contains("quantity=-1, "), "{notice}");
+        assert!(notice.ends_with("], {10: 0}, None)"), "{notice}");
     }
 
     #[test]

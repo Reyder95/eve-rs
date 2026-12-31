@@ -33,7 +33,7 @@ pub struct Item {
     pub assembled: bool,
 }
 
-/// An item that was moved, or whose quantity changed.
+/// An item that was moved or assembled, or whose quantity changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Change {
     /// None for a new item.
@@ -114,6 +114,32 @@ pub fn change_quantity(
         before: Some(item.clone()),
         after: Item {
             quantity,
+            ..item.clone()
+        },
+    })
+}
+
+/// Assembles a packaged item. It keeps its ID. The item must not be a stack of more than one.
+pub fn assemble(database: &Connection, item: &Item) -> rusqlite::Result<Change> {
+    database.execute("UPDATE items SET assembled = 1 WHERE id = ?1", [item.id])?;
+
+    Ok(Change {
+        before: Some(item.clone()),
+        after: Item {
+            assembled: true,
+            ..item.clone()
+        },
+    })
+}
+
+/// Packages an assembled item. It keeps its ID.
+pub fn repackage(database: &Connection, item: &Item) -> rusqlite::Result<Change> {
+    database.execute("UPDATE items SET assembled = 0 WHERE id = ?1", [item.id])?;
+
+    Ok(Change {
+        before: Some(item.clone()),
+        after: Item {
+            assembled: false,
             ..item.clone()
         },
     })

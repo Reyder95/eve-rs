@@ -11,6 +11,7 @@ mod configuration;
 mod contracts;
 mod corporation;
 mod dogma;
+mod insurance;
 pub mod inventory;
 mod machonet;
 mod map;
@@ -32,7 +33,7 @@ use crate::client::Server;
 use crate::items::Change;
 use crate::packet::Call;
 
-pub use crate::services::values::{no_space_error, user_error};
+pub use crate::services::values::{no_space_error, question, user_error};
 
 #[derive(Debug, PartialEq)]
 pub enum Answer {
@@ -46,8 +47,17 @@ pub enum Answer {
         result: PyValue,
         changes: Vec<Change>,
     },
+    /// The player boarded another ship. This is the character as it is now. The client has to know
+    /// before it gets the result.
+    Boarded {
+        character: Character,
+        result: PyValue,
+    },
     /// The player can't do this. The client shows them the text.
     Refused(String),
+    /// The player has to agree to this first. This is the client's name for the question. The
+    /// client sends the call again if the answer is yes.
+    Question(&'static str),
     /// The items don't fit: the room that's left, and how much they take up, in cubic metres. The
     /// client offers to move as many as do fit.
     NoSpace {
@@ -79,6 +89,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "charUnboundMgr" => char_unbound::call(call, caller, server),
         "config" => configuration::call(call, server),
         "invbroker" => inventory::call(call, caller, server),
+        "repackagingSvc" => inventory::call(call, caller, server),
+        "insuranceSvc" => insurance::call(call),
         "dogmaIM" => dogma::call(call, caller, server),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
@@ -114,10 +126,10 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "agentMgr" => agents::call(call),
         "station" => station::call(call, caller, server),
         "stationSvc" => station::call(call, caller, server),
-        "ship" => ship::call(call),
-        "fighterMgr" => ship::call(call),
-        "shipKillCounter" => ship::call(call),
-        "shipCosmeticsMgr" => ship::call(call),
+        "ship" => ship::call(call, caller, server),
+        "fighterMgr" => ship::call(call, caller, server),
+        "shipKillCounter" => ship::call(call, caller, server),
+        "shipCosmeticsMgr" => ship::call(call, caller, server),
         "contractProxy" => contracts::call(call),
         "notificationMgr" => notifications::call(call),
         "calendarProxy" => calendar::call(call),

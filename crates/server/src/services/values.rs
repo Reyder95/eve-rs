@@ -99,7 +99,7 @@ pub fn integer_at(args: &PyValue, index: usize) -> Option<i64> {
 }
 
 /// One of a call's named arguments.
-pub fn integer_named(kwargs: &PyValue, name: &str) -> Option<i64> {
+pub fn named<'a>(kwargs: &'a PyValue, name: &str) -> Option<&'a PyValue> {
     let kwargs = match kwargs {
         PyValue::PyDict(kwargs) => kwargs,
         _ => return None,
@@ -108,17 +108,19 @@ pub fn integer_named(kwargs: &PyValue, name: &str) -> Option<i64> {
     let name = text(name);
 
     for (key, value) in kwargs {
-        if *key != name {
-            continue;
+        if *key == name {
+            return Some(value);
         }
-
-        return match value {
-            PyValue::PyInteger(number) => Some(*number),
-            _ => None,
-        };
     }
 
     None
+}
+
+pub fn integer_named(kwargs: &PyValue, name: &str) -> Option<i64> {
+    match named(kwargs, name) {
+        Some(PyValue::PyInteger(number)) => Some(*number),
+        _ => None,
+    }
 }
 
 /// Python bytes, which is what the client's names and keys are.
@@ -159,6 +161,11 @@ pub fn set(items: Vec<PyValue>) -> PyValue {
 /// own for many errors, and `CustomInfo` is the one that shows the server's text.
 pub fn user_error(info: &str) -> PyValue {
     client_error("CustomInfo", vec![(text("info"), text(info))])
+}
+
+/// One of the client's own errors that it shows as a yes/no question, by the client's name for it.
+pub fn question(name: &str) -> PyValue {
+    client_error(name, Vec::new())
 }
 
 /// The client's own error for a full cargo hold.

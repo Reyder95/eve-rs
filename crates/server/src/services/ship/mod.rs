@@ -1,14 +1,26 @@
-//! The ship the character is in.
+//! The character's ships: assembling them, boarding them, and what they look like.
+
+mod assembling;
+mod boarding;
 
 use wire::PyValue;
 
+use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
-use crate::services::Answer;
+use crate::services::{Answer, Caller};
 
 /// Answers for `ship`, `fighterMgr`, `shipKillCounter` and `shipCosmeticsMgr`.
-pub fn call(call: &Call) -> Answer {
+pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let character = match &caller.character {
+        Some(character) => character,
+        None => return Answer::Unhandled,
+    };
+
     match call.method.as_str() {
+        "AssembleShip" => assembling::assemble_ships(call, character, server),
+        "Board" => boarding::board_ship(call, character, server),
+        "ActivateShip" => boarding::board_ship(call, character, server),
         // When the ship was last cleaned. The client draws more dirt the longer ago it was, and
         // no ship at all without a time. Ships don't get dirty yet
         "GetDirtTimestamp" => Answer::Result(PyValue::PyInteger(clock::now())),
@@ -31,13 +43,14 @@ pub fn call(call: &Call) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{answer_in_game, call_to};
+    use crate::services::tests::{answer_in_game, bob_in_game, call_to};
 
     #[test]
     fn ships_are_clean() {
+        let (server, caller) = bob_in_game();
         let before = clock::now();
 
-        let cleaned = match super::call(&call_to("ship", "GetDirtTimestamp")) {
+        let cleaned = match super::call(&call_to("ship", "GetDirtTimestamp"), &caller, &server) {
             Answer::Result(PyValue::PyInteger(time)) => time,
             other => panic!("expected a time, got {other:?}"),
         };
