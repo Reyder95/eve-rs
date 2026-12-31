@@ -6,6 +6,9 @@ const serverTab = document.getElementById("server-tab");
 const serverBadge = document.getElementById("server-online");
 const serverMessage = document.getElementById("server-message");
 const serverLog = document.getElementById("server-log");
+const serverUsage = document.getElementById("server-usage");
+const serverMemory = document.getElementById("server-memory");
+const serverCpu = document.getElementById("server-cpu");
 
 const MAX_LOG_LINES = 1000;
 
@@ -27,6 +30,7 @@ function showServer() {
   if (shared.serverError !== null) {
     showBadge("Error", "bad");
     serverMessage.textContent = shared.serverError;
+    showUsage(null);
     return;
   }
 
@@ -39,6 +43,7 @@ function showServer() {
 
   showBadge(shown.text, shown.badge);
   serverMessage.textContent = messageFor(state);
+  showUsage(shared.server.usage);
 
   for (const name of Object.keys(SERVER_STATES)) {
     serverTab.classList.toggle(name, name === state);
@@ -55,6 +60,25 @@ function showServer() {
 function showBadge(text, color) {
   serverBadge.className = `badge ${color}`;
   serverBadge.textContent = text;
+}
+
+// `usage` is null unless the server was started here
+function showUsage(usage) {
+  serverUsage.hidden = usage === null;
+
+  if (usage === null) {
+    return;
+  }
+
+  const megabytes = usage.memory / 1024 / 1024;
+
+  if (megabytes < 1024) {
+    serverMemory.textContent = `${Math.round(megabytes)} MB`;
+  } else {
+    serverMemory.textContent = `${(megabytes / 1024).toFixed(2)} GB`;
+  }
+
+  serverCpu.textContent = `${usage.cpu.toFixed(1)}%`;
 }
 
 function messageFor(state) {

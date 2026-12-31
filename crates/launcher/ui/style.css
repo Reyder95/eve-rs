@@ -956,7 +956,35 @@ dialog .fields {
   margin-bottom: 16px;
 }
 
+.server-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+#server-usage {
+  display: flex;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+#server-usage[hidden] {
+  display: none;
+}
+
+#server-usage dt {
+  color: var(--muted);
+}
+
+/* Wide enough that the numbers changing doesn't move them */
+#server-usage dd {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
 #server-online {
+  margin-left: 0;
   padding: 4px 12px;
   font-size: 13px;
   text-transform: uppercase;

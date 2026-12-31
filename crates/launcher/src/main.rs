@@ -12,6 +12,7 @@ mod game;
 mod job;
 mod server;
 mod tray;
+mod usage;
 
 use config::ExternalServer;
 use serde::Serialize;

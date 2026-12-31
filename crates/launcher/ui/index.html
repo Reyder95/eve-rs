@@ -93,7 +93,20 @@
     </section>
 
     <section id="server">
-      <h2>Server <span id="server-online" class="badge">Checking...</span></h2>
+      <h2>
+        Server
+
+        <div class="server-info">
+          <dl id="server-usage" hidden>
+            <dt>RAM</dt>
+            <dd id="server-memory"></dd>
+            <dt>CPU</dt>
+            <dd id="server-cpu"></dd>
+          </dl>
+
+          <span id="server-online" class="badge">Checking...</span>
+        </div>
+      </h2>
       <p id="server-message"></p>
       <div id="server-log"></div>
     </section>

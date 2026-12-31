@@ -20,6 +20,7 @@ use serde::Serialize;
 use crate::client;
 #[cfg(windows)]
 use crate::job;
+use crate::usage::{Meter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +37,8 @@ pub enum ServerState {
 pub struct ServerStatus {
     pub state: ServerState,
     pub started_here: bool,
+    /// Only known for a server started here.
+    pub usage: Option<Usage>,
 }
 
 /// The server process started here, if any.
@@ -48,6 +51,7 @@ pub struct Server {
 struct Process {
     child: Option<Child>,
     failed: bool,
+    meter: Meter,
     /// Never read, but the server ends when this is dropped.
     #[cfg(windows)]
     _job: Option<win32job::Job>,
@@ -81,6 +85,7 @@ impl Server {
         ServerStatus {
             state,
             started_here,
+            usage: process.usage(),
         }
     }
 
@@ -181,6 +186,13 @@ impl Process {
             }
             Ok(None) => true,
             Err(_) => true,
+        }
+    }
+
+    fn usage(&mut self) -> Option<Usage> {
+        match &self.child {
+            Some(child) => self.meter.read(child.id()),
+            None => None,
         }
     }
 }
@@ -305,11 +317,13 @@ mod tests {
         let status = server.status_with(Health::NoAnswer);
         assert_eq!(status.state, ServerState::Starting);
         assert!(status.started_here);
+        assert!(status.usage.unwrap().memory > 0);
 
         server.stop().unwrap();
 
         let status = server.status_with(Health::NoAnswer);
         assert_eq!(status.state, ServerState::Off);
         assert!(!status.started_here);
+        assert_eq!(status.usage, None);
     }
 }

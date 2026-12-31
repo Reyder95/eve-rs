@@ -54,6 +54,7 @@ pub fn status(external: &ExternalServer) -> ServerStatus {
     ServerStatus {
         state,
         started_here: false,
+        usage: None,
     }
 }
 
