@@ -14,13 +14,14 @@ use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::items::{self, Item};
 use crate::packet::Call;
+use crate::services::fitting::ammo::is_loaded;
 use crate::services::fitting::slots::has_effect;
 use crate::services::inventory::rows::{item_descriptor, item_row};
 use crate::services::values::{integer_at, integer_named, named, set};
 use crate::services::{Answer, Caller, dogma, fitting};
 
 /// The client's number for the hangar of the station the character is in.
-const HANGAR: i64 = 10004;
+pub const HANGAR: i64 = 10004;
 
 /// The attribute for how many turrets fit on a ship, and the effect every turret has.
 const TURRET_SLOTS: i64 = 102;
@@ -109,6 +110,11 @@ fn list(call: &Call, character: &Character, server: &Server) -> Answer {
     let mut rows = Vec::new();
 
     for item in &items {
+        // To the client, loaded ammo isn't an item
+        if is_loaded(item) {
+            continue;
+        }
+
         if flag.is_none() || flag == Some(item.flag_id) {
             rows.push(item_row(item, &server.game_data));
         }
@@ -138,7 +144,7 @@ fn list_by_flags(call: &Call, character: &Character, server: &Server) -> Answer 
     let mut rows = Vec::new();
 
     for item in &items {
-        if flags.contains(&PyValue::PyInteger(item.flag_id)) {
+        if flags.contains(&PyValue::PyInteger(item.flag_id)) && !is_loaded(item) {
             rows.push(item_row(item, &server.game_data));
         }
     }

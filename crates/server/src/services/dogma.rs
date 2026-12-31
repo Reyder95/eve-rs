@@ -13,7 +13,7 @@ use crate::clock;
 use crate::items::{self, Item};
 use crate::packet::Call;
 use crate::services::character_details::{character_type, integer_or_none};
-use crate::services::fitting::{self, Module, online};
+use crate::services::fitting::{self, Module, ammo, ammo_info, online};
 use crate::services::inventory::places::{Problem, find_item, refusal};
 use crate::services::inventory::rows::item_row;
 use crate::services::values::{argument, columns, integer_at, key_val};
@@ -64,6 +64,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "ItemGetInfo" => one_item(call, character, server),
         "SetModuleOnline" => online::set_module(call, character, server, true),
         "TakeModuleOffline" => online::set_module(call, character, server, false),
+        "LoadAmmo" => ammo::load_ammo(call, character, server),
+        "UnloadAmmo" => ammo::unload_ammo(call, character, server),
         _ => Answer::Unhandled,
     }
 }
@@ -98,6 +100,10 @@ fn all_info(call: &Call, character: &Character, server: &Server) -> Answer {
     for module in &modules {
         let id = PyValue::PyInteger(module.item.id);
         ship_info.push((id, module_info(module, game_data)));
+
+        if let Some(ammo) = &module.ammo {
+            ship_info.push((ammo_info::key(ammo), ammo_info::info(ammo, game_data)));
+        }
     }
 
     Answer::Result(key_val(vec![
@@ -156,7 +162,12 @@ fn one_item(call: &Call, character: &Character, server: &Server) -> Answer {
         Err(error) => return refusal(Problem::Database(error)),
     };
 
-    let module = Module { item, online };
+    let module = Module {
+        item,
+        online,
+        ammo: None,
+    };
+
     Answer::Result(module_info(&module, &server.game_data))
 }
 
@@ -283,10 +294,17 @@ pub fn state(
         state_row(character.id, false, 0.0, 0.0),
     )];
 
+    let mut loaded = Vec::new();
+
     for module in modules {
         let id = module.item.id;
         let row = state_row(id, module.online, 0.0, 0.0);
         states.push((PyValue::PyInteger(id), row));
+
+        if let Some(ammo) = &module.ammo {
+            let flag = PyValue::PyInteger(ammo.flag_id);
+            loaded.push((flag, ammo_info::quantity_row(ammo)));
+        }
     }
 
     let mut ammunition = PyValue::PyDict(vec![]);
@@ -302,7 +320,7 @@ pub fn state(
             state_row(ship.id, false, capacitor, shield),
         ));
 
-        ammunition = by_id(ship.id, PyValue::PyDict(vec![]));
+        ammunition = by_id(ship.id, PyValue::PyDict(loaded));
         heat = slot_heat(&attributes);
     }
 

@@ -1,5 +1,7 @@
 //! Fitting modules to ships.
 
+pub mod ammo;
+pub mod ammo_info;
 pub mod applying;
 pub mod online;
 mod rules;
@@ -31,17 +33,32 @@ const SUBSYSTEM_CATEGORY: i64 = 32;
 pub struct Module {
     pub item: Item,
     pub online: bool,
+    pub ammo: Option<Item>,
 }
 
-/// The modules on a ship, and whether each one is online.
+/// The modules on a ship, whether each one is online, and the ammo in it.
 pub fn modules(database: &Connection, ship: &Item) -> rusqlite::Result<Vec<Module>> {
     let online = items::online_in(database, ship.id)?;
     let mut modules = Vec::new();
+    let mut loaded = Vec::new();
 
     for item in items::in_location(database, ship.id, ship.owner_id)? {
-        if Slot::of_flag(item.flag_id).is_some() {
-            let online = online.contains(&item.id);
-            modules.push(Module { item, online });
+        if ammo::is_loaded(&item) {
+            loaded.push(item);
+        } else if Slot::of_flag(item.flag_id).is_some() {
+            modules.push(Module {
+                online: online.contains(&item.id),
+                item,
+                ammo: None,
+            });
+        }
+    }
+
+    for ammo in loaded {
+        for module in &mut modules {
+            if module.item.flag_id == ammo.flag_id {
+                module.ammo = Some(ammo.clone());
+            }
         }
     }
 
@@ -218,6 +235,16 @@ fn put_in_slot(
         && Slot::of_flag(item.flag_id).is_some()
         && items::online_in(database, ship.id)?.contains(&item.id);
 
+    // Ammo stays in a module that goes to another slot
+    if item.location_id == ship.id {
+        let loaded = ammo::find_loaded(database, ship.id, item.owner_id, item.flag_id)?;
+
+        if let Some(ammo) = loaded {
+            let moved = items::change_location(database, &ammo, ship.id, flag)?;
+            items::record(changes, moved);
+        }
+    }
+
     let mut change = items::change_location(database, item, ship.id, flag)?;
 
     if !item.assembled {
@@ -256,6 +283,8 @@ fn strip(
         if Slot::of_flag(module.item.flag_id) == Some(Slot::Rig) {
             continue;
         }
+
+        ammo::take_out(&transaction, character, &module.item, &mut changes)?;
 
         let station_id = character.station_id;
         let moved = items::change_location(&transaction, &module.item, station_id, HANGAR_FLAG)?;

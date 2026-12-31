@@ -12,7 +12,7 @@ use crate::items::{self, CARGO_FLAG, Change, HANGAR_FLAG, Item};
 use crate::packet::Call;
 use crate::services::Answer;
 use crate::services::fitting::slots::Slot;
-use crate::services::fitting::{find_ship, fit, modules};
+use crate::services::fitting::{ammo, find_ship, fit, modules};
 use crate::services::inventory::moving::move_quantity;
 use crate::services::inventory::places::{
     Problem, find_place, how_many_fit, is_ship, refusal, type_of, unit_volume,
@@ -129,6 +129,8 @@ fn apply(
         if is_rig || wanted.modules.get(&item.flag_id) == Some(&item.type_id) {
             continue;
         }
+
+        ammo::take_out(&transaction, character, item, &mut changes)?;
 
         let station_id = character.station_id;
         let moved = items::change_location(&transaction, item, station_id, HANGAR_FLAG)?;

@@ -8,6 +8,7 @@ use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::items::{self, Change, Item};
 use crate::packet::Call;
+use crate::services::fitting::ammo;
 use crate::services::fitting::slots::Slot;
 use crate::services::inventory::places::{
     Place, Problem, changed, check_room, find_item, find_place, is_ship, item_ids, refusal,
@@ -143,6 +144,7 @@ fn move_items(
         }
 
         if quantity < item.quantity || !already_there {
+            ammo::take_out(&transaction, character, &item, &mut changes)?;
             move_quantity(&transaction, &item, quantity, &place, &mut changes)?;
         }
     }

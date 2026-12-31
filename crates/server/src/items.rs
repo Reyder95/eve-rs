@@ -15,7 +15,7 @@ pub const PILOT_FLAG: i64 = 57;
 pub const LARGEST_STACK: i64 = i32::MAX as i64;
 
 /// The client removes an item that's moved here.
-const TRASH_LOCATION: i64 = 6;
+pub const TRASH_LOCATION: i64 = 6;
 
 const COLUMNS: &str = "id, type_id, owner_id, location_id, flag_id, quantity, assembled";
 

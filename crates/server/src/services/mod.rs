@@ -12,7 +12,7 @@ mod contracts;
 mod corporation;
 mod corporation_details;
 mod dogma;
-mod fitting;
+pub mod fitting;
 mod insurance;
 pub mod inventory;
 mod machonet;

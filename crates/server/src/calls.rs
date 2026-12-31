@@ -5,7 +5,9 @@ use wire::PyValue;
 use crate::bound::BoundObjects;
 use crate::client::{Server, shown};
 use crate::handshake::{NODE_ID, Session};
+use crate::items::Change;
 use crate::packet::{self, Call, Packet};
+use crate::services::fitting::ammo_info;
 use crate::services::inventory::naming::name_notice;
 use crate::services::inventory::rows::change_notices;
 use crate::services::{self, Answer, Caller};
@@ -141,6 +143,29 @@ impl Client {
         self.events_sent += 1;
     }
 
+    /// Tells the client what changed about items. Ammo leaves its slot before the module does, and
+    /// comes after the module it's in.
+    fn notify_changes(&mut self, changes: &[Change], server: &Server) {
+        let ship_id = match &self.caller.character {
+            Some(character) => character.ship_id,
+            None => None,
+        };
+
+        for (name, args) in ammo_info::unloaded_notices(changes, ship_id) {
+            self.notify(name, args);
+        }
+
+        let item_changes = ammo_info::item_changes(changes);
+
+        for notice in change_notices(&item_changes, &server.game_data) {
+            self.notify("OnItemsChanged", notice);
+        }
+
+        for (name, args) in ammo_info::loaded_notices(changes, ship_id, &server.game_data) {
+            self.notify(name, args);
+        }
+    }
+
     /// The result, or the error to show the player when they can't do this. Answering None to the
     /// calls the server can't do yet keeps the client going: an error would stop whatever it was
     /// loading.
@@ -192,10 +217,7 @@ impl Client {
                     changes.len()
                 );
 
-                for notice in change_notices(&changes, &server.game_data) {
-                    self.notify("OnItemsChanged", notice);
-                }
-
+                self.notify_changes(&changes, server);
                 Ok(result)
             }
             Answer::Renamed {
@@ -215,10 +237,7 @@ impl Client {
                     self.notify("OnCfgDataChanged", name_notice(*id, name));
                 }
 
-                for notice in change_notices(&changes, &server.game_data) {
-                    self.notify("OnItemsChanged", notice);
-                }
-
+                self.notify_changes(&changes, server);
                 Ok(result)
             }
             Answer::Boarded {
@@ -237,19 +256,14 @@ impl Client {
                     call.service, call.method, character.name
                 );
 
-                for notice in change_notices(&created, &server.game_data) {
-                    self.notify("OnItemsChanged", notice);
-                }
+                self.notify_changes(&created, server);
 
                 let change = session::change_ship(&self.session, old_ship_id, character.ship_id);
 
                 self.notifications.push(change);
                 self.caller.character = Some(character);
 
-                for notice in change_notices(&removed, &server.game_data) {
-                    self.notify("OnItemsChanged", notice);
-                }
-
+                self.notify_changes(&removed, server);
                 Ok(result)
             }
             Answer::Notified { result, name, args } => {
