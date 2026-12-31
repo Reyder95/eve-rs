@@ -60,6 +60,16 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE INDEX items_by_location ON items (location_id, owner_id);
     INSERT INTO sqlite_sequence (name, seq) VALUES ('items', 1000000000000);
     ALTER TABLE characters ADD COLUMN ship_id INTEGER REFERENCES items (id);",
+    // 5. Launchers. The server's ID is made when it first starts, and is the only row in its
+    // table. Each launcher that's signed in to an account has a key, kept here as a hash.
+    "CREATE TABLE server (
+        id TEXT NOT NULL
+    );
+    CREATE TABLE sign_ins (
+        key_hash BLOB PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts (id),
+        created_at INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Debug)]

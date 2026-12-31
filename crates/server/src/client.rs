@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use config::ServerConfig;
 use static_data::StaticData;
@@ -12,6 +13,7 @@ use crate::calls::Client;
 use crate::clock;
 use crate::connection::Connection;
 use crate::handshake::{self, Handshake, Outcome, Session};
+use crate::launcher::codes::{self, LoginCodes};
 use crate::services::Caller;
 use crate::text;
 
@@ -32,6 +34,9 @@ pub struct Server {
     /// Connection N gets session ID this + N. It comes from the time the server started, so a
     /// restarted server doesn't hand out the same IDs again.
     pub first_session_id: i64,
+    /// What launchers recognise this server by.
+    pub id: String,
+    pub login_codes: LoginCodes,
 }
 
 impl Server {
@@ -98,10 +103,14 @@ async fn run_handshake(
 
         let outcome = handshake.handle(&value, PLAYERS_ONLINE);
 
-        // The login holds the password hash, so it stays out of the log
+        // The login holds the password hash or a login code, so it stays out of the log
         match &outcome {
             Outcome::LogIn { name, .. } => {
-                println!("Connection {number} received a login for {name}")
+                if codes::is_code(name) {
+                    println!("Connection {number} received a login code");
+                } else {
+                    println!("Connection {number} received a login for {name}");
+                }
             }
             _ => println!("Connection {number} received: {}", shown(&value)),
         }
@@ -183,10 +192,31 @@ async fn run_handshake(
     }
 }
 
-/// Checks the login against the database.
+/// Checks the login against the database, or against the login codes if the name is one.
 fn log_in(server: &Server, name: &str, password_hash: &[u8]) -> Result<LoggedIn, Refused> {
+    if codes::is_code(name) {
+        return log_in_with_code(server, name);
+    }
+
     let database = server.lock_database();
     accounts::log_in(&database, name, password_hash, &server.config)
+}
+
+/// A launcher got the code for an account it's signed in to, so there's no password to check.
+fn log_in_with_code(server: &Server, code: &str) -> Result<LoggedIn, Refused> {
+    let account_id = match server.login_codes.use_up(code, Instant::now()) {
+        Some(account_id) => account_id,
+        None => return Err(Refused::BadCode),
+    };
+
+    match accounts::find_by_id(&server.lock_database(), account_id) {
+        Ok(Some(account)) => Ok(LoggedIn {
+            account,
+            created: false,
+        }),
+        Ok(None) => Err(Refused::BadCode),
+        Err(error) => Err(Refused::Database(error)),
+    }
 }
 
 /// Waits for the next message and decodes it. None means the connection is over, and why has
@@ -236,4 +266,31 @@ async fn send(connection: &mut Connection, number: usize, value: &PyValue) -> bo
 /// The value for the log, cut short if it's long.
 pub fn shown(value: &PyValue) -> String {
     text::shorten(&value.to_string(), LOGGED_CHARACTERS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::tests::{ACCOUNT_ID, server};
+
+    #[test]
+    fn a_login_code_logs_in_once_without_the_password() {
+        let mut server = server();
+        server.config.check_passwords = true;
+
+        let code = server.login_codes.create(ACCOUNT_ID, Instant::now());
+        let code = code.unwrap();
+
+        let logged_in = log_in(&server, &code, b"anything").unwrap();
+        assert_eq!(logged_in.account.name, "Scarlet");
+
+        match log_in(&server, &code, b"anything") {
+            Err(Refused::BadCode) => {}
+            other => panic!("expected a used code to be refused, got {other:?}"),
+        }
+
+        // A used code isn't taken for the name of a new account
+        let database = server.lock_database();
+        assert_eq!(accounts::find(&database, &code).unwrap(), None);
+    }
 }

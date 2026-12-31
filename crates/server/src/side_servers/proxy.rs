@@ -9,8 +9,7 @@
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
@@ -21,7 +20,12 @@ use hyper_util::rt::TokioIo;
 use tokio::io;
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::client::Server;
+use crate::launcher;
 use crate::side_servers::images;
+
+/// The server, once every port is open. Until then it's empty.
+pub type Started = Arc<OnceLock<Arc<Server>>>;
 
 /// The names of CCP's gateway, which this server answers for.
 const GATEWAY_NAMES: [&str; 2] = [
@@ -51,13 +55,14 @@ pub enum Decision {
     Blocked,
     /// Whether the server is up. A yes means every port is open.
     Health,
+    /// From the launcher, about accounts and characters.
+    Launcher,
     /// Meant for this server, which has nothing there.
     NotFound,
 }
 
-/// `image_port` is where this server's pictures are, and `gateway` where its gateway is. `up` is
-/// set once the rest of the server is up.
-pub async fn run(listener: TcpListener, image_port: u16, gateway: SocketAddr, up: Arc<AtomicBool>) {
+/// `image_port` is where this server's pictures are, and `gateway` where its gateway is.
+pub async fn run(listener: TcpListener, image_port: u16, gateway: SocketAddr, started: Started) {
     loop {
         let (socket, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -67,7 +72,7 @@ pub async fn run(listener: TcpListener, image_port: u16, gateway: SocketAddr, up
             }
         };
 
-        tokio::spawn(serve(socket, peer, image_port, gateway, up.clone()));
+        tokio::spawn(serve(socket, peer, image_port, gateway, started.clone()));
     }
 }
 
@@ -76,9 +81,9 @@ async fn serve(
     peer: SocketAddr,
     image_port: u16,
     gateway: SocketAddr,
-    up: Arc<AtomicBool>,
+    started: Started,
 ) {
-    let service = service_fn(move |request| answer(request, image_port, gateway, up.clone()));
+    let service = service_fn(move |request| answer(request, image_port, gateway, started.clone()));
 
     // Upgrades are what let a CONNECT become a line of its own once it's answered
     let connection = http1::Builder::new()
@@ -94,13 +99,16 @@ async fn answer(
     request: Request<Incoming>,
     image_port: u16,
     gateway: SocketAddr,
-    up: Arc<AtomicBool>,
+    started: Started,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
-    if !up.load(Ordering::Acquire) {
-        let mut response = Response::new(Full::new(Bytes::from(STARTING)));
-        *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
-        return Ok(response);
-    }
+    let server = match started.get() {
+        Some(server) => server,
+        None => {
+            let mut response = Response::new(Full::new(Bytes::from(STARTING)));
+            *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+            return Ok(response);
+        }
+    };
 
     let method = request.method();
     let uri = request.uri();
@@ -108,6 +116,7 @@ async fn answer(
 
     let (status, text) = match decision {
         Decision::Picture => return Ok(images::picture(uri.path())),
+        Decision::Launcher => return Ok(launcher::answer(request, server).await),
         Decision::CrashReport => {
             let path = uri.path();
             println!("Proxy: {method} {path} crash report discarded");
@@ -214,6 +223,10 @@ pub fn decide(method: &Method, uri: &Uri, image_port: u16) -> Decision {
         return Decision::Health;
     }
 
+    if uri.path().starts_with(launcher::PATH) {
+        return Decision::Launcher;
+    }
+
     Decision::NotFound
 }
 
@@ -238,6 +251,7 @@ fn is_this_computer(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::tests::server;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     const IMAGE_PORT: u16 = 26001;
@@ -369,17 +383,65 @@ mod tests {
     async fn start_proxy(gateway: SocketAddr) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let up = Arc::new(AtomicBool::new(true));
-        tokio::spawn(run(listener, IMAGE_PORT, gateway, up));
+        let started = Arc::new(OnceLock::from(Arc::new(server())));
+        tokio::spawn(run(listener, IMAGE_PORT, gateway, started));
         address
+    }
+
+    #[test]
+    fn the_launchers_requests_are_only_for_this_computer() {
+        assert_eq!(
+            decided(Method::POST, "/launcher/sign-in"),
+            Decision::Launcher
+        );
+
+        assert_eq!(
+            decided(Method::POST, "http://example.com/launcher/sign-in"),
+            Decision::Blocked
+        );
+    }
+
+    #[tokio::test]
+    async fn the_launcher_gets_json_back() {
+        let proxy = start_proxy(nowhere().await).await;
+        let start = "POST /launcher/sign-in HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+        let body = "Content-Length: 21\r\n\r\n{\"account\":\"scarlet\"}";
+
+        let mut stream = TcpStream::connect(proxy).await.unwrap();
+        let answer = ask(&mut stream, &format!("{start}{body}")).await;
+
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+        assert!(answer.contains("{\"account\":\"Scarlet\",\"key\":\""));
+
+        // Browsers add where the request came from
+        let origin = "Origin: http://example.com\r\n";
+        let mut stream = TcpStream::connect(proxy).await.unwrap();
+        let answer = ask(&mut stream, &format!("{start}{origin}{body}")).await;
+
+        assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_launcher_request_has_to_be_a_post_with_short_json() {
+        let get = "GET /launcher/server HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        assert_eq!(status_line(get).await, "HTTP/1.1 405 Method Not Allowed");
+
+        let start = "POST /launcher/server HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+
+        let not_json = format!("{start}Content-Length: 2\r\n\r\nno");
+        assert_eq!(status_line(&not_json).await, "HTTP/1.1 400 Bad Request");
+
+        let long = "a".repeat(5000);
+        let too_long = format!("{start}Content-Length: 5000\r\n\r\n{long}");
+        assert_eq!(status_line(&too_long).await, "HTTP/1.1 400 Bad Request");
     }
 
     #[tokio::test]
     async fn it_says_starting_until_the_server_is_up() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let up = Arc::new(AtomicBool::new(false));
-        tokio::spawn(run(listener, IMAGE_PORT, nowhere().await, up.clone()));
+        let started = Arc::new(OnceLock::new());
+        tokio::spawn(run(listener, IMAGE_PORT, nowhere().await, started.clone()));
 
         let health = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
         let mut stream = TcpStream::connect(address).await.unwrap();
@@ -388,7 +450,7 @@ mod tests {
         assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
         assert!(answer.ends_with("\r\n\r\nstarting"), "{answer}");
 
-        up.store(true, Ordering::Release);
+        assert!(started.set(Arc::new(server())).is_ok());
 
         let answer = ask(&mut stream, health).await;
         assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");

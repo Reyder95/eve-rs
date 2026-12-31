@@ -123,6 +123,7 @@ pub mod tests {
     use crate::characters::creation::{self, Choices};
     use crate::characters::saved;
     use crate::database;
+    use crate::launcher::codes::LoginCodes;
 
     pub const ACCOUNT_ID: i64 = 1;
 
@@ -275,6 +276,8 @@ pub mod tests {
             database: Mutex::new(database()),
             game_data: game_data(),
             first_session_id: 1,
+            id: "test server".to_string(),
+            login_codes: LoginCodes::default(),
         }
     }
 

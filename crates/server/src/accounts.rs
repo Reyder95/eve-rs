@@ -1,7 +1,7 @@
 //! Accounts: who can log in.
 //!
-//! The client never sends the password itself, only a hash of it, and the server can't make that
-//! hash from a password. So the hash an account first logs in with becomes its password.
+//! The client never sends the password itself, only a hash of it. The hash an account is created
+//! with becomes its password.
 
 use std::fmt;
 
@@ -31,6 +31,8 @@ pub struct LoggedIn {
 pub enum Refused {
     UnknownAccount(String),
     WrongPassword(String),
+    /// A login code that was already used, has expired or never existed.
+    BadCode,
     Database(rusqlite::Error),
 }
 
@@ -42,6 +44,7 @@ impl fmt::Display for Refused {
                 "account {name} doesn't exist, and autoCreateAccounts is off in config/server.json"
             ),
             Refused::WrongPassword(name) => write!(f, "wrong password for {name}"),
+            Refused::BadCode => write!(f, "the login code was already used or has expired"),
             Refused::Database(error) => write!(f, "database error: {error}"),
         }
     }
@@ -54,6 +57,7 @@ impl Refused {
         match self {
             Refused::UnknownAccount(_) => Some("LoginAuthFailed"),
             Refused::WrongPassword(_) => Some("LoginAuthFailed"),
+            Refused::BadCode => Some("LoginAuthFailed"),
             Refused::Database(_) => None,
         }
     }
@@ -64,6 +68,16 @@ pub fn find(database: &Connection, name: &str) -> rusqlite::Result<Option<Accoun
     let query = "SELECT id, name, password_hash, created_at, omega FROM accounts WHERE name = ?1";
 
     match database.query_row(query, [name], read_account) {
+        Ok(account) => Ok(Some(account)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn find_by_id(database: &Connection, id: i64) -> rusqlite::Result<Option<Account>> {
+    let query = "SELECT id, name, password_hash, created_at, omega FROM accounts WHERE id = ?1";
+
+    match database.query_row(query, [id], read_account) {
         Ok(account) => Ok(Some(account)),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(error) => Err(error),

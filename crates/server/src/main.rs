@@ -11,7 +11,9 @@ mod database;
 mod game_data;
 mod handshake;
 mod items;
+mod launcher;
 mod packet;
+mod random;
 mod services;
 mod session;
 mod side_servers;
@@ -22,8 +24,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use config::ServerConfig;
@@ -33,6 +34,8 @@ use tokio_rustls::TlsAcceptor;
 use crate::characters::ships;
 use crate::client::Server;
 use crate::connection::Connection;
+use crate::launcher::codes::LoginCodes;
+use crate::launcher::server_id;
 use crate::side_servers::{flags, gateway, images, proxy, tls};
 
 const USAGE: &str = "Usage: server [--config <folder>] [--data <folder>] [--certificates <folder>]
@@ -101,6 +104,14 @@ async fn main() {
         );
     }
 
+    let id = match server_id::load(&database) {
+        Ok(id) => id,
+        Err(reason) => {
+            println!("Couldn't get the server's ID: {reason}");
+            process::exit(1);
+        }
+    };
+
     let gateway_address = SocketAddr::new(config.address, config.gateway_port);
 
     // Listening on every address includes this computer's own, which the proxy can reach
@@ -116,12 +127,12 @@ async fn main() {
     let proxy_setting = "proxyPort in config/server.json";
     let proxy_listener = listen(proxy_address, "the proxy", proxy_setting).await;
 
-    let up = Arc::new(AtomicBool::new(false));
+    let started = Arc::new(OnceLock::new());
     let proxy_server = proxy::run(
         proxy_listener,
         config.image_port,
         gateway_target,
-        up.clone(),
+        started.clone(),
     );
 
     tokio::spawn(proxy_server);
@@ -180,15 +191,17 @@ async fn main() {
         None => println!("The feature flags and gateway servers are off"),
     }
 
-    // Every port is open now
-    up.store(true, Ordering::Release);
-
     let server = Arc::new(Server {
         config,
         database: Mutex::new(database),
         game_data,
         first_session_id: first_session_id(),
+        id,
+        login_codes: LoginCodes::default(),
     });
+
+    // Every port is open now. This is the only place it's set, so it can't fail
+    let _ = started.set(server.clone());
 
     let mut number = 0;
 

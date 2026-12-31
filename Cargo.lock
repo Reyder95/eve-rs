@@ -3337,6 +3337,7 @@ dependencies = [
 name = "server"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "config",
  "http-body-util",
  "hyper",
@@ -3344,6 +3345,8 @@ dependencies = [
  "patch",
  "rusqlite",
  "sde",
+ "serde",
+ "serde_json",
  "static-data",
  "tokio",
  "tokio-rustls",
