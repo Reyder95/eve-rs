@@ -51,6 +51,8 @@ pub struct ServerConfig {
     /// The certificates made when the client was set up, which it already trusts. Empty means
     /// the ones in `config/certificates`. Without any, the HTTPS side servers don't start.
     pub certificates_folder: PathBuf,
+    /// Turned on, the log has every reply sent to a client, not only its calls.
+    pub log_replies: bool,
 }
 
 impl ServerConfig {
@@ -77,6 +79,7 @@ impl Default for ServerConfig {
             feature_flags_port: 443,
             gateway_port: 26003,
             certificates_folder: PathBuf::new(),
+            log_replies: false,
         }
     }
 }
@@ -473,7 +476,7 @@ mod tests {
              \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
              \"alphaClones\": false,\n  \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
              \"featureFlagsPort\": 443,\n  \"gatewayPort\": 26003,\n  \
-             \"certificatesFolder\": \"\"\n}\n"
+             \"certificatesFolder\": \"\",\n  \"logReplies\": false\n}\n"
         );
     }
 
@@ -494,7 +497,7 @@ mod tests {
              \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
              \"alphaClones\": false,\n  \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
              \"featureFlagsPort\": 443,\n  \"gatewayPort\": 26003,\n  \
-             \"certificatesFolder\": \"\"\n}\n"
+             \"certificatesFolder\": \"\",\n  \"logReplies\": false\n}\n"
         );
     }
 
@@ -507,7 +510,7 @@ mod tests {
                     \"autoCreateAccounts\": false, \"checkPasswords\": true, \
                     \"alphaClones\": true, \"proxyPort\": 26102, \"imagePort\": 26101, \
                     \"featureFlagsPort\": 26443, \"gatewayPort\": 26103, \
-                    \"certificatesFolder\": \"C:/certs\"}";
+                    \"certificatesFolder\": \"C:/certs\", \"logReplies\": true}";
 
         fs::write(&path, text).unwrap();
 
@@ -522,6 +525,7 @@ mod tests {
         assert_eq!(config.feature_flags_port, 26443);
         assert_eq!(config.gateway_port, 26103);
         assert_eq!(config.certificates_folder, PathBuf::from("C:/certs"));
+        assert!(config.log_replies);
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 

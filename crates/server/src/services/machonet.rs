@@ -155,10 +155,13 @@ const SERVICES: &[(&str, Option<&str>)] = &[
     ("rewardMgr", None),
 ];
 
+/// Answers for `machoNet` and `pingService`.
 pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
         "GetServiceInfo" => Answer::Result(service_info()),
         "GetTime" => Answer::Result(PyValue::PyInteger(clock::now())),
+        // Keeps an idle connection open. The client ignores the answer
+        "Ping" => Answer::Result(PyValue::PyNone),
         _ => Answer::Unhandled,
     }
 }

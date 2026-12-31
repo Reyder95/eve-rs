@@ -92,7 +92,7 @@ async fn play(
                 println!("Connection {number} disconnected: its account logged in again");
 
                 let closed = handshake::transport_closed(DISCONNECTED);
-                send(&mut connection, number, &closed).await;
+                send(&mut connection, number, &closed, server).await;
                 return;
             }
             received = receive(&mut connection, number) => received,
@@ -107,7 +107,7 @@ async fn play(
         login.set_character(client.character_id());
 
         for message in &messages {
-            if !send(&mut connection, number, message).await {
+            if !send(&mut connection, number, message, server).await {
                 return;
             }
         }
@@ -125,7 +125,9 @@ async fn run_handshake(
     let mut accepted = None;
 
     // The server speaks first
-    if !send(connection, number, &handshake::version(PLAYERS_ONLINE)).await {
+    let version = handshake::version(PLAYERS_ONLINE);
+
+    if !send(connection, number, &version, server).await {
         return None;
     }
 
@@ -157,7 +159,7 @@ async fn run_handshake(
             }
             Outcome::LoggedIn(replies) => {
                 for reply in &replies {
-                    if !send(connection, number, reply).await {
+                    if !send(connection, number, reply, server).await {
                         return None;
                     }
                 }
@@ -207,7 +209,7 @@ async fn run_handshake(
 
                     if let Some(code) = refused.code() {
                         for reply in &handshake::refuse(code) {
-                            if !send(connection, number, reply).await {
+                            if !send(connection, number, reply, server).await {
                                 return None;
                             }
                         }
@@ -219,7 +221,7 @@ async fn run_handshake(
         };
 
         for reply in &replies {
-            if !send(connection, number, reply).await {
+            if !send(connection, number, reply, server).await {
                 return None;
             }
         }
@@ -284,10 +286,18 @@ async fn receive(connection: &mut Connection, number: usize) -> Option<PyValue> 
 }
 
 /// Sends one value, and says whether the connection is still there.
-async fn send(connection: &mut Connection, number: usize, value: &PyValue) -> bool {
+async fn send(
+    connection: &mut Connection,
+    number: usize,
+    value: &PyValue,
+    server: &Server,
+) -> bool {
     match connection.send(value).await {
         Ok(()) => {
-            println!("Connection {number} replied: {}", shown(value));
+            if server.config.log_replies {
+                println!("Connection {number} replied: {}", shown(value));
+            }
+
             true
         }
         Err(error) => {

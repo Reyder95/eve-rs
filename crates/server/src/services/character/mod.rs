@@ -7,6 +7,7 @@ pub mod achievements;
 pub mod appearance;
 pub mod bookmarks;
 pub mod crimewatch;
+pub mod decorations;
 pub mod home_station;
 pub mod jump_clones;
 pub mod manager;

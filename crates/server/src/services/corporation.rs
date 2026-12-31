@@ -7,6 +7,7 @@ use crate::clock;
 use crate::packet::Call;
 use crate::services::Answer;
 use crate::services::character::asked_about;
+use crate::services::character::decorations::medals;
 use crate::services::values::{empty_table, rowset, set, text};
 
 const OFFICE_COLUMNS: &[(&str, DbType)] = &[
@@ -32,6 +33,8 @@ pub fn call(call: &Call, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetInfoWindowDataForChar" => membership(call, server),
         "GetEmployementRecordAndCharacterTransfers" => employment(call, server),
+        // Corporations award medals
+        "GetMedalsReceived" => Answer::Result(medals()),
         // The names of the corporation's members. An NPC corporation doesn't list its members
         // yet
         "GetEveOwners" => Answer::Result(PyValue::PyList(vec![])),

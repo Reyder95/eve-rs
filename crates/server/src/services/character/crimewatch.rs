@@ -18,6 +18,8 @@ pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
         "GetClientStates" => Answer::Result(client_states()),
         "GetMySecurityStatus" => Answer::Result(PyValue::PyInteger(0)),
+        // Anyone's, for the character's window
+        "GetCharacterSecurityStatus" => Answer::Result(PyValue::PyFloat(0.0)),
         // What changed the security status
         "GetSecurityStatusTransactions" => Answer::Result(PyValue::PyList(vec![])),
         "GetMyKillRights" => Answer::Result(PyValue::PyList(vec![])),
@@ -72,7 +74,10 @@ mod tests {
     fn there_are_no_crimes_or_kill_rights() {
         let crimes = answer_in_game("crimewatch", "GetSecurityStatusTransactions");
 
+        let status = answer_in_game("crimewatch", "GetCharacterSecurityStatus");
+
         assert_eq!(crimes, "[]");
+        assert_eq!(status, "0.0");
         assert_eq!(answer_in_game("bountyProxy", "GetMyKillRights"), "[]");
     }
 }

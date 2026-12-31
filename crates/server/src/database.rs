@@ -81,6 +81,8 @@ pub const MIGRATIONS: &[&str] = &[
     );",
     // 7. The names players give their ships. NULL is a ship that was never renamed.
     "ALTER TABLE items ADD COLUMN name TEXT;",
+    // 8. The biography on each character's sheet.
+    "ALTER TABLE characters ADD COLUMN biography TEXT NOT NULL DEFAULT '';",
 ];
 
 #[derive(Debug)]

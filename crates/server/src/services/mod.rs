@@ -99,6 +99,7 @@ pub struct Caller {
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.service.as_str() {
         "machoNet" => machonet::call(call),
+        "pingService" => machonet::call(call),
         "charUnboundMgr" => char_unbound::call(call, caller, server),
         "config" => configuration::call(call, server),
         "invbroker" => inventory::call(call, caller, server),
@@ -131,6 +132,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "crimewatch" => character::crimewatch::call(call),
         "jumpTimers" => character::crimewatch::call(call),
         "bountyProxy" => character::crimewatch::call(call),
+        "facWarMgr" => character::decorations::call(call),
         "corpRegistry" => corporation::call(call, server),
         "corporationSvc" => corporation::call(call, server),
         "officeManager" => corporation::call(call, server),
