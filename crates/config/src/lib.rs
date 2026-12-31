@@ -308,6 +308,8 @@ pub struct Arguments {
     pub certificates_folder: Option<PathBuf>,
     pub address: Option<IpAddr>,
     pub port: Option<u16>,
+    /// The account to give a new password, instead of starting the server.
+    pub reset_password: Option<String>,
 }
 
 impl Arguments {
@@ -368,6 +370,10 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
                         return Err(ConfigError::BadArgument(message));
                     }
                 }
+            }
+            "--reset-password" => {
+                let value = value_after(args, index)?;
+                arguments.reset_password = Some(value.to_string());
             }
             _ => {
                 let message = format!("{name} isn't a valid argument");
@@ -618,6 +624,8 @@ mod tests {
             "0.0.0.0",
             "--port",
             "1",
+            "--reset-password",
+            "Scarlet",
         ]);
 
         let arguments = parse_arguments(&args).unwrap();
@@ -630,6 +638,7 @@ mod tests {
                 certificates_folder: Some(PathBuf::from("my certificates")),
                 address: Some(IpAddr::from([0, 0, 0, 0])),
                 port: Some(1),
+                reset_password: Some("Scarlet".to_string()),
             }
         );
     }

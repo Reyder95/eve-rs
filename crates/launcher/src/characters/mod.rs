@@ -5,7 +5,6 @@
 //! until the player agrees to it.
 
 pub mod commands;
-mod password;
 mod requests;
 mod server_sets;
 mod view;
@@ -242,7 +241,7 @@ fn sign_in(
     let hash = if login.password.is_empty() {
         String::new()
     } else {
-        password::hash(login.account, login.password)
+        password::hash_as_hex(login.account, login.password)
     };
 
     let account = login.account.trim();

@@ -1,13 +1,14 @@
 //! The hash the client sends in place of a password.
 //!
-//! The server compares hashes, so the launcher has to make the same one the client does.
+//! The server only stores and compares hashes. The launcher and a password reset have to make the
+//! same one the client does.
 
 use sha1::{Digest, Sha1};
 
 const EXTRA_ROUNDS: usize = 1000;
 
-/// The hash as hex. It depends on the account name too, but not on its upper and lower case.
-pub fn hash(account: &str, password: &str) -> String {
+/// It depends on the account name too, but not on its upper and lower case.
+pub fn hash(account: &str, password: &str) -> Vec<u8> {
     let salt = utf16(&account.trim().to_lowercase());
     let mut hash = sha1(&utf16(password), &salt);
 
@@ -15,9 +16,14 @@ pub fn hash(account: &str, password: &str) -> String {
         hash = sha1(&hash, &salt);
     }
 
+    hash
+}
+
+/// The hash as text, for sending in JSON.
+pub fn hash_as_hex(account: &str, password: &str) -> String {
     let mut hex = String::new();
 
-    for byte in hash {
+    for byte in hash(account, password) {
         hex.push_str(&format!("{byte:02x}"));
     }
 
@@ -50,8 +56,8 @@ mod tests {
         // Worked out separately, in Python
         let expected = "525150ab222e628dfe1861450b6a32950d586467";
 
-        assert_eq!(hash("Crimson", "made up password"), expected);
-        assert_eq!(hash(" crimson ", "made up password"), expected);
-        assert_ne!(hash("Crimson", "Made up password"), expected);
+        assert_eq!(hash_as_hex("Crimson", "made up password"), expected);
+        assert_eq!(hash_as_hex(" crimson ", "made up password"), expected);
+        assert_ne!(hash_as_hex("Crimson", "Made up password"), expected);
     }
 }
