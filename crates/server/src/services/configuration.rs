@@ -7,6 +7,7 @@ use crate::client::Server;
 use crate::packet::Call;
 use crate::services::Answer;
 use crate::services::character_details::{owner_columns, owner_row};
+use crate::services::inventory::naming::location_values;
 use crate::services::values::{set, text};
 
 pub fn call(call: &Call, server: &Server) -> Answer {
@@ -76,7 +77,7 @@ fn locations(call: &Call, server: &Server) -> Answer {
         };
 
         match ships::find_name(&database, &server.game_data, id) {
-            Ok(Some(name)) => rows.push(location_row(id, &name)),
+            Ok(Some(name)) => rows.push(PyValue::PyTuple(location_values(id, &name))),
             Ok(None) => println!("The client asked for the name of place {id}, which is unknown"),
             Err(error) => println!("Couldn't load the name of ship {id}: {error}"),
         }
@@ -97,20 +98,6 @@ fn locations(call: &Call, server: &Server) -> Answer {
     ]);
 
     Answer::Result(PyValue::PyTuple(vec![columns, PyValue::PyTuple(rows)]))
-}
-
-/// Ships don't say which solar system they're in, or where.
-fn location_row(id: i64, name: &str) -> PyValue {
-    PyValue::PyTuple(vec![
-        PyValue::PyInteger(id),
-        text(name),
-        PyValue::PyNone,
-        PyValue::PyFloat(0.0),
-        PyValue::PyFloat(0.0),
-        PyValue::PyFloat(0.0),
-        // For names that are translated
-        PyValue::PyNone,
-    ])
 }
 
 fn first_list(args: &PyValue) -> Option<&[PyValue]> {
@@ -190,7 +177,7 @@ mod tests {
 
         let expected = "((b\"locationID\", b\"locationName\", b\"solarSystemID\", b\"x\", \
             b\"y\", b\"z\", b\"locationNameID\"), \
-            ((1000000000001, b\"Bob\\'s Dinghy\", None, 0.0, 0.0, 0.0, None),))";
+            ((1000000000001, \"Bob's Dinghy\", None, 0.0, 0.0, 0.0, None),))";
 
         match super::call(&call, &server) {
             Answer::Result(answer) => assert_eq!(answer.to_string(), expected),

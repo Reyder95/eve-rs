@@ -1,6 +1,7 @@
 //! Inventory: what items are and where they are.
 
 mod moving;
+pub mod naming;
 pub mod places;
 mod repackaging;
 pub mod rows;
@@ -47,6 +48,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "MultiMerge" => stacking::multi_merge(call, character, server),
         "StackAll" => stacking::stack_all(call, character, server),
         "SplitStack" => stacking::split_stack(call, character, server),
+        "SetLabel" => naming::set_label(call, character, server),
         "TrashItems" => trash::trash_items(call, character, server),
         "RepackageItems" => repackaging::repackage_items(call, character, server),
         _ => Answer::Unhandled,

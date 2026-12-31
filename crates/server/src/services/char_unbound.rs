@@ -3,7 +3,7 @@
 use wire::PyValue;
 
 use crate::characters::creation::{self, Choices, Refused};
-use crate::characters::saved;
+use crate::characters::{saved, ships};
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::character_details::selection_details;
@@ -138,8 +138,8 @@ fn read_choices(args: &PyValue) -> Option<Choices> {
 
 /// The account, its extra skill training slots, its characters, and their wars.
 fn selection_data(caller: &Caller, server: &Server) -> Answer {
-    let saved = match saved::for_account(&server.lock_database(), caller.account_id) {
-        Ok(saved) => saved,
+    let characters = match characters_details(caller.account_id, server) {
+        Ok(characters) => characters,
         Err(error) => {
             println!(
                 "Couldn't load the characters of account {}: {error}",
@@ -150,12 +150,6 @@ fn selection_data(caller: &Caller, server: &Server) -> Answer {
         }
     };
 
-    let mut characters = Vec::new();
-
-    for character in &saved {
-        characters.push(selection_details(character, &server.game_data));
-    }
-
     // Training slots and wars don't exist yet
     Answer::Result(PyValue::PyTuple(vec![
         PyValue::PyList(vec![account_details(caller)]),
@@ -163,6 +157,25 @@ fn selection_data(caller: &Caller, server: &Server) -> Answer {
         PyValue::PyList(characters),
         PyValue::PyList(vec![]),
     ]))
+}
+
+fn characters_details(account_id: i64, server: &Server) -> rusqlite::Result<Vec<PyValue>> {
+    let database = server.lock_database();
+    let mut characters = Vec::new();
+
+    for character in saved::for_account(&database, account_id)? {
+        let ship_name = match character.ship_id {
+            Some(ship_id) => ships::find_name(&database, &server.game_data, ship_id)?,
+            None => None,
+        };
+
+        let ship_name = ship_name.unwrap_or_default();
+        let details = selection_details(&character, &ship_name, &server.game_data);
+
+        characters.push(details);
+    }
+
+    Ok(characters)
 }
 
 fn account_details(caller: &Caller) -> PyValue {
@@ -179,6 +192,7 @@ fn account_details(caller: &Caller) -> PyValue {
 mod tests {
     use super::*;
     use crate::accounts;
+    use crate::items;
     use crate::services::tests::{ACCOUNT_ID, call_to, caller, create_character, server};
 
     #[test]
@@ -213,6 +227,7 @@ mod tests {
     fn a_created_character_is_in_the_list() {
         let server = server();
         call_with(&server, "CreateCharacterWithDoll", creation_args("Bob"));
+        items::rename(&server.lock_database(), 1_000_000_000_001, "Boaty").unwrap();
 
         let data = match call_with(&server, "GetCharacterSelectionData", vec![]) {
             Answer::Result(PyValue::PyTuple(data)) => data,
@@ -220,7 +235,7 @@ mod tests {
         };
 
         let saved = saved::for_account(&server.lock_database(), caller().account_id).unwrap();
-        let bob = selection_details(&saved[0], &server.game_data);
+        let bob = selection_details(&saved[0], "Boaty", &server.game_data);
 
         assert_eq!(saved[0].name, "Bob");
         assert_eq!(data[2], PyValue::PyList(vec![bob]));

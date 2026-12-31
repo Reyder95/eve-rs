@@ -49,6 +49,13 @@ pub enum Answer {
         result: PyValue,
         changes: Vec<Change>,
     },
+    /// These items have new names, each with its ID. The client keeps the names it knows, so it
+    /// needs them before it hears what else changed.
+    Renamed {
+        result: PyValue,
+        names: Vec<(i64, String)>,
+        changes: Vec<Change>,
+    },
     /// The player boarded another ship. This is the character as it is now. The client has to know
     /// before it gets the result.
     Boarded {

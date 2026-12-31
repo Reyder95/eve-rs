@@ -4,7 +4,6 @@ use static_data::StaticData;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
-use crate::characters::ships;
 use crate::clock;
 use crate::services::values::{key_val, text};
 
@@ -17,10 +16,13 @@ pub struct Location {
 
 /// What the character selection screen shows about one character. The fields and their order are
 /// the recording's.
-pub fn selection_details(character: &Character, game_data: &StaticData) -> PyValue {
+pub fn selection_details(
+    character: &Character,
+    ship_name: &str,
+    game_data: &StaticData,
+) -> PyValue {
     let location = find_location(character.station_id, game_data);
     let type_id = character_type(character.bloodline_id);
-    let ship_name = ship_name(character, game_data);
     let created = clock::from_unix_seconds(character.created_at);
 
     key_val(vec![
@@ -53,7 +55,7 @@ pub fn selection_details(character: &Character, game_data: &StaticData) -> PyVal
         ("balanceChange", PyValue::PyFloat(0.0)),
         ("skillPoints", PyValue::PyInteger(character.skill_points)),
         ("shipTypeID", integer_or_none(character.ship_type_id)),
-        ("shipName", text(&ship_name)),
+        ("shipName", PyValue::PyUnicodeString(ship_name.to_string())),
         ("securityRating", PyValue::PyFloat(0.0)),
         ("securityStatus", PyValue::PyFloat(0.0)),
         ("title", text("")),
@@ -141,13 +143,6 @@ pub fn find_location(station_id: i64, game_data: &StaticData) -> Location {
     location
 }
 
-fn ship_name(character: &Character, game_data: &StaticData) -> String {
-    match character.ship_type_id {
-        Some(ship_type_id) => ships::name(&character.name, ship_type_id, game_data),
-        None => String::new(),
-    }
-}
-
 pub fn integer_or_none(number: Option<i64>) -> PyValue {
     match number {
         Some(number) => PyValue::PyInteger(number),
@@ -186,14 +181,14 @@ mod tests {
             b\"allianceID\": None, b\"factionID\": None, b\"stationID\": 2000, \
             b\"solarSystemID\": 200, b\"constellationID\": 20, b\"regionID\": 1, \
             b\"balance\": 0.0, b\"plexBalance\": 0, b\"balanceChange\": 0.0, \
-            b\"skillPoints\": 16000, b\"shipTypeID\": 100, b\"shipName\": b\"Bob\\'s Dinghy\", \
+            b\"skillPoints\": 16000, b\"shipTypeID\": 100, b\"shipName\": \"Bob's Dinghy\", \
             b\"securityRating\": 0.0, b\"securityStatus\": 0.0, b\"title\": b\"\", \
             b\"unreadMailCount\": 0, b\"paperdollState\": 0, b\"lockTypeID\": None, \
             b\"logoffDate\": 116444736000000000, b\"skillTypeID\": None, b\"toLevel\": None, \
             b\"trainingStartTime\": None, b\"trainingEndTime\": None, b\"queueEndTime\": None, \
             b\"finishSP\": None, b\"trainedSP\": None, b\"finishedSkills\": 0})";
 
-        let details = selection_details(&bob(), &game_data());
+        let details = selection_details(&bob(), "Bob's Dinghy", &game_data());
 
         assert_eq!(details.to_string(), expected);
     }

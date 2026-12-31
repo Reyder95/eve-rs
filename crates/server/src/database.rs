@@ -79,6 +79,8 @@ pub const MIGRATIONS: &[&str] = &[
         points INTEGER NOT NULL CHECK (points >= 0),
         PRIMARY KEY (character_id, type_id)
     );",
+    // 7. The names players give their ships. NULL is a ship that was never renamed.
+    "ALTER TABLE items ADD COLUMN name TEXT;",
 ];
 
 #[derive(Debug)]

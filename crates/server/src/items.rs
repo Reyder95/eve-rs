@@ -132,9 +132,27 @@ pub fn assemble(database: &Connection, item: &Item) -> rusqlite::Result<Change> 
     })
 }
 
-/// Packages an assembled item. It keeps its ID.
+/// Saves the name a player gave an item.
+pub fn rename(database: &Connection, id: i64, name: &str) -> rusqlite::Result<()> {
+    database.execute("UPDATE items SET name = ?1 WHERE id = ?2", (name, id))?;
+    Ok(())
+}
+
+/// The name a player gave the item. None if it was never renamed or doesn't exist.
+pub fn find_name(database: &Connection, id: i64) -> rusqlite::Result<Option<String>> {
+    let query = "SELECT name FROM items WHERE id = ?1";
+
+    match database.query_row(query, [id], |row| row.get(0)) {
+        Ok(name) => Ok(name),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Packages an assembled item. It keeps its ID, but not the name a player gave it.
 pub fn repackage(database: &Connection, item: &Item) -> rusqlite::Result<Change> {
-    database.execute("UPDATE items SET assembled = 0 WHERE id = ?1", [item.id])?;
+    let update = "UPDATE items SET assembled = 0, name = NULL WHERE id = ?1";
+    database.execute(update, [item.id])?;
 
     Ok(Change {
         before: Some(item.clone()),

@@ -84,7 +84,15 @@ pub fn argument(args: &PyValue, index: usize) -> Option<&PyValue> {
 }
 
 pub fn text_at(args: &PyValue, index: usize) -> Option<String> {
-    match argument(args, index) {
+    read_text(argument(args, index))
+}
+
+pub fn text_named(kwargs: &PyValue, name: &str) -> Option<String> {
+    read_text(named(kwargs, name))
+}
+
+fn read_text(value: Option<&PyValue>) -> Option<String> {
+    match value {
         Some(PyValue::PyUnicodeString(text)) => Some(text.clone()),
         Some(PyValue::PyString(bytes)) => Some(String::from_utf8_lossy(bytes).to_string()),
         _ => None,

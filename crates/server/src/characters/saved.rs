@@ -3,7 +3,8 @@
 use rusqlite::{Connection, Row};
 
 /// Each character, along with the type of the ship it's in and its skill points.
-const SELECT: &str = "SELECT characters.id, name, race_id, bloodline_id, gender, ancestry_id,
+const SELECT: &str =
+    "SELECT characters.id, characters.name, race_id, bloodline_id, gender, ancestry_id,
         school_id, corporation_id, station_id, ship_id, items.type_id, created_at,
         (SELECT coalesce(sum(points), 0) FROM skills WHERE character_id = characters.id)
     FROM characters LEFT JOIN items ON items.id = ship_id";
@@ -56,7 +57,7 @@ pub fn find(database: &Connection, id: i64) -> rusqlite::Result<Option<Character
 
 /// Capital letters don't matter.
 pub fn find_by_name(database: &Connection, name: &str) -> rusqlite::Result<Option<Character>> {
-    let query = format!("{SELECT} WHERE name = ?1");
+    let query = format!("{SELECT} WHERE characters.name = ?1");
 
     match database.query_row(&query, [name], read_character) {
         Ok(character) => Ok(Some(character)),

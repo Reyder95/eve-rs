@@ -6,6 +6,7 @@ use crate::bound::BoundObjects;
 use crate::client::{Server, shown};
 use crate::handshake::{NODE_ID, Session};
 use crate::packet::{self, Call, Packet};
+use crate::services::inventory::naming::name_notice;
 use crate::services::inventory::rows::change_notices;
 use crate::services::{self, Answer, Caller};
 use crate::session;
@@ -190,6 +191,29 @@ impl Client {
                     call.method,
                     changes.len()
                 );
+
+                for notice in change_notices(&changes, &server.game_data) {
+                    self.notify("OnItemsChanged", notice);
+                }
+
+                Ok(result)
+            }
+            Answer::Renamed {
+                result,
+                names,
+                changes,
+            } => {
+                println!(
+                    "Connection {number} called {}.{}, {} new names, {} item changes",
+                    call.service,
+                    call.method,
+                    names.len(),
+                    changes.len()
+                );
+
+                for (id, name) in &names {
+                    self.notify("OnCfgDataChanged", name_notice(*id, name));
+                }
 
                 for notice in change_notices(&changes, &server.game_data) {
                     self.notify("OnItemsChanged", notice);

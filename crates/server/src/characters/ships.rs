@@ -47,6 +47,10 @@ pub fn find_name(
         None => return Ok(None),
     };
 
+    if let Some(name) = items::find_name(database, ship_id)? {
+        return Ok(Some(name));
+    }
+
     match saved::find(database, ship.owner_id)? {
         Some(owner) => Ok(Some(name(&owner.name, ship.type_id, game_data))),
         None => Ok(None),
