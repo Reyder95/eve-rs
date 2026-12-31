@@ -34,24 +34,26 @@ function showSettings() {
 // Client folder
 
 function showClientFolder() {
+  const starting = shared.gamesStarting > 0;
+
   if (shared.client !== null) {
     const { folder, state, message } = shared.client;
     const canRestore = state === "patched" || state === "patchedElsewhere";
 
     clientFolder.textContent = folder || "Not selected";
     clientMessage.textContent = message;
-    restoreButton.disabled = shared.gameStarting || !canRestore;
+    restoreButton.disabled = starting || !canRestore;
   }
 
   if (shared.clientError !== null) {
     clientMessage.textContent = shared.clientError;
   }
 
-  browseButton.disabled = shared.clientBusy;
+  browseButton.disabled = starting || shared.choosingClient;
 }
 
 export async function chooseClient() {
-  shared.clientBusy = true;
+  shared.choosingClient = true;
   changed();
 
   try {
@@ -74,7 +76,7 @@ export async function chooseClient() {
     showTab("settings");
   }
 
-  shared.clientBusy = false;
+  shared.choosingClient = false;
   changed();
 }
 

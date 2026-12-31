@@ -16,10 +16,11 @@ export const shared = {
   client: null,
   clientError: null,
 
-  // Set while the game is starting or a client folder is being chosen
-  clientBusy: false,
+  // Set while a client folder is being chosen
+  choosingClient: false,
 
-  gameStarting: false,
+  // How many clients haven't opened their window yet
+  gamesStarting: 0,
 
   // Set while the client is being patched or restored
   patching: false,

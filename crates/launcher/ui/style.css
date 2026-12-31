@@ -639,8 +639,41 @@ h3 {
 /* The buttons go to the right, after the name and badge */
 .account-head h3:only-of-type {
   flex: 1;
+  min-width: 0;
+}
+
+.account-name {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 4px 0;
+  text-align: left;
+}
+
+.account-name span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.chevron {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 0.15s;
+}
+
+.collapsed .chevron {
+  transform: rotate(-45deg);
+}
+
+.collapsed .character,
+.account:not(.collapsed) .when-collapsed {
+  display: none;
 }
 
 .account-head .secondary {

@@ -30,16 +30,21 @@ let sets = null;
 // The set being shown, or null for the one in use
 let shownId = null;
 
-// The key of the account Play was pressed for, until the client's window opens. From then on the
-// server sets say whether it's starting
-let pressed = null;
+// The keys of the accounts Play was pressed for, until their client's window opens. From then on
+// the server sets say whether they're starting
+const pressed = new Set();
 
 // The character last started for each account, which shows the loading circle. It's null for
 // creating one
 const lastStarted = new Map();
 
+// The keys of the collapsed accounts, which are still collapsed when the launcher opens again
+const COLLAPSED = "collapsedAccounts";
+const collapsed = new Set(JSON.parse(localStorage.getItem(COLLAPSED) || "[]"));
+
 // Counts the refreshes, so an answer that arrives after a newer one started is discarded
 let lastRefresh = 0;
+let newestRefresh = null;
 
 // What the dropdown's options were last built from
 let listed = "";
@@ -48,10 +53,14 @@ let listed = "";
 // would interrupt a click
 let built = "";
 
-async function refresh() {
+// Finishes once the newest server sets are shown
+function refresh() {
   lastRefresh += 1;
-  const thisRefresh = lastRefresh;
+  newestRefresh = loadSets(lastRefresh);
+  return newestRefresh;
+}
 
+async function loadSets(thisRefresh) {
   let newSets = sets;
   let failure = null;
 
@@ -62,6 +71,7 @@ async function refresh() {
   }
 
   if (thisRefresh !== lastRefresh) {
+    await newestRefresh;
     return;
   }
 
@@ -134,7 +144,7 @@ function showBar(set) {
   message.textContent = messageFor(set);
 
   switchButton.hidden = set.inUse;
-  switchButton.disabled = shared.serverBusy || shared.gameStarting;
+  switchButton.disabled = shared.serverBusy || shared.gamesStarting > 0;
 
   signInButton.hidden = !set.inUse;
   signInButton.disabled = !set.online || set.newAddress !== null;
@@ -178,8 +188,8 @@ function cantPlay(set) {
     return "The client isn't patched";
   }
 
-  if (shared.clientBusy) {
-    return "The client is busy";
+  if (shared.choosingClient) {
+    return "The client folder is being changed";
   }
 
   return "";
@@ -189,7 +199,7 @@ function cantPlay(set) {
 
 function showAccounts(set) {
   const reason = cantPlay(set);
-  const data = JSON.stringify([set, reason, pressed]);
+  const data = JSON.stringify([set, reason, Array.from(pressed)]);
 
   if (data === built) {
     return;
@@ -212,12 +222,18 @@ function emptyText(set) {
 function accountCard(set, account, reason) {
   const card = element("div", "card account");
   const head = element("div", "account-head");
-  head.append(element("h3", "", account.name));
+  const name = element("h3", "");
+
+  name.append(collapseButton(set, account, card));
+  head.append(name);
 
   if (isStarting(set, account)) {
     head.append(element("span", "badge", "Starting"));
   } else if (account.loggedIn && account.inGame === null) {
     head.append(element("span", "badge good", "Selecting Character"));
+  } else if (account.loggedIn) {
+    // The character's own badge is hidden while the account is collapsed
+    head.append(element("span", "badge good when-collapsed", "In Game"));
   }
 
   if (!account.signedIn) {
@@ -243,6 +259,36 @@ function accountCard(set, account, reason) {
   }
 
   return card;
+}
+
+// The account's name, which collapses its card
+function collapseButton(set, account, card) {
+  const key = accountKey(set, account);
+
+  const name = button("", "account-name", () => {
+    setCollapsed(key, !collapsed.has(key));
+    showCollapsed();
+  });
+
+  const showCollapsed = () => {
+    card.classList.toggle("collapsed", collapsed.has(key));
+    name.setAttribute("aria-expanded", String(!collapsed.has(key)));
+  };
+
+  name.append(element("span", "chevron"));
+  name.append(element("span", "", account.name));
+  showCollapsed();
+  return name;
+}
+
+function setCollapsed(key, isCollapsed) {
+  if (isCollapsed) {
+    collapsed.add(key);
+  } else {
+    collapsed.delete(key);
+  }
+
+  localStorage.setItem(COLLAPSED, JSON.stringify(Array.from(collapsed)));
 }
 
 function characterRow(set, account, character, reason) {
@@ -281,13 +327,15 @@ function accountKey(set, account) {
 }
 
 async function startCharacter(set, account, character) {
-  pressed = accountKey(set, account);
-  lastStarted.set(pressed, character);
+  const key = accountKey(set, account);
+
+  pressed.add(key);
+  lastStarted.set(key, character);
 
   await playGame("play_character", { set: set.id, account: account.name, character });
   await refresh();
 
-  pressed = null;
+  pressed.delete(key);
   show();
 }
 
@@ -296,7 +344,7 @@ function isStarting(set, account) {
     return false;
   }
 
-  return account.starting || pressed === accountKey(set, account);
+  return account.starting || pressed.has(accountKey(set, account));
 }
 
 // Why the account can't be played, or "" if it can. An account can only be logged in once
@@ -337,6 +385,7 @@ function signIn(name) {
 }
 
 function signOut(set, account) {
+  setCollapsed(accountKey(set, account), false);
   return change("sign_out", { set: set.id, account: account.name });
 }
 

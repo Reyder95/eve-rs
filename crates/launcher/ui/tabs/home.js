@@ -94,11 +94,13 @@ function serverActive() {
 }
 
 function showGameButton() {
-  if (shared.gameStarting) {
+  const starting = shared.gamesStarting > 0;
+
+  if (starting) {
     gameButton.textContent = "Starting...";
   }
 
-  if (shared.clientBusy) {
+  if (starting || shared.choosingClient) {
     gameButton.disabled = true;
     return;
   }
@@ -169,10 +171,10 @@ function pressGameButton() {
   }
 }
 
-// `command` is what starts the game: at the login screen, or as a character
+// `command` is what starts the game: at the login screen, or as a character. Several can start at
+// the same time
 export async function playGame(command, values) {
-  shared.gameStarting = true;
-  shared.clientBusy = true;
+  shared.gamesStarting += 1;
   changed();
 
   try {
@@ -184,8 +186,7 @@ export async function playGame(command, values) {
   // The client may have changed since the last check, which would be why it didn't start
   await loadClient();
 
-  shared.gameStarting = false;
-  shared.clientBusy = false;
+  shared.gamesStarting -= 1;
   changed();
 }
 
