@@ -5,6 +5,7 @@
 
 mod attributes;
 mod corporations;
+mod effects;
 mod items;
 mod map;
 mod origins;
@@ -20,6 +21,7 @@ use rusqlite::{Connection, OpenFlags};
 
 pub use crate::attributes::Attributes;
 pub use crate::corporations::Corporation;
+pub use crate::effects::{Effect, Modifier, Owner, Target};
 pub use crate::items::{Category, Group, ItemType};
 pub use crate::map::{Constellation, Position, Region, SolarSystem, Station};
 pub use crate::origins::{Bloodline, Race, School};
@@ -27,12 +29,12 @@ pub use crate::origins::{Bloodline, Race, School};
 pub const STATIC_FILE: &str = "static.db";
 
 /// Goes up whenever any table changes. A file with another version has to be made again.
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 
 const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
 /// Everything in the file. Each map goes by ID.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct StaticData {
     /// The build of the game the data was made from.
     pub build: i64,
@@ -41,6 +43,9 @@ pub struct StaticData {
     pub types: HashMap<i64, ItemType>,
     /// By type ID. Types without any stats aren't in it.
     pub attributes: HashMap<i64, Attributes>,
+    pub effects: HashMap<i64, Effect>,
+    /// The IDs of each type's effects, in order. Types without any aren't in it.
+    pub type_effects: HashMap<i64, Vec<i64>>,
     pub regions: HashMap<i64, Region>,
     pub constellations: HashMap<i64, Constellation>,
     pub solar_systems: HashMap<i64, SolarSystem>,
@@ -124,6 +129,7 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     transaction.execute_batch(SOURCE_TABLE)?;
     transaction.execute_batch(items::TABLES)?;
     transaction.execute_batch(attributes::TABLES)?;
+    transaction.execute_batch(effects::TABLES)?;
     transaction.execute_batch(map::TABLES)?;
     transaction.execute_batch(corporations::TABLES)?;
     transaction.execute_batch(origins::TABLES)?;
@@ -133,6 +139,7 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     transaction.execute("INSERT INTO source (build) VALUES (?1)", [data.build])?;
     items::fill(&transaction, data)?;
     attributes::fill(&transaction, data)?;
+    effects::fill(&transaction, data)?;
     map::fill(&transaction, data)?;
     corporations::fill(&transaction, data)?;
     origins::fill(&transaction, data)?;
@@ -176,6 +183,8 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
     let groups = items::read_groups(database)?;
     let types = items::read_types(database)?;
     let attributes = attributes::read(database)?;
+    let effects = effects::read(database)?;
+    let type_effects = effects::read_types(database)?;
     let regions = map::read_regions(database)?;
     let constellations = map::read_constellations(database)?;
     let solar_systems = map::read_solar_systems(database)?;
@@ -191,6 +200,8 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
         groups,
         types,
         attributes,
+        effects,
+        type_effects,
         regions,
         constellations,
         solar_systems,
@@ -247,6 +258,32 @@ mod tests {
             portion_size: 1,
             base_price: 250.0,
             market_group_id: None,
+        };
+
+        let mut modifiers = Vec::new();
+
+        for (owner, target) in [
+            (Owner::Item, Target::Itself),
+            (Owner::Ship, Target::Fitted),
+            (Owner::Structure, Target::FittedGroup(10)),
+            (Owner::Target, Target::FittedWithSkill(Some(100))),
+            (Owner::Other, Target::FittedWithSkill(None)),
+            (Owner::Character, Target::OwnedWithSkill(None)),
+        ] {
+            modifiers.push(Modifier {
+                owner,
+                target,
+                attribute_id: 9,
+                source_id: 70,
+                operation: 6,
+            });
+        }
+
+        let effect = Effect {
+            id: 11,
+            category_id: 0,
+            name: "rowingBonus".to_string(),
+            modifiers,
         };
 
         let region = Region {
@@ -321,6 +358,8 @@ mod tests {
             groups: HashMap::from([(10, group)]),
             types: HashMap::from([(100, item)]),
             attributes: HashMap::from([(100, Attributes::from([(9, 150.0), (70, 4.35)]))]),
+            effects: HashMap::from([(11, effect)]),
+            type_effects: HashMap::from([(100, vec![11])]),
             regions: HashMap::from([(2, region)]),
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),

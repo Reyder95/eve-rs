@@ -191,15 +191,21 @@ fn client_error(message: &str, values: Vec<(PyValue, PyValue)>) -> PyValue {
     let message = text(message);
     let values = PyValue::PyDict(values);
 
-    let state = PyValue::PyDict(vec![
+    let fields = vec![
         (text("msg"), message.clone()),
         (text("dict"), values.clone()),
-    ]);
+    ];
 
+    instance("eveexceptions.UserError", vec![message, values], fields)
+}
+
+/// An object of one of the client's classes. The client creates it with the arguments, then sets
+/// the fields.
+pub fn instance(class: &str, arguments: Vec<PyValue>, fields: Vec<(PyValue, PyValue)>) -> PyValue {
     let header = PyValue::PyTuple(vec![
-        PyValue::PyToken("eveexceptions.UserError".to_string()),
-        PyValue::PyTuple(vec![message, values]),
-        state,
+        PyValue::PyToken(class.to_string()),
+        PyValue::PyTuple(arguments),
+        PyValue::PyDict(fields),
     ]);
 
     PyValue::PyObjectEx {

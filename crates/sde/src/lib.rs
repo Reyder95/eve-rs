@@ -6,6 +6,7 @@
 mod attributes;
 mod corporations;
 mod download;
+mod effects;
 mod map;
 mod origins;
 
@@ -117,7 +118,8 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
     let categories = read_categories(archive)?;
     let groups = read_groups(archive)?;
     let types = read_types(archive)?;
-    let attributes = attributes::read(archive)?;
+    let stats = attributes::read(archive)?;
+    let effects = effects::read(archive)?;
     let regions = map::read_regions(archive)?;
     let constellations = map::read_constellations(archive)?;
     let solar_systems = map::read_solar_systems(archive)?;
@@ -132,7 +134,9 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
         categories,
         groups,
         types,
-        attributes,
+        attributes: stats.attributes,
+        effects,
+        type_effects: stats.effects,
         regions,
         constellations,
         solar_systems,
@@ -293,6 +297,7 @@ mod tests {
             ("groups.jsonl", one_line(GROUP)),
             ("types.jsonl", types.to_string()),
             ("typeDogma.jsonl", String::new()),
+            ("dogmaEffects.jsonl", String::new()),
             ("mapRegions.jsonl", String::new()),
             ("mapConstellations.jsonl", String::new()),
             ("mapSolarSystems.jsonl", String::new()),

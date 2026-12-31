@@ -1,5 +1,6 @@
 //! The skills each character has.
 
+use dogma::Levels;
 use rusqlite::Connection;
 use static_data::StaticData;
 
@@ -43,6 +44,17 @@ pub fn for_character(database: &Connection, character_id: i64) -> rusqlite::Resu
     }
 
     Ok(skills)
+}
+
+/// Only the level of each of the character's skills.
+pub fn levels(database: &Connection, character_id: i64) -> rusqlite::Result<Levels> {
+    let mut levels = Levels::new();
+
+    for skill in for_character(database, character_id)? {
+        levels.insert(skill.type_id, skill.level);
+    }
+
+    Ok(levels)
 }
 
 pub fn rank(type_id: i64, game_data: &StaticData) -> i64 {

@@ -6,11 +6,15 @@ use static_data::{ItemType, StaticData};
 use wire::PyValue;
 
 use crate::characters::saved::Character;
+use crate::characters::skills;
 use crate::items::{self, Change, Item};
 use crate::services::Answer;
 use crate::services::values::argument;
 
 const SHIP_CATEGORY: i64 = 6;
+
+/// The attribute for the size of a ship's cargo hold.
+const CARGO_CAPACITY: i64 = 38;
 
 /// The client sends this instead of a flag for "anywhere in there".
 const NO_FLAG: i64 = 0;
@@ -123,12 +127,37 @@ pub fn find_place(
     }
 
     match flag {
-        NO_FLAG | items::CARGO_FLAG => Ok(Place {
-            id: place_id,
-            flag_id: items::CARGO_FLAG,
-            capacity: Some(ship_type.capacity),
-        }),
+        NO_FLAG | items::CARGO_FLAG => {
+            let capacity = cargo_capacity(database, game_data, character, &ship, ship_type)?;
+
+            Ok(Place {
+                id: place_id,
+                flag_id: items::CARGO_FLAG,
+                capacity: Some(capacity),
+            })
+        }
         _ => Err(refused("Items can't be put there yet.")),
+    }
+}
+
+/// Skills only count for the ship the character is in. The client shows the others without them.
+fn cargo_capacity(
+    database: &Connection,
+    game_data: &StaticData,
+    character: &Character,
+    ship: &Item,
+    ship_type: &ItemType,
+) -> Result<f64, Problem> {
+    if character.ship_id != Some(ship.id) {
+        return Ok(ship_type.capacity);
+    }
+
+    let levels = skills::levels(database, character.id)?;
+    let attributes = dogma::ship_attributes(ship.type_id, &levels, game_data);
+
+    match attributes.get(&CARGO_CAPACITY) {
+        Some(capacity) => Ok(*capacity),
+        None => Ok(ship_type.capacity),
     }
 }
 

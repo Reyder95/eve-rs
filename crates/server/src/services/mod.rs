@@ -21,6 +21,7 @@ mod notifications;
 mod population;
 mod raffle;
 mod ship;
+mod skill_bonuses;
 mod station;
 mod subscription;
 mod tutorial;
@@ -377,6 +378,8 @@ pub mod tests {
             groups: HashMap::from([(10, group), (11, rope_group), (12, skill_group)]),
             types: HashMap::from([(100, ship), (101, rope), (102, rowing), (103, sailing)]),
             attributes: HashMap::from([(100, ship_attributes), (102, rowing_attributes)]),
+            effects: HashMap::new(),
+            type_effects: HashMap::new(),
             regions: HashMap::new(),
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),

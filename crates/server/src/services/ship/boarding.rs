@@ -22,6 +22,11 @@ pub fn board_ship(call: &Call, character: &Character, server: &Server) -> Answer
 
     let mut database = server.lock_database();
 
+    let levels = match skills::levels(&database, character.id) {
+        Ok(levels) => levels,
+        Err(error) => return refusal(Problem::Database(error)),
+    };
+
     let (ship, removed) = match board(&mut database, &server.game_data, character, ship_id) {
         Ok(boarded) => boarded,
         Err(problem) => return refusal(problem),
@@ -33,7 +38,7 @@ pub fn board_ship(call: &Call, character: &Character, server: &Server) -> Answer
         ..character.clone()
     };
 
-    let result = dogma::state(&character, &Some(ship), &server.game_data);
+    let result = dogma::state(&character, &Some(ship), &levels, &server.game_data);
 
     Answer::Boarded {
         character,

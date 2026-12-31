@@ -1,12 +1,13 @@
 //! The stats of the character and their ship. EVE calls this dogma.
 //!
-//! These are the stats from the game data. What skills and modules change about them isn't
-//! worked out yet.
+//! Skills are included. What modules change about the stats isn't worked out yet.
 
+use dogma::Levels;
 use static_data::{Attributes, StaticData};
 use wire::{DbType, PyValue};
 
 use crate::characters::saved::Character;
+use crate::characters::skills;
 use crate::client::Server;
 use crate::clock;
 use crate::items::{self, Item};
@@ -14,13 +15,9 @@ use crate::packet::Call;
 use crate::services::character_details::{character_type, integer_or_none};
 use crate::services::inventory::rows::item_row;
 use crate::services::values::{argument, columns, key_val};
-use crate::services::{Answer, Caller};
+use crate::services::{Answer, Caller, skill_bonuses};
 
-const MASS: i64 = 4;
 const CAPACITOR_CHARGE: i64 = 18;
-const CARGO_CAPACITY: i64 = 38;
-const VOLUME: i64 = 161;
-const RADIUS: i64 = 162;
 const SHIELD_CAPACITY: i64 = 263;
 const SHIELD_CHARGE: i64 = 264;
 const ARMOR_DAMAGE: i64 = 266;
@@ -68,8 +65,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
 /// Everything the client needs to work out stats by itself. It says whether it wants the
 /// character's too, which it does when it enters the game but not when it changes places.
 fn all_info(call: &Call, character: &Character, server: &Server) -> Answer {
-    let ship = match find_ship(character, server) {
-        Ok(ship) => ship,
+    let (ship, levels) = match ship_and_levels(character, server) {
+        Ok(found) => found,
         Err(error) => {
             println!("Couldn't load the ship of {}: {error}", character.id);
             return Answer::Refused("The server couldn't load your ship.".to_string());
@@ -80,14 +77,14 @@ fn all_info(call: &Call, character: &Character, server: &Server) -> Answer {
     let game_data = &server.game_data;
 
     let character_info = match argument(&call.args, 0) {
-        Some(PyValue::PyBool(true)) => character_info(character, game_data),
+        Some(PyValue::PyBool(true)) => character_info(character, &levels, game_data),
         _ => nothing.clone(),
     };
 
     let mut ship_info = nothing.clone();
 
     if let Some(ship) = &ship {
-        let attributes = ship_attributes(ship, game_data);
+        let attributes = ship_attributes(ship, &levels, game_data);
         ship_info = by_id(ship.id, item_info(ship, &attributes, game_data));
     }
 
@@ -98,29 +95,31 @@ fn all_info(call: &Call, character: &Character, server: &Server) -> Answer {
         ("locationInfo", nothing),
         ("shipInfo", ship_info),
         ("activeShipID", integer_or_none(character.ship_id)),
-        ("shipState", state(character, &ship, game_data)),
+        ("shipState", state(character, &ship, &levels, game_data)),
         ("charInfo", character_info),
     ]))
 }
 
-fn find_ship(character: &Character, server: &Server) -> rusqlite::Result<Option<Item>> {
-    match character.ship_id {
-        Some(ship_id) => items::find(&server.lock_database(), ship_id),
-        None => Ok(None),
-    }
+/// The ship the character is in, and the levels of their skills.
+fn ship_and_levels(
+    character: &Character,
+    server: &Server,
+) -> rusqlite::Result<(Option<Item>, Levels)> {
+    let database = server.lock_database();
+    let levels = skills::levels(&database, character.id)?;
+
+    let ship = match character.ship_id {
+        Some(ship_id) => items::find(&database, ship_id)?,
+        None => None,
+    };
+
+    Ok((ship, levels))
 }
 
-/// The type's stats, and the ones the game data keeps elsewhere. Ships are always undamaged
-/// for now, with a full shield and capacitor.
-fn ship_attributes(ship: &Item, game_data: &StaticData) -> Attributes {
-    let mut attributes = type_attributes(ship.type_id, game_data);
-
-    if let Some(ship_type) = game_data.types.get(&ship.type_id) {
-        attributes.insert(MASS, ship_type.mass);
-        attributes.insert(CARGO_CAPACITY, ship_type.capacity);
-        attributes.insert(VOLUME, ship_type.volume);
-        attributes.insert(RADIUS, ship_type.radius);
-    }
+/// The ship's stats with the character's skills. Ships are always undamaged for now, with a full
+/// shield and capacitor.
+fn ship_attributes(ship: &Item, levels: &Levels, game_data: &StaticData) -> Attributes {
+    let mut attributes = dogma::ship_attributes(ship.type_id, levels, game_data);
 
     let shield = value(&attributes, SHIELD_CAPACITY);
     let capacitor = value(&attributes, CAPACITOR_CAPACITY);
@@ -147,9 +146,8 @@ pub fn value(attributes: &Attributes, id: i64) -> f64 {
     }
 }
 
-/// The character as an item, followed by what their skills and implants change. That second part
-/// is a version number and three lists, for the character, the ship and structures.
-fn character_info(character: &Character, game_data: &StaticData) -> PyValue {
+/// The character as an item, followed by what their skills change.
+fn character_info(character: &Character, levels: &Levels, game_data: &StaticData) -> PyValue {
     let location_id = match character.ship_id {
         Some(ship_id) => ship_id,
         None => character.station_id,
@@ -169,15 +167,9 @@ fn character_info(character: &Character, game_data: &StaticData) -> PyValue {
     attributes.extend(NEW_CHARACTER);
 
     let info = item_info(&item, &attributes, game_data);
+    let bonuses = skill_bonuses::all(character, levels, game_data);
 
-    let changes = PyValue::PyTuple(vec![
-        PyValue::PyInteger(0),
-        PyValue::PyTuple(vec![]),
-        PyValue::PyTuple(vec![]),
-        PyValue::PyTuple(vec![]),
-    ]);
-
-    PyValue::PyTuple(vec![by_id(character.id, info), changes])
+    PyValue::PyTuple(vec![by_id(character.id, info), bonuses])
 }
 
 /// One item and its stats.
@@ -201,7 +193,12 @@ fn item_info(item: &Item, attributes: &Attributes, game_data: &StaticData) -> Py
 
 /// The damage and charge of the ship and character, the ammunition in the ship's modules, a dict
 /// that's empty in the recording, and the heat of the ship's slots.
-pub fn state(character: &Character, ship: &Option<Item>, game_data: &StaticData) -> PyValue {
+pub fn state(
+    character: &Character,
+    ship: &Option<Item>,
+    levels: &Levels,
+    game_data: &StaticData,
+) -> PyValue {
     let mut states = vec![(
         PyValue::PyInteger(character.id),
         state_row(character.id, 0.0, 0.0),
@@ -211,7 +208,7 @@ pub fn state(character: &Character, ship: &Option<Item>, game_data: &StaticData)
     let mut heat = PyValue::PyDict(vec![]);
 
     if let Some(ship) = ship {
-        let attributes = ship_attributes(ship, game_data);
+        let attributes = ship_attributes(ship, levels, game_data);
         let capacitor = value(&attributes, CAPACITOR_CHARGE);
         let shield = value(&attributes, SHIELD_CHARGE);
 
@@ -279,10 +276,14 @@ fn by_id(id: i64, value: PyValue) -> PyValue {
 mod tests {
     use super::*;
     use crate::services::tests::{bob_in_game, call_to};
+    use static_data::{Effect, Modifier, Owner, Target};
 
     fn ask(with_character: bool) -> String {
         let (server, caller) = bob_in_game();
+        ask_server(&server, &caller, with_character)
+    }
 
+    fn ask_server(server: &Server, caller: &Caller, with_character: bool) -> String {
         let call = Call {
             args: PyValue::PyTuple(vec![
                 PyValue::PyBool(with_character),
@@ -292,7 +293,7 @@ mod tests {
             ..call_to("dogmaIM", "GetAllInfo")
         };
 
-        let answer = match super::call(&call, &caller, &server) {
+        let answer = match super::call(&call, caller, server) {
             Answer::Result(answer) => answer,
             other => panic!("expected a result, got {other:?}"),
         };
@@ -341,7 +342,37 @@ mod tests {
 
         assert!(answer.contains(item), "{answer}");
         assert!(answer.contains("{164: 19.0, 165: 20.0, 166: 20.0,"));
-        assert!(answer.ends_with("}, (0, (), (), ()))})"), "{answer}");
+        assert!(answer.ends_with("}, (0, [], [], []))})"), "{answer}");
+    }
+
+    #[test]
+    fn a_skill_changes_the_ship() {
+        let (mut server, caller) = bob_in_game();
+
+        // Bob has Rowing at level 3, which now multiplies the shield by its level
+        let modifier = Modifier {
+            owner: Owner::Ship,
+            target: Target::Itself,
+            attribute_id: SHIELD_CAPACITY,
+            source_id: 280,
+            operation: 0,
+        };
+
+        let effect = Effect {
+            id: 1,
+            category_id: 0,
+            name: "rowing".to_string(),
+            modifiers: vec![modifier],
+        };
+
+        server.game_data.effects.insert(1, effect);
+        server.game_data.type_effects.insert(102, vec![1]);
+
+        let answer = ask_server(&server, &caller, true);
+
+        assert!(answer.contains("263: 525.0, 264: 525.0"), "{answer}");
+        assert!(answer.contains("shieldCharge=525.0"), "{answer}");
+        assert!(answer.contains("b\"value\": 3.0, b\"toItemID\": 1000000000001"));
     }
 
     #[test]
