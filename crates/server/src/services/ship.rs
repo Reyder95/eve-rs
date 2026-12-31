@@ -16,6 +16,8 @@ pub fn call(call: &Call) -> Answer {
         "GetItemKillCountPlayer" => Answer::Result(PyValue::PyInteger(0)),
         // Corporation and alliance logos on the hull
         "GetEnabledCosmetics" => Answer::Result(PyValue::PyDict(vec![])),
+        // The SKINs the character owns, which is how the client spells it
+        "GetLicencedSkins" => Answer::Result(PyValue::PyList(vec![])),
         // Fighters in the bay, fighters in the launch tubes, and their abilities
         "GetFightersForShip" => Answer::Result(PyValue::PyTuple(vec![
             PyValue::PyList(vec![]),
@@ -51,6 +53,11 @@ mod tests {
         // The same as the recording's #244 and #248
         assert_eq!(kills, "0");
         assert_eq!(logos, "{}");
+    }
+
+    #[test]
+    fn the_character_owns_no_skins() {
+        assert_eq!(answer_in_game("shipCosmeticsMgr", "GetLicencedSkins"), "[]");
     }
 
     #[test]

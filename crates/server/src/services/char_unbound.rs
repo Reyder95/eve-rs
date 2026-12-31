@@ -7,11 +7,9 @@ use crate::characters::saved;
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::character_details::selection_details;
+use crate::services::subscription::subscription_end;
 use crate::services::values::{argument, integer_at, integer_named, key_val, text, text_at};
 use crate::services::{Answer, Caller};
-
-/// 2100-01-01 on EVE's clock: an Omega account is subscribed for good.
-const SUBSCRIPTION_END: i64 = 157_469_184_000_000_000;
 
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
@@ -168,18 +166,11 @@ fn selection_data(caller: &Caller, server: &Server) -> Answer {
 }
 
 fn account_details(caller: &Caller) -> PyValue {
-    // An Alpha account has no subscription. None for it is our guess: no recording has one
-    let subscription_end = if caller.omega {
-        PyValue::PyInteger(SUBSCRIPTION_END)
-    } else {
-        PyValue::PyNone
-    };
-
     key_val(vec![
         ("characterSlots", PyValue::PyInteger(creation::SLOTS)),
         ("userName", text(&caller.account_name)),
         ("creationDate", PyValue::PyInteger(caller.created)),
-        ("subscriptionEndTime", subscription_end),
+        ("subscriptionEndTime", subscription_end(caller)),
         ("maxCharacterSlots", PyValue::PyInteger(creation::SLOTS)),
     ])
 }

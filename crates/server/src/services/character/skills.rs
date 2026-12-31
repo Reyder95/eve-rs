@@ -7,7 +7,7 @@ use crate::characters::skills::{self, Skill};
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::dogma::NEW_CHARACTER;
-use crate::services::values::{empty_table, text};
+use crate::services::values::{empty_table, key_val, text};
 use crate::services::{Answer, Caller};
 
 const HISTORY_COLUMNS: &[(&str, DbType)] = &[
@@ -22,6 +22,11 @@ const HISTORY_COLUMNS: &[(&str, DbType)] = &[
 const SKILL_FLAG: i64 = 7;
 const SKILL_CATEGORY: i64 = 16;
 
+/// 2100-01-01 on EVE's clock. Attributes can't be remapped yet, and the client offers it without
+/// a date in the future.
+const NEXT_REMAP: i64 = 157_469_184_000_000_000;
+
+/// Answers for `skillMgr2` and `expertSystemMgr`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetMySkillHandler" => skill_handler(caller),
@@ -30,6 +35,9 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetBoosters" => Answer::Result(PyValue::PyDict(vec![])),
         "GetImplants" => Answer::Result(PyValue::PyDict(vec![])),
         "GetAttributes" => Answer::Result(attributes()),
+        "GetRespecInfo" => Answer::Result(remaps()),
+        // Skills lent for a while, by the type ID of what lent them
+        "GetMyExpertSystems" => Answer::Result(PyValue::PyDict(vec![])),
         "GetFreeSkillPoints" => Answer::Result(PyValue::PyInteger(0)),
         // The queue, then the skill points that aren't in a skill
         "GetSkillQueueAndFreePoints" => {
@@ -128,6 +136,16 @@ fn attributes() -> PyValue {
     PyValue::PyDict(attributes)
 }
 
+/// When the attributes were last remapped and can be again, and the bonus remaps, which don't
+/// have to wait for that.
+fn remaps() -> PyValue {
+    key_val(vec![
+        ("freeRespecs", PyValue::PyInteger(0)),
+        ("lastRespecDate", PyValue::PyNone),
+        ("nextTimedRespec", PyValue::PyInteger(NEXT_REMAP)),
+    ])
+}
+
 /// Tells the client what to bind for the character's skills. It's called a moniker: the service,
 /// a node, what to bind, and one more field that's None in the recording.
 fn skill_handler(caller: &Caller) -> Answer {
@@ -195,6 +213,23 @@ mod tests {
         assert_eq!(
             answer_in_game("skillMgr2", "GetAttributes"),
             "{164: 19, 165: 20, 166: 20, 167: 20, 168: 20}"
+        );
+    }
+
+    #[test]
+    fn attributes_cannot_be_remapped() {
+        assert_eq!(
+            answer_in_game("skillMgr2", "GetRespecInfo"),
+            "util.KeyVal({b\"freeRespecs\": 0, b\"lastRespecDate\": None, \
+             b\"nextTimedRespec\": 157469184000000000})"
+        );
+    }
+
+    #[test]
+    fn there_are_no_expert_systems() {
+        assert_eq!(
+            answer_in_game("expertSystemMgr", "GetMyExpertSystems"),
+            "{}"
         );
     }
 

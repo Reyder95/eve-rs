@@ -2,12 +2,12 @@
 
 use wire::{DbType, PyValue};
 
-use crate::characters::saved;
 use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
+use crate::services::character::asked_about;
 use crate::services::character_details::character_type;
-use crate::services::values::{empty_table, integer_at, key_val, text};
+use crate::services::values::{empty_table, key_val, rowset, text};
 use crate::services::{Answer, Caller};
 
 /// Python bytecode the client runs before it sends CCP statistics about the player's settings.
@@ -31,6 +31,10 @@ const ONLINE_COLUMNS: &[(&str, DbType)] = &[("contactID", DbType::I4), ("online"
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetPublicInfo" => public_info(call, server),
+        "GetPublicInfo3" => more_public_info(call, server),
+        // The biography. It can't be saved yet
+        "GetCharacterDescription" => Answer::Result(text("")),
+        "GetRecentShipKillsAndLosses" => Answer::Result(PyValue::PyList(vec![])),
         "GetCharacterSettings" => Answer::Result(settings()),
         "GetPrivateInfoOnCorpChange" => joined_corporation(caller),
         "GetSettingsInfo" => {
@@ -53,18 +57,9 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
 
 /// What anyone can see about a character, which the character sheet uses too.
 fn public_info(call: &Call, server: &Server) -> Answer {
-    let character_id = match integer_at(&call.args, 0) {
-        Some(character_id) => character_id,
-        None => return Answer::Unhandled,
-    };
-
-    let character = match saved::find(&server.lock_database(), character_id) {
-        Ok(Some(character)) => character,
-        Ok(None) => return Answer::Unhandled,
-        Err(error) => {
-            println!("Couldn't load character {character_id}: {error}");
-            return Answer::Refused("The server couldn't load this character.".to_string());
-        }
+    let character = match asked_about(call, server) {
+        Ok(character) => character,
+        Err(answer) => return *answer,
     };
 
     let type_id = character_type(character.bloodline_id);
@@ -94,6 +89,39 @@ fn public_info(call: &Call, server: &Server) -> Answer {
         ("age", PyValue::PyInteger(0)),
         ("description", text("")),
     ]))
+}
+
+/// The rest of what anyone can see, as a table with one row. The start is when the character
+/// joined their corporation.
+fn more_public_info(call: &Call, server: &Server) -> Answer {
+    let character = match asked_about(call, server) {
+        Ok(character) => character,
+        Err(answer) => return *answer,
+    };
+
+    let joined = clock::from_unix_seconds(character.created_at);
+
+    let columns = [
+        "bounty",
+        "title",
+        "startDateTime",
+        "description",
+        "corporationID",
+        "militiaFactionID",
+        "bloodlineID",
+    ];
+
+    let row = vec![
+        PyValue::PyFloat(0.0),
+        text(""),
+        PyValue::PyInteger(joined),
+        text(""),
+        PyValue::PyInteger(character.corporation_id),
+        PyValue::PyNone,
+        PyValue::PyInteger(character.bloodline_id),
+    ];
+
+    Answer::Result(rowset(&columns, vec![row]))
 }
 
 /// The character's corporation, and when they joined it. Nobody can change corporations yet, so
@@ -157,6 +185,27 @@ mod tests {
             b\"allianceID\": None, b\"warFactionID\": None, b\"age\": 0, b\"description\": b\"\"})";
 
         assert_eq!(answer, expected);
+
+        call.method = "GetPublicInfo3".to_string();
+
+        let answer = match super::call(&call, &caller, &server) {
+            Answer::Result(answer) => answer.to_string(),
+            other => panic!("expected a result, got {other:?}"),
+        };
+
+        let row = "b\"lines\": [[0.0, b\"\", 116444736000000000, b\"\", 5, None, 14]]})";
+        assert!(answer.ends_with(row), "{answer}");
+    }
+
+    #[test]
+    fn there_is_no_biography_or_fights() {
+        let fights = answer_in_game("charMgr", "GetRecentShipKillsAndLosses");
+
+        assert_eq!(
+            answer_in_game("charMgr", "GetCharacterDescription"),
+            "b\"\""
+        );
+        assert_eq!(fights, "[]");
     }
 
     #[test]

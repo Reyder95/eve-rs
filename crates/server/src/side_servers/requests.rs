@@ -50,6 +50,10 @@ impl Request {
                 let body = self.ship_skin()?;
                 Some(self.envelope("eve_public.cosmetic.ship.api.GetResponse", &body))
             }
+            "eve_public.plex.vault.api.BalanceRequest" => {
+                let name = "eve_public.plex.vault.api.BalanceResponse";
+                Some(self.envelope(name, &plex_balance()))
+            }
             _ => None,
         }
     }
@@ -83,6 +87,14 @@ impl Request {
 
         Some(Message::new().bytes(1, &state).finish())
     }
+}
+
+/// The account's PLEX, in hundredths. There's no PLEX yet. The character sheet's Pilot's Services
+/// tab is stuck until this is answered.
+fn plex_balance() -> Vec<u8> {
+    let balance = Message::new().number(1, 0).finish();
+
+    Message::new().bytes(1, &balance).finish()
 }
 
 #[cfg(test)]
@@ -129,6 +141,20 @@ pub mod tests {
         assert_eq!(state.message(1).unwrap().number(1), 90000001);
         assert_eq!(state.message(2).unwrap().number(1), 1_000_000_000_001);
         assert_eq!(state.message(3).unwrap().number(3), 1);
+    }
+
+    #[test]
+    fn there_is_no_plex() {
+        let request = envelope("eve_public.plex.vault.api.BalanceRequest", b"");
+        let request = Request::read(&request).unwrap();
+        let answer = Fields::read(&request.answer().unwrap()).unwrap();
+
+        let payload = answer.message(5).unwrap();
+        let kind = b"type.evetech.net/eve_public.plex.vault.api.BalanceResponse";
+        assert_eq!(payload.bytes(1), kind);
+
+        let balance = payload.message(2).unwrap().message(1).unwrap();
+        assert_eq!(balance.number(1), 0);
     }
 
     #[test]
