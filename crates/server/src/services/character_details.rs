@@ -47,11 +47,11 @@ pub fn selection_details(character: &Character, game_data: &StaticData) -> PyVal
             integer_or_none(location.constellation_id),
         ),
         ("regionID", integer_or_none(location.region_id)),
-        // Characters don't have a wallet, skills, mail or standings yet
+        // Characters don't have a wallet, mail or standings yet
         ("balance", PyValue::PyFloat(0.0)),
         ("plexBalance", PyValue::PyInteger(0)),
         ("balanceChange", PyValue::PyFloat(0.0)),
-        ("skillPoints", PyValue::PyInteger(0)),
+        ("skillPoints", PyValue::PyInteger(character.skill_points)),
         ("shipTypeID", integer_or_none(character.ship_type_id)),
         ("shipName", text(&ship_name)),
         ("securityRating", PyValue::PyFloat(0.0)),
@@ -174,6 +174,7 @@ mod tests {
             ship_id: Some(1_000_000_000_001),
             ship_type_id: Some(100),
             created_at: 0,
+            skill_points: 16_000,
         }
     }
 
@@ -185,7 +186,7 @@ mod tests {
             b\"allianceID\": None, b\"factionID\": None, b\"stationID\": 2000, \
             b\"solarSystemID\": 200, b\"constellationID\": 20, b\"regionID\": 1, \
             b\"balance\": 0.0, b\"plexBalance\": 0, b\"balanceChange\": 0.0, \
-            b\"skillPoints\": 0, b\"shipTypeID\": 100, b\"shipName\": b\"Bob\\'s Dinghy\", \
+            b\"skillPoints\": 16000, b\"shipTypeID\": 100, b\"shipName\": b\"Bob\\'s Dinghy\", \
             b\"securityRating\": 0.0, b\"securityStatus\": 0.0, b\"title\": b\"\", \
             b\"unreadMailCount\": 0, b\"paperdollState\": 0, b\"lockTypeID\": None, \
             b\"logoffDate\": 116444736000000000, b\"skillTypeID\": None, b\"toLevel\": None, \

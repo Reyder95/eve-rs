@@ -91,9 +91,11 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "dynamicBountyMgr" => map::call(call, caller, server),
         "userSvc" => user::call(call),
         "populationCap" => population::call(call, caller, server),
-        "charMgr" => character::manager::call(call, caller),
-        "onlineStatus" => character::manager::call(call, caller),
-        "skillMgr2" => character::skills::call(call, caller),
+        "charMgr" => character::manager::call(call, caller, server),
+        "onlineStatus" => character::manager::call(call, caller, server),
+        "home_station" => character::home_station::call(call, caller, server),
+        "paperDollServer" => character::appearance::call(call, server),
+        "skillMgr2" => character::skills::call(call, caller, server),
         "standingMgr" => character::standings::call(call),
         "monolithTaskTrackerMgr" => character::achievements::call(call),
         "accessGroupBookmarkMgr" => character::bookmarks::call(call),
@@ -122,7 +124,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
     use std::sync::Mutex;
 
     use config::ServerConfig;
@@ -216,8 +218,32 @@ pub mod tests {
             market_group_id: None,
         };
 
+        let skill_group = Group {
+            id: 12,
+            category_id: 16,
+            name: "Boating".to_string(),
+            published: true,
+        };
+
+        let rowing = ItemType {
+            id: 102,
+            group_id: 12,
+            name: "Rowing".to_string(),
+            ..rope.clone()
+        };
+
+        let sailing = ItemType {
+            id: 103,
+            group_id: 12,
+            name: "Sailing".to_string(),
+            ..rope.clone()
+        };
+
         // Turrets, shield and capacitor
         let ship_attributes = Attributes::from([(102, 2.0), (263, 175.0), (482, 125.0)]);
+
+        // How long it takes to train
+        let rowing_attributes = Attributes::from([(275, 2.0)]);
 
         let constellation = Constellation {
             id: 20,
@@ -262,6 +288,7 @@ pub mod tests {
                 id,
                 name: name.to_string(),
                 ship_type_id: Some(100),
+                skills: BTreeMap::from([(102, 3), (103, 0)]),
             };
 
             races.insert(id, race);
@@ -292,9 +319,9 @@ pub mod tests {
         StaticData {
             build: 7,
             categories: HashMap::new(),
-            groups: HashMap::from([(10, group), (11, rope_group)]),
-            types: HashMap::from([(100, ship), (101, rope)]),
-            attributes: HashMap::from([(100, ship_attributes)]),
+            groups: HashMap::from([(10, group), (11, rope_group), (12, skill_group)]),
+            types: HashMap::from([(100, ship), (101, rope), (102, rowing), (103, sailing)]),
+            attributes: HashMap::from([(100, ship_attributes), (102, rowing_attributes)]),
             regions: HashMap::new(),
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),

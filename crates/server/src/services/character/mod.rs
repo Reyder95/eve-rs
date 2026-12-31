@@ -4,8 +4,10 @@
 //! client reads them right away, and None stops whatever was loading.
 
 pub mod achievements;
+pub mod appearance;
 pub mod bookmarks;
 pub mod crimewatch;
+pub mod home_station;
 pub mod manager;
 pub mod skills;
 pub mod standings;

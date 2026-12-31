@@ -2,9 +2,10 @@
 
 use rusqlite::{Connection, Row};
 
-/// Each character, along with the type of the ship it's in.
+/// Each character, along with the type of the ship it's in and its skill points.
 const SELECT: &str = "SELECT characters.id, name, race_id, bloodline_id, gender, ancestry_id,
-        school_id, corporation_id, station_id, ship_id, items.type_id, created_at
+        school_id, corporation_id, station_id, ship_id, items.type_id, created_at,
+        (SELECT coalesce(sum(points), 0) FROM skills WHERE character_id = characters.id)
     FROM characters LEFT JOIN items ON items.id = ship_id";
 
 /// A character without its appearance and portrait, which are large and rarely needed.
@@ -24,6 +25,8 @@ pub struct Character {
     pub ship_type_id: Option<i64>,
     /// Seconds since 1970.
     pub created_at: i64,
+    /// The points in all of its skills together.
+    pub skill_points: i64,
 }
 
 /// The account's characters, oldest first.
@@ -62,6 +65,17 @@ pub fn find_by_name(database: &Connection, name: &str) -> rusqlite::Result<Optio
     }
 }
 
+/// The character's face, body and clothes, encoded the way the client sent them.
+pub fn find_appearance(database: &Connection, id: i64) -> rusqlite::Result<Option<Vec<u8>>> {
+    let query = "SELECT appearance FROM characters WHERE id = ?1";
+
+    match database.query_row(query, [id], |row| row.get(0)) {
+        Ok(appearance) => Ok(Some(appearance)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn read_character(row: &Row) -> rusqlite::Result<Character> {
     Ok(Character {
         id: row.get(0)?,
@@ -76,6 +90,7 @@ fn read_character(row: &Row) -> rusqlite::Result<Character> {
         ship_id: row.get(9)?,
         ship_type_id: row.get(10)?,
         created_at: row.get(11)?,
+        skill_points: row.get(12)?,
     })
 }
 

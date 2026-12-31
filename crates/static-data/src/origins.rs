@@ -1,6 +1,6 @@
 //! Where characters come from: races, the bloodlines in them, and the schools they start at.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::Connection;
 
@@ -11,6 +11,12 @@ pub const TABLES: &str = "
         id INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
         ship_type_id INTEGER REFERENCES types (id)
+    );
+    CREATE TABLE race_skills (
+        race_id INTEGER NOT NULL REFERENCES races (id),
+        skill_type_id INTEGER NOT NULL REFERENCES types (id),
+        level INTEGER NOT NULL,
+        PRIMARY KEY (race_id, skill_type_id)
     );
     CREATE TABLE bloodlines (
         id INTEGER PRIMARY KEY,
@@ -31,6 +37,9 @@ pub struct Race {
     pub name: String,
     /// The ship its new characters get. Races that can't be played don't have one.
     pub ship_type_id: Option<i64>,
+    /// The skills its new characters have: the level by type ID. A level of 0 is a skill that's
+    /// known but not trained.
+    pub skills: BTreeMap<i64, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,8 +70,15 @@ fn fill_races(database: &Connection, data: &StaticData) -> rusqlite::Result<()> 
     let query = "INSERT INTO races (id, name, ship_type_id) VALUES (?1, ?2, ?3)";
     let mut insert = database.prepare(query)?;
 
+    let query = "INSERT INTO race_skills (race_id, skill_type_id, level) VALUES (?1, ?2, ?3)";
+    let mut insert_skill = database.prepare(query)?;
+
     for race in data.races.values() {
         insert.execute((race.id, &race.name, race.ship_type_id))?;
+
+        for (type_id, level) in &race.skills {
+            insert_skill.execute((race.id, type_id, level))?;
+        }
     }
 
     Ok(())
@@ -104,16 +120,32 @@ pub fn read_races(database: &Connection) -> rusqlite::Result<HashMap<i64, Race>>
     let mut races = HashMap::new();
 
     while let Some(row) = rows.next()? {
+        let id = row.get(0)?;
+
         let race = Race {
-            id: row.get(0)?,
+            id,
             name: row.get(1)?,
             ship_type_id: row.get(2)?,
+            skills: read_race_skills(database, id)?,
         };
 
         races.insert(race.id, race);
     }
 
     Ok(races)
+}
+
+fn read_race_skills(database: &Connection, race_id: i64) -> rusqlite::Result<BTreeMap<i64, i64>> {
+    let query = "SELECT skill_type_id, level FROM race_skills WHERE race_id = ?1";
+    let mut query = database.prepare(query)?;
+    let mut rows = query.query([race_id])?;
+    let mut skills = BTreeMap::new();
+
+    while let Some(row) = rows.next()? {
+        skills.insert(row.get(0)?, row.get(1)?);
+    }
+
+    Ok(skills)
 }
 
 pub fn read_bloodlines(database: &Connection) -> rusqlite::Result<HashMap<i64, Bloodline>> {

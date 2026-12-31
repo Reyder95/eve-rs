@@ -34,7 +34,7 @@ use config::ServerConfig;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-use crate::characters::ships;
+use crate::characters::{ships, skills};
 use crate::client::Server;
 use crate::connection::Connection;
 use crate::launcher::codes::LoginCodes;
@@ -199,6 +199,15 @@ async fn main() {
         Ok(count) => println!("Gave a ship to {count} characters that didn't have one"),
         Err(error) => {
             println!("Couldn't give ships to the characters without one: {error}");
+            process::exit(1);
+        }
+    }
+
+    match skills::give_missing(&database, &game_data) {
+        Ok(0) => {}
+        Ok(count) => println!("Gave starting skills to {count} characters that didn't have any"),
+        Err(error) => {
+            println!("Couldn't give starting skills to the characters without any: {error}");
             process::exit(1);
         }
     }

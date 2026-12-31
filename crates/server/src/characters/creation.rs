@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use static_data::StaticData;
 
 use crate::characters::names::{self, NameCheck};
-use crate::characters::ships;
+use crate::characters::{ships, skills};
 use crate::clock;
 
 /// The most characters an account can have.
@@ -94,7 +94,7 @@ pub fn create(
         return Err(Refused::NoFreeSlot);
     }
 
-    match insert(database, account_id, choices, &start) {
+    match insert(database, game_data, account_id, choices, &start) {
         Ok(id) => Ok(id),
         Err(error) => Err(Refused::Database(error)),
     }
@@ -133,6 +133,7 @@ fn count_for(database: &Connection, account_id: i64) -> rusqlite::Result<i64> {
 
 fn insert(
     database: &Connection,
+    game_data: &StaticData,
     account_id: i64,
     choices: &Choices,
     start: &Start,
@@ -156,12 +157,13 @@ fn insert(
         clock::unix_seconds(),
     );
 
-    // The character and its ship are saved together, or neither is
+    // The character, its ship and its skills are saved together, or none of them are
     let transaction = database.unchecked_transaction()?;
     transaction.execute(insert, values)?;
 
     let id = transaction.last_insert_rowid();
     ships::give(&transaction, id, start.ship_type_id, start.station_id)?;
+    skills::give_starting(&transaction, id, choices.race_id, game_data)?;
     transaction.commit()?;
 
     Ok(id)

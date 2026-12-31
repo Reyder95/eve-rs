@@ -1,6 +1,6 @@
 //! The SDE's races, bloodlines and schools.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Seek};
 
 use serde::Deserialize;
@@ -16,6 +16,16 @@ struct RaceLine {
     name: Name,
     #[serde(rename = "shipTypeID")]
     ship_type_id: Option<i64>,
+    #[serde(default)]
+    skills: Vec<SkillLine>,
+}
+
+#[derive(Deserialize)]
+struct SkillLine {
+    #[serde(rename = "_key")]
+    type_id: i64,
+    #[serde(rename = "_value")]
+    level: i64,
 }
 
 #[derive(Deserialize)]
@@ -47,10 +57,17 @@ pub fn read_races<R: Read + Seek>(
     let mut races = HashMap::new();
 
     for line in lines {
+        let mut skills = BTreeMap::new();
+
+        for skill in line.skills {
+            skills.insert(skill.type_id, skill.level);
+        }
+
         let race = Race {
             id: line.id,
             name: line.name.en,
             ship_type_id: line.ship_type_id,
+            skills,
         };
 
         races.insert(race.id, race);
@@ -107,7 +124,7 @@ mod tests {
 
     #[test]
     fn each_field_goes_where_it_should() {
-        let race = r#"{"_key": 2, "name": {"en": "Lakelander"}, "shipTypeID": 100, "iconID": 4}"#;
+        let race = r#"{"_key": 2, "name": {"en": "Lakelander"}, "shipTypeID": 100, "iconID": 4, "skills": [{"_key": 102, "_value": 3}, {"_key": 103, "_value": 0}]}"#;
         let bloodline = r#"{"_key": 14, "raceID": 2, "name": {"en": "Rower"}, "corporationID": 9}"#;
         let school = r#"{"_key": 30, "raceID": 2, "corporationID": 5, "name": {"en": "Boat School"}, "startingStations": [2000, 2001]}"#;
 
@@ -121,6 +138,7 @@ mod tests {
             id: 2,
             name: "Lakelander".to_string(),
             ship_type_id: Some(100),
+            skills: BTreeMap::from([(102, 3), (103, 0)]),
         };
 
         let bloodline = Bloodline {

@@ -1,7 +1,10 @@
-//! The character's skills. There aren't any yet.
+//! The character's skills. They don't train yet.
 
+use static_data::StaticData;
 use wire::{DbType, PyValue};
 
+use crate::characters::skills::{self, Skill};
+use crate::client::Server;
 use crate::packet::Call;
 use crate::services::dogma::NEW_CHARACTER;
 use crate::services::values::{empty_table, text};
@@ -15,11 +18,15 @@ const HISTORY_COLUMNS: &[(&str, DbType)] = &[
     ("absolutePoints", DbType::I4),
 ];
 
-pub fn call(call: &Call, caller: &Caller) -> Answer {
+/// The place a skill is in its character.
+const SKILL_FLAG: i64 = 7;
+const SKILL_CATEGORY: i64 = 16;
+
+pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetMySkillHandler" => skill_handler(caller),
-        "GetSkills" => Answer::Result(PyValue::PyDict(vec![])),
-        "GetAllSkills" => Answer::Result(PyValue::PyDict(vec![])),
+        "GetSkills" => all_skills(caller, server),
+        "GetAllSkills" => all_skills(caller, server),
         "GetBoosters" => Answer::Result(PyValue::PyDict(vec![])),
         "GetImplants" => Answer::Result(PyValue::PyDict(vec![])),
         "GetAttributes" => Answer::Result(attributes()),
@@ -33,6 +40,79 @@ pub fn call(call: &Call, caller: &Caller) -> Answer {
         // Skills that finished training while the player was away
         "CheckAndSendNotifications" => Answer::Result(PyValue::PyList(vec![])),
         _ => Answer::Unhandled,
+    }
+}
+
+/// Each skill by its type ID.
+fn all_skills(caller: &Caller, server: &Server) -> Answer {
+    let character = match &caller.character {
+        Some(character) => character,
+        None => return Answer::Unhandled,
+    };
+
+    let skills = match skills::for_character(&server.lock_database(), character.id) {
+        Ok(skills) => skills,
+        Err(error) => {
+            println!("Couldn't load the skills of {}: {error}", character.name);
+            return Answer::Refused("The server couldn't load your skills.".to_string());
+        }
+    };
+
+    let mut entries = Vec::new();
+
+    for skill in &skills {
+        let entry = skill_entry(character.id, skill, &server.game_data);
+        entries.push((PyValue::PyInteger(skill.type_id), entry));
+    }
+
+    Answer::Result(PyValue::PyDict(entries))
+}
+
+/// The client's own class for a skill: its type, level, points and rank, then one more field
+/// that's None in the recording. After those comes the skill as an item.
+fn skill_entry(character_id: i64, skill: &Skill, game_data: &StaticData) -> PyValue {
+    let mut group_id = 0;
+    let mut group_name = "";
+
+    if let Some(skill_type) = game_data.types.get(&skill.type_id) {
+        group_id = skill_type.group_id;
+    }
+
+    if let Some(group) = game_data.groups.get(&group_id) {
+        group_name = &group.name;
+    }
+
+    let fields = PyValue::PyTuple(vec![
+        PyValue::PyInteger(skill.type_id),
+        PyValue::PyInteger(skill.level),
+        PyValue::PyInteger(skill.points),
+        PyValue::PyInteger(skills::rank(skill.type_id, game_data)),
+        PyValue::PyNone,
+    ]);
+
+    // Skills aren't saved as items, so the ID is made from the character's and the skill's
+    let item_id = character_id * 1_000_000 + skill.type_id;
+
+    let item = PyValue::PyDict(vec![
+        (text("itemID"), PyValue::PyInteger(item_id)),
+        (text("ownerID"), PyValue::PyInteger(character_id)),
+        (text("locationID"), PyValue::PyInteger(character_id)),
+        (text("flagID"), PyValue::PyInteger(SKILL_FLAG)),
+        (text("groupID"), PyValue::PyInteger(group_id)),
+        (text("categoryID"), PyValue::PyInteger(SKILL_CATEGORY)),
+        (text("groupName"), text(group_name)),
+        (text("published"), PyValue::PyBool(true)),
+        (text("inTraining"), PyValue::PyBool(false)),
+    ]);
+
+    let class = "characterskills.common.character_skill_entry.CharacterSkillEntry";
+    let header = PyValue::PyTuple(vec![PyValue::PyToken(class.to_string()), fields, item]);
+
+    PyValue::PyObjectEx {
+        is_ex2: false,
+        header: Box::new(header),
+        list: Vec::new(),
+        dict: Vec::new(),
     }
 }
 
@@ -72,7 +152,7 @@ fn skill_handler(caller: &Caller) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{answer_in_game, call_to, caller};
+    use crate::services::tests::{answer_in_game, call_to, caller, server};
 
     // The recording's #141
     #[test]
@@ -87,7 +167,24 @@ mod tests {
     fn there_is_no_skill_handler_before_a_character_is_picked() {
         let call = call_to("skillMgr2", "GetMySkillHandler");
 
-        assert_eq!(super::call(&call, &caller()), Answer::Unhandled);
+        assert_eq!(super::call(&call, &caller(), &server()), Answer::Unhandled);
+    }
+
+    // Shaped like the recording's #205
+    #[test]
+    fn the_starting_skills_are_listed() {
+        let expected = "{102: ObjectEx1((\
+            characterskills.common.character_skill_entry.CharacterSkillEntry, \
+            (102, 3, 16000, 2, None), {b\"itemID\": 90000001000102, b\"ownerID\": 90000001, \
+            b\"locationID\": 90000001, b\"flagID\": 7, b\"groupID\": 12, b\"categoryID\": 16, \
+            b\"groupName\": b\"Boating\", b\"published\": True, b\"inTraining\": False})), \
+            103: ObjectEx1((characterskills.common.character_skill_entry.CharacterSkillEntry, \
+            (103, 0, 0, 1, None), {b\"itemID\": 90000001000103, b\"ownerID\": 90000001, \
+            b\"locationID\": 90000001, b\"flagID\": 7, b\"groupID\": 12, b\"categoryID\": 16, \
+            b\"groupName\": b\"Boating\", b\"published\": True, b\"inTraining\": False}))}";
+
+        assert_eq!(answer_in_game("skillMgr2", "GetSkills"), expected);
+        assert_eq!(answer_in_game("skillMgr2", "GetAllSkills"), expected);
     }
 
     // Shaped like the recording's #294 and #296, taken with another character
@@ -102,9 +199,8 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_trained_or_training() {
+    fn nothing_is_training() {
         assert_eq!(answer_in_game("skillMgr2", "GetFreeSkillPoints"), "0");
-        assert_eq!(answer_in_game("skillMgr2", "GetSkills"), "{}");
 
         assert_eq!(
             answer_in_game("skillMgr2", "GetSkillQueueAndFreePoints"),

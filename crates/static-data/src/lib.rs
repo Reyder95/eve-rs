@@ -27,7 +27,7 @@ pub use crate::origins::{Bloodline, Race, School};
 pub const STATIC_FILE: &str = "static.db";
 
 /// Goes up whenever any table changes. A file with another version has to be made again.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
@@ -205,6 +205,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     use std::env;
     use std::process;
 
@@ -292,6 +293,7 @@ mod tests {
             id: 3,
             name: "Lakelander".to_string(),
             ship_type_id: Some(100),
+            skills: BTreeMap::from([(100, 3)]),
         };
 
         let bloodline = Bloodline {

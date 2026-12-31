@@ -70,6 +70,15 @@ pub const MIGRATIONS: &[&str] = &[
         account_id INTEGER NOT NULL REFERENCES accounts (id),
         created_at INTEGER NOT NULL
     );",
+    // 6. Skills, each one with its skill points. Characters from before this get their starting
+    // skills when the server starts.
+    "CREATE TABLE skills (
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        type_id INTEGER NOT NULL,
+        level INTEGER NOT NULL CHECK (level BETWEEN 0 AND 5),
+        points INTEGER NOT NULL CHECK (points >= 0),
+        PRIMARY KEY (character_id, type_id)
+    );",
 ];
 
 #[derive(Debug)]

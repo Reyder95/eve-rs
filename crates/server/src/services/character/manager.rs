@@ -2,9 +2,12 @@
 
 use wire::{DbType, PyValue};
 
+use crate::characters::saved;
+use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
-use crate::services::values::{empty_table, key_val, text};
+use crate::services::character_details::character_type;
+use crate::services::values::{empty_table, integer_at, key_val, text};
 use crate::services::{Answer, Caller};
 
 /// Python bytecode the client runs before it sends CCP statistics about the player's settings.
@@ -25,8 +28,9 @@ const BLOCKED_COLUMNS: &[(&str, DbType)] = &[("senderID", DbType::I4)];
 const ONLINE_COLUMNS: &[(&str, DbType)] = &[("contactID", DbType::I4), ("online", DbType::Bool)];
 
 /// Answers for `charMgr` and `onlineStatus`.
-pub fn call(call: &Call, caller: &Caller) -> Answer {
+pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
+        "GetPublicInfo" => public_info(call, server),
         "GetCharacterSettings" => Answer::Result(settings()),
         "GetPrivateInfoOnCorpChange" => joined_corporation(caller),
         "GetSettingsInfo" => {
@@ -45,6 +49,51 @@ pub fn call(call: &Call, caller: &Caller) -> Answer {
         "GetInitialState" => Answer::Result(empty_table(ONLINE_COLUMNS)),
         _ => Answer::Unhandled,
     }
+}
+
+/// What anyone can see about a character, which the character sheet uses too.
+fn public_info(call: &Call, server: &Server) -> Answer {
+    let character_id = match integer_at(&call.args, 0) {
+        Some(character_id) => character_id,
+        None => return Answer::Unhandled,
+    };
+
+    let character = match saved::find(&server.lock_database(), character_id) {
+        Ok(Some(character)) => character,
+        Ok(None) => return Answer::Unhandled,
+        Err(error) => {
+            println!("Couldn't load character {character_id}: {error}");
+            return Answer::Refused("The server couldn't load this character.".to_string());
+        }
+    };
+
+    let type_id = character_type(character.bloodline_id);
+    let created = PyValue::PyInteger(clock::from_unix_seconds(character.created_at));
+
+    // The fields and their order are the recording's
+    Answer::Result(key_val(vec![
+        ("characterID", PyValue::PyInteger(character.id)),
+        ("characterName", text(&character.name)),
+        ("typeID", PyValue::PyInteger(type_id)),
+        ("raceID", PyValue::PyInteger(character.race_id)),
+        ("bloodlineID", PyValue::PyInteger(character.bloodline_id)),
+        ("ancestryID", PyValue::PyInteger(character.ancestry_id)),
+        ("schoolID", PyValue::PyInteger(character.school_id)),
+        ("careerID", PyValue::PyNone),
+        ("careerSpecialityID", PyValue::PyNone),
+        ("gender", PyValue::PyBool(character.gender != 0)),
+        ("createDateTime", created.clone()),
+        (
+            "corporationID",
+            PyValue::PyInteger(character.corporation_id),
+        ),
+        // Nobody can change corporations yet
+        ("corporationDateTime", created),
+        ("allianceID", PyValue::PyNone),
+        ("warFactionID", PyValue::PyNone),
+        ("age", PyValue::PyInteger(0)),
+        ("description", text("")),
+    ]))
 }
 
 /// The character's corporation, and when they joined it. Nobody can change corporations yet, so
@@ -79,7 +128,36 @@ fn settings() -> PyValue {
 
 #[cfg(test)]
 mod tests {
-    use crate::services::tests::answer_in_game;
+    use super::*;
+    use crate::services::tests::{answer_in_game, bob_in_game, call_to};
+
+    // Shaped like the recording's #193
+    #[test]
+    fn anyone_can_see_a_characters_public_info() {
+        let (server, caller) = bob_in_game();
+
+        server
+            .lock_database()
+            .execute("UPDATE characters SET created_at = 0", [])
+            .unwrap();
+
+        let mut call = call_to("charMgr", "GetPublicInfo");
+        call.args = PyValue::PyTuple(vec![PyValue::PyInteger(90_000_001)]);
+
+        let answer = match super::call(&call, &caller, &server) {
+            Answer::Result(answer) => answer.to_string(),
+            other => panic!("expected a result, got {other:?}"),
+        };
+
+        let expected = "util.KeyVal({b\"characterID\": 90000001, b\"characterName\": b\"Bob\", \
+            b\"typeID\": 1386, b\"raceID\": 2, b\"bloodlineID\": 14, b\"ancestryID\": 64, \
+            b\"schoolID\": 30, b\"careerID\": None, b\"careerSpecialityID\": None, \
+            b\"gender\": False, b\"createDateTime\": 116444736000000000, \
+            b\"corporationID\": 5, b\"corporationDateTime\": 116444736000000000, \
+            b\"allianceID\": None, b\"warFactionID\": None, b\"age\": 0, b\"description\": b\"\"})";
+
+        assert_eq!(answer, expected);
+    }
 
     #[test]
     fn the_character_joined_their_first_corporation() {
