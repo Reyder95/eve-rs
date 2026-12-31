@@ -11,7 +11,7 @@ mod configuration;
 mod contracts;
 mod corporation;
 mod dogma;
-mod invbroker;
+pub mod inventory;
 mod machonet;
 mod map;
 mod notifications;
@@ -29,9 +29,10 @@ use wire::PyValue;
 
 use crate::characters::saved::Character;
 use crate::client::Server;
+use crate::items::Change;
 use crate::packet::Call;
 
-pub use crate::services::values::user_error;
+pub use crate::services::values::{no_space_error, user_error};
 
 #[derive(Debug, PartialEq)]
 pub enum Answer {
@@ -40,8 +41,19 @@ pub enum Answer {
     Entered(Character),
     /// A bound object for the items in one place. This is the place's ID.
     Inventory(i64),
+    /// The player's items changed. The client has to know what changed before it gets the result.
+    Changed {
+        result: PyValue,
+        changes: Vec<Change>,
+    },
     /// The player can't do this. The client shows them the text.
     Refused(String),
+    /// The items don't fit: the room that's left, and how much they take up, in cubic metres. The
+    /// client offers to move as many as do fit.
+    NoSpace {
+        available: f64,
+        volume: f64,
+    },
     /// The server doesn't have this service or method yet.
     Unhandled,
 }
@@ -64,7 +76,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "machoNet" => machonet::call(call),
         "charUnboundMgr" => char_unbound::call(call, caller, server),
         "config" => configuration::call(call, server),
-        "invbroker" => invbroker::call(call, caller, server),
+        "invbroker" => inventory::call(call, caller, server),
         "dogmaIM" => dogma::call(call, caller, server),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
@@ -90,6 +102,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "corpRegistry" => corporation::call(call),
         "officeManager" => corporation::call(call),
         "warRegistry" => corporation::call(call),
+        "itemLocking" => corporation::call(call),
         "agentMgr" => agents::call(call),
         "station" => station::call(call, caller, server),
         "stationSvc" => station::call(call, caller, server),
@@ -181,6 +194,28 @@ pub mod tests {
             market_group_id: None,
         };
 
+        let rope_group = Group {
+            id: 11,
+            category_id: 4,
+            name: "Supplies".to_string(),
+            published: true,
+        };
+
+        let rope = ItemType {
+            id: 101,
+            group_id: 11,
+            name: "Rope".to_string(),
+            published: true,
+            mass: 1.0,
+            volume: 0.5,
+            packaged_volume: 0.5,
+            capacity: 0.0,
+            radius: 1.0,
+            portion_size: 1,
+            base_price: 2.0,
+            market_group_id: None,
+        };
+
         // Turrets, shield and capacitor
         let ship_attributes = Attributes::from([(102, 2.0), (263, 175.0), (482, 125.0)]);
 
@@ -257,8 +292,8 @@ pub mod tests {
         StaticData {
             build: 7,
             categories: HashMap::new(),
-            groups: HashMap::from([(10, group)]),
-            types: HashMap::from([(100, ship)]),
+            groups: HashMap::from([(10, group), (11, rope_group)]),
+            types: HashMap::from([(100, ship), (101, rope)]),
             attributes: HashMap::from([(100, ship_attributes)]),
             regions: HashMap::new(),
             constellations: HashMap::from([(20, constellation)]),

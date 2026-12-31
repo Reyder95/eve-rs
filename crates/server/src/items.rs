@@ -5,8 +5,14 @@ use rusqlite::{Connection, Row};
 /// The flag of what's in a station's hangar.
 pub const HANGAR_FLAG: i64 = 4;
 
+/// The flag of what's in a ship's cargo hold.
+pub const CARGO_FLAG: i64 = 5;
+
 /// The flag of the character flying a ship.
 pub const PILOT_FLAG: i64 = 57;
+
+/// The most in one stack, which is the largest quantity the client can read.
+pub const LARGEST_STACK: i64 = i32::MAX as i64;
 
 const COLUMNS: &str = "id, type_id, owner_id, location_id, flag_id, quantity, assembled";
 
@@ -24,6 +30,14 @@ pub struct Item {
     pub assembled: bool,
 }
 
+/// An item that was moved, or whose quantity changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    /// None for a new item.
+    pub before: Option<Item>,
+    pub after: Item,
+}
+
 /// Saves one new assembled item, and returns its ID.
 pub fn create_assembled(
     database: &Connection,
@@ -38,6 +52,68 @@ pub fn create_assembled(
     database.execute(insert, (type_id, owner_id, location_id, flag_id))?;
 
     Ok(database.last_insert_rowid())
+}
+
+/// Saves a new stack of packaged items.
+pub fn create_stack(
+    database: &Connection,
+    type_id: i64,
+    owner_id: i64,
+    location_id: i64,
+    flag_id: i64,
+    quantity: i64,
+) -> rusqlite::Result<Item> {
+    let insert = "INSERT INTO items (type_id, owner_id, location_id, flag_id, quantity, assembled)
+        VALUES (?1, ?2, ?3, ?4, ?5, 0)";
+
+    database.execute(insert, (type_id, owner_id, location_id, flag_id, quantity))?;
+
+    Ok(Item {
+        id: database.last_insert_rowid(),
+        type_id,
+        owner_id,
+        location_id,
+        flag_id,
+        quantity,
+        assembled: false,
+    })
+}
+
+/// Moves a whole item. It keeps its ID.
+pub fn change_location(
+    database: &Connection,
+    item: &Item,
+    location_id: i64,
+    flag_id: i64,
+) -> rusqlite::Result<Change> {
+    let update = "UPDATE items SET location_id = ?1, flag_id = ?2 WHERE id = ?3";
+    database.execute(update, (location_id, flag_id, item.id))?;
+
+    Ok(Change {
+        before: Some(item.clone()),
+        after: Item {
+            location_id,
+            flag_id,
+            ..item.clone()
+        },
+    })
+}
+
+pub fn change_quantity(
+    database: &Connection,
+    item: &Item,
+    quantity: i64,
+) -> rusqlite::Result<Change> {
+    let update = "UPDATE items SET quantity = ?1 WHERE id = ?2";
+    database.execute(update, (quantity, item.id))?;
+
+    Ok(Change {
+        before: Some(item.clone()),
+        after: Item {
+            quantity,
+            ..item.clone()
+        },
+    })
 }
 
 pub fn find(database: &Connection, id: i64) -> rusqlite::Result<Option<Item>> {
@@ -105,6 +181,29 @@ mod tests {
 
         assert_eq!(find(&database, id).unwrap(), Some(expected));
         assert_eq!(find(&database, id + 1).unwrap(), None);
+    }
+
+    #[test]
+    fn changes_are_saved() {
+        let database = database();
+        let stack = create_stack(&database, 101, 1, 2000, HANGAR_FLAG, 50).unwrap();
+
+        assert_eq!(find(&database, stack.id).unwrap(), Some(stack.clone()));
+
+        let moved = change_location(&database, &stack, 7, CARGO_FLAG).unwrap();
+
+        assert_eq!(moved.before, Some(stack.clone()));
+        assert_eq!(moved.after.location_id, 7);
+        assert_eq!(moved.after.flag_id, CARGO_FLAG);
+        assert_eq!(
+            find(&database, stack.id).unwrap(),
+            Some(moved.after.clone())
+        );
+
+        let smaller = change_quantity(&database, &moved.after, 20).unwrap();
+
+        assert_eq!(smaller.after.quantity, 20);
+        assert_eq!(find(&database, stack.id).unwrap(), Some(smaller.after));
     }
 
     #[test]

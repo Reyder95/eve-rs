@@ -6,6 +6,7 @@ use crate::bound::BoundObjects;
 use crate::client::{Server, shown};
 use crate::handshake::{NODE_ID, Session};
 use crate::packet::{self, Call, Packet};
+use crate::services::inventory::rows::change_notices;
 use crate::services::{self, Answer, Caller};
 use crate::session;
 
@@ -18,6 +19,8 @@ pub struct Client {
     objects: BoundObjects,
     /// What the client has to know before it gets the next reply.
     notifications: Vec<PyValue>,
+    /// How many notifications about events it's had. A session change isn't one of them.
+    events_sent: i64,
 }
 
 impl Client {
@@ -28,6 +31,7 @@ impl Client {
             caller,
             objects: BoundObjects::new(),
             notifications: Vec::new(),
+            events_sent: 0,
         }
     }
 
@@ -108,13 +112,13 @@ impl Client {
 
         match result {
             Ok(result) => packet::call_response(packet, result, &new_objects),
-            Err(refusal) => packet::error_response(packet, services::user_error(&refusal)),
+            Err(error) => packet::error_response(packet, error),
         }
     }
 
     /// Makes an object on the service. The client can send the first call to it along with this,
     /// and then the answer has both.
-    fn bind(&mut self, call: &Call, server: &Server) -> Result<PyValue, String> {
+    fn bind(&mut self, call: &Call, server: &Server) -> Result<PyValue, PyValue> {
         println!("Connection {} bound {}", self.number, call.service);
 
         let object = self.objects.add(&call.service, None);
@@ -127,9 +131,19 @@ impl Client {
         Ok(PyValue::PyTuple(vec![object, first_result]))
     }
 
-    /// The result, or why the player can't do this. Answering None to the calls the server can't
-    /// do yet keeps the client going: an error would stop whatever it was loading.
-    fn run_call(&mut self, call: &Call, server: &Server) -> Result<PyValue, String> {
+    /// Sent before the next reply.
+    fn notify(&mut self, name: &str, args: PyValue) {
+        let user_id = self.session.user_id;
+        let notification = packet::notification(name, args, user_id, self.events_sent);
+
+        self.notifications.push(notification);
+        self.events_sent += 1;
+    }
+
+    /// The result, or the error to show the player when they can't do this. Answering None to the
+    /// calls the server can't do yet keeps the client going: an error would stop whatever it was
+    /// loading.
+    fn run_call(&mut self, call: &Call, server: &Server) -> Result<PyValue, PyValue> {
         let number = self.number;
 
         match services::call(call, &self.caller, server) {
@@ -158,13 +172,35 @@ impl Client {
 
                 Ok(PyValue::PyNone)
             }
+            Answer::Changed { result, changes } => {
+                println!(
+                    "Connection {number} called {}.{}, {} item changes",
+                    call.service,
+                    call.method,
+                    changes.len()
+                );
+
+                for notice in change_notices(&changes, &server.game_data) {
+                    self.notify("OnItemsChanged", notice);
+                }
+
+                Ok(result)
+            }
             Answer::Refused(reason) => {
                 println!(
                     "Connection {number} called {}.{}, refused: {reason}",
                     call.service, call.method
                 );
 
-                Err(reason)
+                Err(services::user_error(&reason))
+            }
+            Answer::NoSpace { available, volume } => {
+                println!(
+                    "Connection {number} called {}.{}, refused: {volume} m³ doesn't fit in {available} m³",
+                    call.service, call.method
+                );
+
+                Err(services::no_space_error(available, volume))
             }
             Answer::Unhandled => {
                 println!(
@@ -183,6 +219,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::items;
     use crate::packet::tests::{call_to_object, call_to_service, fields, packet};
     use crate::services::tests::{ACCOUNT_ID, caller, create_character, server};
     use crate::services::values::text;
@@ -318,6 +355,46 @@ mod tests {
             payload.to_string().contains("itemID=1000000000001"),
             "{payload}"
         );
+    }
+
+    #[test]
+    fn moving_items_tells_the_client_before_the_reply() {
+        let server = server();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let rope = items::create_stack(&server.lock_database(), 101, id, 2000, 4, 9).unwrap();
+        let ship = 1_000_000_000_001;
+        let mut client = Client::new(1, session(), caller());
+
+        let select = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(id)]);
+        client.answer(&select, &server);
+
+        let first_call = PyValue::PyTuple(vec![
+            text("GetInventoryFromId"),
+            PyValue::PyTuple(vec![number(ship), PyValue::PyNone]),
+            PyValue::PyDict(vec![]),
+        ]);
+
+        let bind = call_to_service("invbroker", "MachoBindObject", vec![part(), first_call]);
+        answer(&mut client, &bind, &server);
+
+        // All nine don't fit
+        let items = PyValue::PyList(vec![number(rope.id)]);
+        let add = call_to_object("N=65450:2", "MultiAdd", vec![items, number(2000)]);
+        let refused = client.answer(&add, &server);
+
+        assert_eq!(refused.len(), 1);
+        assert_eq!(fields(&refused[0])[0], number(15));
+
+        let refusal = fields(&refused[0])[4].to_string();
+        assert!(refusal.contains("NotEnoughCargoSpace"), "{refusal}");
+
+        items::change_quantity(&server.lock_database(), &rope, 3).unwrap();
+        let moved = client.answer(&add, &server);
+
+        assert_eq!(moved.len(), 2);
+        assert_eq!(fields(&moved[0])[0], number(12));
+        assert_eq!(fields(&moved[0])[5].to_string(), "{b\"sn\": 0}");
+        assert_eq!(fields(&moved[1])[0], number(7));
     }
 
     #[test]

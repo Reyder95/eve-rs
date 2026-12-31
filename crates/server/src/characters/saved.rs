@@ -51,6 +51,17 @@ pub fn find(database: &Connection, id: i64) -> rusqlite::Result<Option<Character
     }
 }
 
+/// Capital letters don't matter.
+pub fn find_by_name(database: &Connection, name: &str) -> rusqlite::Result<Option<Character>> {
+    let query = format!("{SELECT} WHERE name = ?1");
+
+    match database.query_row(&query, [name], read_character) {
+        Ok(character) => Ok(Some(character)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn read_character(row: &Row) -> rusqlite::Result<Character> {
     Ok(Character {
         id: row.get(0)?,
@@ -111,5 +122,8 @@ mod tests {
         assert_eq!(bob.ship_type_id, Some(100));
 
         assert_eq!(find(&database, id + 1).unwrap(), None);
+
+        assert_eq!(find_by_name(&database, "bob").unwrap(), Some(bob));
+        assert_eq!(find_by_name(&database, "Bobby").unwrap(), None);
     }
 }

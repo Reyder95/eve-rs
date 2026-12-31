@@ -9,6 +9,7 @@ mod clock;
 mod connection;
 mod database;
 mod game_data;
+mod giving;
 mod handshake;
 mod items;
 mod launcher;
@@ -43,9 +44,11 @@ use crate::side_servers::{flags, gateway, images, proxy, tls};
 
 const USAGE: &str = "Usage: server [--config <folder>] [--data <folder>] [--certificates <folder>]
               [--address <ip>] [--port <number>] [--reset-password <account>]
+              [--give-item <character> <item> <quantity>]
 Settings given here win over config/server.json. The config and data folders are beside the
 server unless --config or --data say otherwise. --reset-password asks for a new password and
-doesn't start the server.";
+doesn't start the server. --give-item puts items in the character's hangar and doesn't start the
+server either. The item is a name or a type ID, and names with spaces need quotes.";
 
 #[tokio::main]
 async fn main() {
@@ -76,7 +79,9 @@ async fn main() {
     let database_file = database::file(&data_folder);
 
     // Opening the database would create it
-    if arguments.reset_password.is_some() && !database_file.exists() {
+    let needs_database = arguments.reset_password.is_some() || arguments.give_item.is_some();
+
+    if needs_database && !database_file.exists() {
         println!("Couldn't find a database at {}", database_file.display());
         process::exit(1);
     }
@@ -122,6 +127,20 @@ async fn main() {
 
         if !config.check_passwords {
             println!("checkPasswords is off in config/server.json, so any password works");
+        }
+
+        return;
+    }
+
+    if let Some(gift) = &arguments.give_item {
+        let result = match game_data::load(&data_folder) {
+            Ok(game_data) => giving::run(&database, &game_data, gift),
+            Err(error) => Err(error),
+        };
+
+        if let Err(reason) = result {
+            println!("Couldn't give the item: {reason}");
+            process::exit(1);
         }
 
         return;

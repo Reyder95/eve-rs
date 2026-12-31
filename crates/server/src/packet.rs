@@ -9,6 +9,7 @@ use wire::PyValue;
 
 use crate::bound::{BoundObjects, Target};
 use crate::clock;
+use crate::handshake::{NODE_ID, machonet_address};
 use crate::text;
 
 pub const CALL_REQUEST: i64 = 6;
@@ -27,6 +28,7 @@ const PACKET_MODULE: &str = "carbon.common.script.net.machoNetPacket";
 
 /// A node is one server. A call to "any" lets the server pick which node answers.
 const NODE_ADDRESS: i64 = 1;
+const BROADCAST_ADDRESS: i64 = 4;
 const ANY_ADDRESS: i64 = 8;
 
 /// How much of a strange packet goes into an error.
@@ -274,6 +276,50 @@ pub fn ping_response(packet: &Packet) -> PyValue {
 
     let payload = PyValue::PyTuple(vec![PyValue::PyList(stages)]);
     reply(packet, PING_RESPONSE, "PingRsp", payload, Vec::new())
+}
+
+/// Tells the client that something happened, such as `OnItemsChanged`. It isn't a reply, so it has
+/// no trace fields. `number` counts the notifications sent to this client, from 0.
+pub fn notification(name: &str, args: PyValue, user_id: i64, number: i64) -> PyValue {
+    // Addressed by the event's name. The recordings don't say which character it's for either
+    let destination = PyValue::PyObject {
+        name: format!("{PACKET_MODULE}.MachoAddress"),
+        args: Box::new(PyValue::PyTuple(vec![
+            PyValue::PyInteger(BROADCAST_ADDRESS),
+            PyValue::PyString(name.as_bytes().to_vec()),
+            PyValue::PyList(vec![]),
+            PyValue::PyString(b"charid".to_vec()),
+        ])),
+    };
+
+    // The 0 and the 1 were the same in every recording
+    let args = PyValue::PyTuple(vec![PyValue::PyInteger(1), args]);
+    let body = PyValue::PyTuple(vec![PyValue::PyInteger(0), args]);
+    let body = PyValue::PyBuffer(wire::encode(&body));
+
+    let payload = PyValue::PyTuple(vec![PyValue::PyInteger(0), body]);
+    let count = (
+        PyValue::PyString(b"sn".to_vec()),
+        PyValue::PyInteger(number),
+    );
+
+    let mut fields = vec![
+        PyValue::PyInteger(NOTIFICATION),
+        machonet_address(NODE_ADDRESS, NODE_ID),
+        destination,
+        PyValue::PyInteger(user_id),
+        PyValue::PyTuple(vec![payload]),
+        PyValue::PyDict(vec![count]),
+    ];
+
+    while fields.len() < FIELDS {
+        fields.push(PyValue::PyNone);
+    }
+
+    PyValue::PyObject {
+        name: format!("{PACKET_MODULE}.Notification"),
+        args: Box::new(PyValue::PyTuple(fields)),
+    }
 }
 
 /// Back the way the packet came, with its trace fields. The named values are the reply's own.
@@ -634,6 +680,38 @@ pub mod tests {
             }
             other => panic!("expected a tuple, got {other}"),
         }
+    }
+
+    #[test]
+    fn a_notification_is_shaped_like_the_recording() {
+        let args = PyTuple(vec![PyList(vec![]), PyDict(vec![]), PyNone]);
+        let notification = notification("OnItemsChanged", args.clone(), 505, 18);
+
+        // The recording's #296
+        let start = "carbon.common.script.net.machoNetPacket.Notification((12, \
+            carbon.common.script.net.machoNetPacket.MachoAddress((1, 65450, None, None)), \
+            carbon.common.script.net.machoNetPacket.MachoAddress((4, b\"OnItemsChanged\", [], \
+            b\"charid\")), 505, ((0, buffer(";
+
+        let end = ")),), {b\"sn\": 18}, None, None, None, None, None, None, None, None))";
+        let shown = notification.to_string();
+
+        assert!(shown.starts_with(start), "{shown}");
+        assert!(shown.ends_with(end), "{shown}");
+
+        let body = match &fields(&notification)[4] {
+            PyTuple(payload) => match &payload[0] {
+                PyTuple(parts) => match &parts[1] {
+                    PyBuffer(body) => wire::decode(body).unwrap(),
+                    other => panic!("expected a buffer, got {other}"),
+                },
+                other => panic!("expected a tuple, got {other}"),
+            },
+            other => panic!("expected a tuple, got {other}"),
+        };
+
+        let expected = PyTuple(vec![PyInteger(0), PyTuple(vec![PyInteger(1), args])]);
+        assert_eq!(body, expected);
     }
 
     #[test]

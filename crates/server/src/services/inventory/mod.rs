@@ -1,14 +1,16 @@
 //! Inventory: what items are and where they are.
 
-use static_data::StaticData;
-use wire::{DbType, PyValue, VirtualColumn, descriptor_with_virtual_columns};
+mod moving;
+pub mod rows;
+
+use wire::PyValue;
 
 use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::items::{self, Item};
 use crate::packet::Call;
-use crate::services::character_details::integer_or_none;
-use crate::services::values::{columns, integer_at, integer_named, set, text};
+use crate::services::inventory::rows::{item_descriptor, item_row};
+use crate::services::values::{integer_at, integer_named, set};
 use crate::services::{Answer, Caller, dogma};
 
 /// The client's number for the hangar of the station the character is in.
@@ -16,27 +18,6 @@ const HANGAR: i64 = 10004;
 
 /// The attribute for how many turrets fit on a ship.
 const TURRET_SLOTS: i64 = 102;
-
-/// The quantity the client expects for an assembled item.
-const ASSEMBLED: i64 = -1;
-
-/// The columns of an item, as the client reads them in every inventory.
-const ITEM_COLUMNS: &[(&str, DbType)] = &[
-    ("itemID", DbType::I8),
-    ("typeID", DbType::I4),
-    ("ownerID", DbType::I4),
-    ("locationID", DbType::I8),
-    ("flagID", DbType::I2),
-    ("quantity", DbType::I4),
-    ("groupID", DbType::I4),
-    ("categoryID", DbType::I4),
-    ("customInfo", DbType::Str),
-];
-
-const ITEM_VIRTUAL_COLUMNS: &[(&str, &str)] = &[
-    ("stacksize", "eve.common.script.sys.eveCfg.StackSize"),
-    ("singleton", "eve.common.script.sys.eveCfg.Singleton"),
-];
 
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     // The client asks for this one before a character is picked
@@ -55,6 +36,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "List" => list(call, character, server),
         "GetSelfInvItem" => place_itself(call, character, server),
         "GetAvailableTurretSlots" => turret_slots(call, character, server),
+        "Add" => moving::add(call, character, server),
+        "MultiAdd" => moving::multi_add(call, character, server),
         _ => Answer::Unhandled,
     }
 }
@@ -179,64 +162,13 @@ fn couldnt_load(id: i64, error: rusqlite::Error) -> Answer {
     Answer::Refused("The server couldn't load these items.".to_string())
 }
 
-pub fn item_row(item: &Item, game_data: &StaticData) -> PyValue {
-    let mut group_id = None;
-    let mut category_id = None;
-
-    if let Some(item_type) = game_data.types.get(&item.type_id) {
-        group_id = Some(item_type.group_id);
-
-        if let Some(group) = game_data.groups.get(&item_type.group_id) {
-            category_id = Some(group.category_id);
-        }
-    }
-
-    let quantity = if item.assembled {
-        ASSEMBLED
-    } else {
-        item.quantity
-    };
-
-    PyValue::PyPackedRow {
-        columns: columns(ITEM_COLUMNS),
-        virtual_columns: virtual_columns(),
-        values: vec![
-            PyValue::PyInteger(item.id),
-            PyValue::PyInteger(item.type_id),
-            PyValue::PyInteger(item.owner_id),
-            PyValue::PyInteger(item.location_id),
-            PyValue::PyInteger(item.flag_id),
-            PyValue::PyInteger(quantity),
-            integer_or_none(group_id),
-            integer_or_none(category_id),
-            text(""),
-        ],
-    }
-}
-
-fn item_descriptor() -> PyValue {
-    descriptor_with_virtual_columns(&columns(ITEM_COLUMNS), &virtual_columns())
-}
-
-fn virtual_columns() -> Vec<VirtualColumn> {
-    let mut out = Vec::new();
-
-    for (name, function) in ITEM_VIRTUAL_COLUMNS {
-        out.push(VirtualColumn {
-            name: name.to_string(),
-            function: function.to_string(),
-        });
-    }
-
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::tests::{
         ACCOUNT_ID, bob_in_game, call_to, caller, create_character, server,
     };
+    use crate::services::values::text;
 
     const STATION_ID: i64 = 2000;
     const SHIP_ID: i64 = 1_000_000_000_001;

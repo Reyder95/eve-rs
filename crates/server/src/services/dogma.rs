@@ -12,7 +12,7 @@ use crate::clock;
 use crate::items::{self, Item};
 use crate::packet::Call;
 use crate::services::character_details::{character_type, integer_or_none};
-use crate::services::invbroker::item_row;
+use crate::services::inventory::rows::item_row;
 use crate::services::values::{argument, columns, key_val};
 use crate::services::{Answer, Caller};
 

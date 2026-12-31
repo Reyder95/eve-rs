@@ -310,6 +310,17 @@ pub struct Arguments {
     pub port: Option<u16>,
     /// The account to give a new password, instead of starting the server.
     pub reset_password: Option<String>,
+    /// Items to give a character, instead of starting the server.
+    pub give_item: Option<GiveItem>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct GiveItem {
+    /// The character's name.
+    pub character: String,
+    /// The name of the item, or the ID of its type.
+    pub item: String,
+    pub quantity: i64,
 }
 
 impl Arguments {
@@ -375,6 +386,13 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
                 let value = value_after(args, index)?;
                 arguments.reset_password = Some(value.to_string());
             }
+            "--give-item" => {
+                let gift = read_give_item(args, index)?;
+                arguments.give_item = Some(gift);
+
+                // It has three values, and the others have one
+                index += 2;
+            }
             _ => {
                 let message = format!("{name} isn't a valid argument");
                 return Err(ConfigError::BadArgument(message));
@@ -385,6 +403,28 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
     }
 
     Ok(arguments)
+}
+
+fn read_give_item(args: &[String], index: usize) -> Result<GiveItem, ConfigError> {
+    let (character, item, quantity) = match &args[index + 1..] {
+        [character, item, quantity, ..] => (character, item, quantity),
+        _ => {
+            let message = "--give-item needs a character, an item and a quantity".to_string();
+            return Err(ConfigError::BadArgument(message));
+        }
+    };
+
+    match quantity.parse() {
+        Ok(quantity) => Ok(GiveItem {
+            character: character.clone(),
+            item: item.clone(),
+            quantity,
+        }),
+        Err(_) => {
+            let message = format!("--give-item: {quantity} isn't a quantity");
+            Err(ConfigError::BadArgument(message))
+        }
+    }
 }
 
 fn value_after(args: &[String], index: usize) -> Result<&str, ConfigError> {
@@ -622,6 +662,10 @@ mod tests {
             "my certificates",
             "--address",
             "0.0.0.0",
+            "--give-item",
+            "Bob",
+            "Long Rope",
+            "40",
             "--port",
             "1",
             "--reset-password",
@@ -639,6 +683,11 @@ mod tests {
                 address: Some(IpAddr::from([0, 0, 0, 0])),
                 port: Some(1),
                 reset_password: Some("Scarlet".to_string()),
+                give_item: Some(GiveItem {
+                    character: "Bob".to_string(),
+                    item: "Long Rope".to_string(),
+                    quantity: 40,
+                }),
             }
         );
     }
@@ -664,6 +713,14 @@ mod tests {
                 "--address home isn't an IP address",
             ),
             (vec!["--speed", "9"], "--speed isn't a valid argument"),
+            (
+                vec!["--give-item", "Bob", "Rope"],
+                "--give-item needs a character, an item and a quantity",
+            ),
+            (
+                vec!["--give-item", "Bob", "Rope", "lots"],
+                "--give-item: lots isn't a quantity",
+            ),
         ];
 
         for (args, expected) in bad {

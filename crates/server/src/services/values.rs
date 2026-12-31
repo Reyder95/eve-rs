@@ -158,8 +158,23 @@ pub fn set(items: Vec<PyValue>) -> PyValue {
 /// An exception the client shows to the player, with this text. The client has messages of its
 /// own for many errors, and `CustomInfo` is the one that shows the server's text.
 pub fn user_error(info: &str) -> PyValue {
-    let message = text("CustomInfo");
-    let values = PyValue::PyDict(vec![(text("info"), text(info))]);
+    client_error("CustomInfo", vec![(text("info"), text(info))])
+}
+
+/// The client's own error for a full cargo hold.
+pub fn no_space_error(available: f64, volume: f64) -> PyValue {
+    let values = vec![
+        (text("available"), PyValue::PyFloat(available)),
+        (text("volume"), PyValue::PyFloat(volume)),
+    ];
+
+    client_error("NotEnoughCargoSpace", values)
+}
+
+/// One of the client's own errors, with the values that go in its text.
+fn client_error(message: &str, values: Vec<(PyValue, PyValue)>) -> PyValue {
+    let message = text(message);
+    let values = PyValue::PyDict(values);
 
     let state = PyValue::PyDict(vec![
         (text("msg"), message.clone()),

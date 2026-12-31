@@ -4,7 +4,7 @@ use wire::{DbType, PyValue};
 
 use crate::packet::Call;
 use crate::services::Answer;
-use crate::services::values::{empty_table, text};
+use crate::services::values::{empty_table, set, text};
 
 const OFFICE_COLUMNS: &[(&str, DbType)] = &[
     ("leaseID", DbType::I8),
@@ -20,7 +20,7 @@ const OFFICE_COLUMNS: &[(&str, DbType)] = &[
     ("solarsystemID", DbType::I8),
 ];
 
-/// Answers for `corpRegistry`, `officeManager` and `warRegistry`.
+/// Answers for `corpRegistry`, `officeManager`, `warRegistry` and `itemLocking`.
 pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
         // The names of the corporation's members. An NPC corporation doesn't list its members
@@ -31,6 +31,10 @@ pub fn call(call: &Call) -> Answer {
         "GetWars" => Answer::Result(PyValue::PyDict(vec![])),
         // To join other corporations
         "GetMyApplications" => Answer::Result(PyValue::PyDict(vec![])),
+        // The items the corporation has locked in a station, by their IDs. The client looks in
+        // here before it moves any item, and None stops the move
+        "GetItemsByLocation" => Answer::Result(PyValue::PyDict(vec![])),
+        "GetLockedItemLocations" => Answer::Result(set(vec![])),
         _ => Answer::Unhandled,
     }
 }
@@ -61,6 +65,14 @@ mod tests {
             "crimewatch.corp_aggression.settings.AggressionSettings(\
              {b\"_enableAfter\": None, b\"_disableAfter\": 0})"
         );
+    }
+
+    #[test]
+    fn no_items_are_locked() {
+        let locations = answer_in_game("itemLocking", "GetLockedItemLocations");
+
+        assert_eq!(answer_in_game("itemLocking", "GetItemsByLocation"), "{}");
+        assert_eq!(locations, "ObjectEx1((__builtin__.set, ([],)))");
     }
 
     // The recording's #144
