@@ -1,4 +1,4 @@
-//! The character's skills. They don't train yet.
+//! The character's skills.
 
 use static_data::StaticData;
 use wire::{DbType, PyValue};
@@ -6,6 +6,7 @@ use wire::{DbType, PyValue};
 use crate::characters::skills::{self, Skill};
 use crate::client::Server;
 use crate::packet::Call;
+use crate::services::character::skill_queue;
 use crate::services::dogma::NEW_CHARACTER;
 use crate::services::values::{empty_table, key_val, text};
 use crate::services::{Answer, Caller};
@@ -39,11 +40,9 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         // Skills lent for a while, by the type ID of what lent them
         "GetMyExpertSystems" => Answer::Result(PyValue::PyDict(vec![])),
         "GetFreeSkillPoints" => Answer::Result(PyValue::PyInteger(0)),
-        // The queue, then the skill points that aren't in a skill
-        "GetSkillQueueAndFreePoints" => {
-            let queue = PyValue::PyList(vec![]);
-            Answer::Result(PyValue::PyTuple(vec![queue, PyValue::PyInteger(0)]))
-        }
+        "GetSkillQueueAndFreePoints" => skill_queue::queue_and_free_points(caller, server),
+        "SaveNewQueue" => skill_queue::save(call, caller, server),
+        "AbortTraining" => skill_queue::pause(caller, server),
         "GetSkillHistory" => Answer::Result(empty_table(HISTORY_COLUMNS)),
         // Skills trained recently, with the points each gained. The Ship Tree marks the ships they
         // unlocked
@@ -54,7 +53,6 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     }
 }
 
-/// Each skill by its type ID.
 fn all_skills(caller: &Caller, server: &Server) -> Answer {
     let character = match &caller.character {
         Some(character) => character,
@@ -69,14 +67,19 @@ fn all_skills(caller: &Caller, server: &Server) -> Answer {
         }
     };
 
+    Answer::Result(skill_entries(character.id, &skills, &server.game_data))
+}
+
+/// Each skill by its type ID.
+pub fn skill_entries(character_id: i64, skills: &[Skill], game_data: &StaticData) -> PyValue {
     let mut entries = Vec::new();
 
-    for skill in &skills {
-        let entry = skill_entry(character.id, skill, &server.game_data);
+    for skill in skills {
+        let entry = skill_entry(character_id, skill, game_data);
         entries.push((PyValue::PyInteger(skill.type_id), entry));
     }
 
-    Answer::Result(PyValue::PyDict(entries))
+    PyValue::PyDict(entries)
 }
 
 /// The client's own class for a skill: its type, level, points and rank, then one more field

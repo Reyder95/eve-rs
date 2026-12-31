@@ -2,7 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use config::ServerConfig;
 use static_data::StaticData;
@@ -58,6 +58,12 @@ impl Server {
     }
 }
 
+/// What a logged-in client's connection wakes up for.
+enum Received {
+    Message(PyValue),
+    TrainingEnded,
+}
+
 /// Returning from here drops the connection, which closes it.
 pub async fn run(mut connection: Connection, number: usize, peer: SocketAddr, server: Arc<Server>) {
     let (session, caller) = match run_handshake(&mut connection, number, peer, &server).await {
@@ -95,15 +101,18 @@ async fn play(
                 send(&mut connection, number, &closed, server).await;
                 return;
             }
-            received = receive(&mut connection, number) => received,
+            () = wait_until(client.training_ends()) => Received::TrainingEnded,
+            received = receive(&mut connection, number) => match received {
+                Some(value) => Received::Message(value),
+                None => return,
+            },
         };
 
-        let value = match received {
-            Some(value) => value,
-            None => return,
+        let messages = match received {
+            Received::Message(value) => client.answer(&value, server),
+            Received::TrainingEnded => client.finish_training(server),
         };
 
-        let messages = client.answer(&value, server);
         login.set_character(client.character_id());
 
         for message in &messages {
@@ -112,6 +121,17 @@ async fn play(
             }
         }
     }
+}
+
+/// Waits for a time in seconds since 1970, or forever without one.
+async fn wait_until(time: Option<i64>) {
+    let time = match time {
+        Some(time) => time,
+        None => return std::future::pending().await,
+    };
+
+    let left = (time - clock::unix_seconds()).max(0);
+    tokio::time::sleep(Duration::from_secs(left as u64)).await;
 }
 
 /// Runs the handshake, and says who the account is once the client is logged in.

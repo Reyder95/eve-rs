@@ -17,7 +17,7 @@ sde = { path = "../sde" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 static-data = { path = "../static-data" }
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util", "sync"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 wire = { path = "../wire" }
 

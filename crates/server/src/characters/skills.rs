@@ -76,12 +76,25 @@ pub fn can_use(
     type_id: i64,
     game_data: &StaticData,
 ) -> rusqlite::Result<bool> {
+    let skills = for_character(database, character_id)?;
+
+    for (skill_type_id, needed) in required(type_id, game_data) {
+        if level_of(&skills, skill_type_id) < needed {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
+}
+
+/// The skills it takes to use a type, each with the level.
+pub fn required(type_id: i64, game_data: &StaticData) -> Vec<(i64, i64)> {
     let attributes = match game_data.attributes.get(&type_id) {
         Some(attributes) => attributes,
-        None => return Ok(true),
+        None => return Vec::new(),
     };
 
-    let skills = for_character(database, character_id)?;
+    let mut required = Vec::new();
 
     for (skill_attribute, level_attribute) in REQUIRED_SKILLS {
         let skill_type_id = match attributes.get(&skill_attribute) {
@@ -89,17 +102,28 @@ pub fn can_use(
             None => continue,
         };
 
-        let needed = match attributes.get(&level_attribute) {
+        let level = match attributes.get(&level_attribute) {
             Some(level) => *level as i64,
             None => 1,
         };
 
-        if level_of(&skills, skill_type_id) < needed {
-            return Ok(false);
-        }
+        required.push((skill_type_id, level));
     }
 
-    Ok(true)
+    required
+}
+
+/// Saves the new level and points of a skill the character has.
+pub fn update(database: &Connection, character_id: i64, skill: &Skill) -> rusqlite::Result<()> {
+    let query =
+        "UPDATE skills SET level = ?3, points = ?4 WHERE character_id = ?1 AND type_id = ?2";
+
+    database.execute(
+        query,
+        (character_id, skill.type_id, skill.level, skill.points),
+    )?;
+
+    Ok(())
 }
 
 /// 0 for a skill the character doesn't have.

@@ -10,8 +10,16 @@ use crate::services::values::{instance, key_val, text};
 
 const CLASS: &str = "eve.common.script.dogma.effect.BrainEffect";
 
-/// A version number and three lists of bonuses, for the character, the ship and structures.
+/// A version number, then the lists of bonuses.
 pub fn all(character: &Character, levels: &Levels, game_data: &StaticData) -> PyValue {
+    let mut fields = vec![PyValue::PyInteger(0)];
+    fields.extend(lists(character, levels, game_data));
+
+    PyValue::PyTuple(fields)
+}
+
+/// Three lists of bonuses: for the character, the ship and structures.
+pub fn lists(character: &Character, levels: &Levels, game_data: &StaticData) -> Vec<PyValue> {
     let mut for_character = Vec::new();
     let mut for_ship = Vec::new();
     let mut for_structures = Vec::new();
@@ -32,12 +40,11 @@ pub fn all(character: &Character, levels: &Levels, game_data: &StaticData) -> Py
         }
     }
 
-    PyValue::PyTuple(vec![
-        PyValue::PyInteger(0),
+    vec![
         PyValue::PyList(for_character),
         PyValue::PyList(for_ship),
         PyValue::PyList(for_structures),
-    ])
+    ]
 }
 
 fn row(bonus: &Bonus, owner_id: i64) -> PyValue {

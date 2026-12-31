@@ -8,4 +8,5 @@ pub mod notes;
 pub mod saved;
 pub mod ships;
 pub mod skills;
+pub mod training;
 pub mod wallet;

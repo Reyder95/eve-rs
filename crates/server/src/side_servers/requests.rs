@@ -63,6 +63,10 @@ impl Request {
                 let name = "eve_public.plex.vault.transaction.api.GetStatisticsResponse";
                 Some(self.envelope(name, b""))
             }
+            "eve_public.character.skill.plan.GetActiveRequest" => {
+                let name = "eve_public.character.skill.plan.GetActiveResponse";
+                Some(self.envelope(name, &no_active_skill_plan()))
+            }
             // The logos the character can put on their ships. An empty answer means none
             "eve_public.entitlement.character.GetAllRequest" => {
                 let name = "eve_public.entitlement.character.GetAllResponse";
@@ -116,6 +120,14 @@ fn plex_balance() -> Vec<u8> {
     let balance = Message::new().number(1, 0).finish();
 
     Message::new().bytes(1, &balance).finish()
+}
+
+/// Skill plans aren't built yet. The client reads an ID of all zeros as no plan. Its Skills button
+/// shows nothing in training until this is answered.
+fn no_active_skill_plan() -> Vec<u8> {
+    let plan = Message::new().bytes(1, &[0; 16]).finish();
+
+    Message::new().bytes(1, &plan).finish()
 }
 
 #[cfg(test)]
@@ -176,6 +188,20 @@ pub mod tests {
 
         let balance = payload.message(2).unwrap().message(1).unwrap();
         assert_eq!(balance.number(1), 0);
+    }
+
+    #[test]
+    fn there_is_no_active_skill_plan() {
+        let request = envelope("eve_public.character.skill.plan.GetActiveRequest", b"");
+        let request = Request::read(&request).unwrap();
+        let answer = Fields::read(&request.answer().unwrap()).unwrap();
+
+        let payload = answer.message(5).unwrap();
+        let kind = b"type.evetech.net/eve_public.character.skill.plan.GetActiveResponse";
+        assert_eq!(payload.bytes(1), kind);
+
+        let plan = payload.message(2).unwrap().message(1).unwrap();
+        assert_eq!(plan.bytes(1), [0; 16]);
     }
 
     #[test]

@@ -4,6 +4,7 @@ use static_data::StaticData;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
+use crate::characters::training::Entry;
 use crate::characters::wallet::to_isk;
 use crate::clock;
 use crate::services::values::{key_val, text};
@@ -21,13 +22,14 @@ pub fn selection_details(
     character: &Character,
     ship_name: &str,
     balance: i64,
+    queue: &[Entry],
     game_data: &StaticData,
 ) -> PyValue {
     let location = find_location(character.station_id, game_data);
     let type_id = character_type(character.bloodline_id);
     let created = clock::from_unix_seconds(character.created_at);
 
-    key_val(vec![
+    let mut fields = vec![
         ("characterID", PyValue::PyInteger(character.id)),
         ("characterName", text(&character.name)),
         // Set while a character is waiting to be deleted
@@ -67,15 +69,49 @@ pub fn selection_details(
         ("lockTypeID", PyValue::PyNone),
         // Nobody can enter the game yet, so the last time is when the character was made
         ("logoffDate", PyValue::PyInteger(created)),
-        ("skillTypeID", PyValue::PyNone),
-        ("toLevel", PyValue::PyNone),
-        ("trainingStartTime", PyValue::PyNone),
-        ("trainingEndTime", PyValue::PyNone),
-        ("queueEndTime", PyValue::PyNone),
-        ("finishSP", PyValue::PyNone),
-        ("trainedSP", PyValue::PyNone),
-        ("finishedSkills", PyValue::PyInteger(0)),
-    ])
+    ];
+
+    fields.extend(training_details(queue));
+    fields.push(("finishedSkills", PyValue::PyInteger(0)));
+
+    key_val(fields)
+}
+
+/// The skill that's training and when the whole queue is done. All of them are None while nothing
+/// is training, which includes a paused queue.
+fn training_details(queue: &[Entry]) -> Vec<(&'static str, PyValue)> {
+    let mut skill = None;
+    let mut start = None;
+    let mut end = None;
+    let mut queue_end = None;
+
+    let times = match queue.first() {
+        Some(first) => first.times,
+        None => None,
+    };
+
+    if let Some(times) = times {
+        skill = queue.first();
+        start = Some(clock::from_unix_seconds(times.start));
+        end = Some(clock::from_unix_seconds(times.end));
+    }
+
+    if let Some(last) = queue.last() {
+        queue_end = last.times.map(|times| clock::from_unix_seconds(times.end));
+    }
+
+    vec![
+        ("skillTypeID", integer_or_none(skill.map(|it| it.type_id))),
+        ("toLevel", integer_or_none(skill.map(|it| it.level))),
+        ("trainingStartTime", integer_or_none(start)),
+        ("trainingEndTime", integer_or_none(end)),
+        ("queueEndTime", integer_or_none(queue_end)),
+        ("finishSP", integer_or_none(skill.map(|it| it.end_points))),
+        (
+            "trainedSP",
+            integer_or_none(skill.map(|it| it.start_points)),
+        ),
+    ]
 }
 
 /// The names of the values in an owner row.
@@ -155,6 +191,7 @@ pub fn integer_or_none(number: Option<i64>) -> PyValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::characters::training::Times;
     use crate::services::tests::game_data;
 
     fn bob() -> Character {
@@ -190,9 +227,36 @@ mod tests {
             b\"trainingStartTime\": None, b\"trainingEndTime\": None, b\"queueEndTime\": None, \
             b\"finishSP\": None, b\"trainedSP\": None, b\"finishedSkills\": 0})";
 
-        let details = selection_details(&bob(), "Bob's Dinghy", 123_450, &game_data());
+        let details = selection_details(&bob(), "Bob's Dinghy", 123_450, &[], &game_data());
 
         assert_eq!(details.to_string(), expected);
+    }
+
+    #[test]
+    fn the_details_have_the_skill_that_is_training() {
+        let entry = |level, start_points, end_points, start, end| Entry {
+            type_id: 103,
+            level,
+            start_points,
+            end_points,
+            times: Some(Times { start, end }),
+        };
+
+        let mut queue = vec![entry(1, 0, 250, 0, 500), entry(2, 250, 1415, 500, 2830)];
+
+        let training = "b\"skillTypeID\": 103, b\"toLevel\": 1, \
+            b\"trainingStartTime\": 116444736000000000, b\"trainingEndTime\": 116444741000000000, \
+            b\"queueEndTime\": 116444764300000000, b\"finishSP\": 250, b\"trainedSP\": 0, ";
+
+        let details = selection_details(&bob(), "Boaty", 0, &queue, &game_data());
+        assert!(details.to_string().contains(training), "{details}");
+
+        for entry in &mut queue {
+            entry.times = None;
+        }
+
+        // Paused is the same as an empty queue
+        assert_eq!(training_details(&queue), training_details(&[]));
     }
 
     #[test]

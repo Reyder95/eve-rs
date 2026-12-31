@@ -3,10 +3,14 @@
 use wire::PyValue;
 
 use crate::bound::BoundObjects;
+use crate::characters::skills;
+use crate::characters::training::{self, Training};
 use crate::client::{Server, shown};
+use crate::clock;
 use crate::handshake::{NODE_ID, Session};
 use crate::items::Change;
 use crate::packet::{self, Call, Packet};
+use crate::services::character::skill_queue::notices;
 use crate::services::fitting::ammo_info;
 use crate::services::fitting::stat_changes::{self, KnownStats};
 use crate::services::inventory::naming::name_notice;
@@ -26,6 +30,8 @@ pub struct Client {
     notifications: Vec<PyValue>,
     /// How many notifications about events it's had. A session change isn't one of them.
     events_sent: i64,
+    /// When the skill that's training is done, in seconds since 1970.
+    training_ends: Option<i64>,
 }
 
 impl Client {
@@ -38,6 +44,7 @@ impl Client {
             ship_stats: KnownStats::default(),
             notifications: Vec::new(),
             events_sent: 0,
+            training_ends: None,
         }
     }
 
@@ -199,6 +206,68 @@ impl Client {
         self.ship_stats = stats;
     }
 
+    /// None while nothing is training.
+    pub fn training_ends(&self) -> Option<i64> {
+        self.training_ends
+    }
+
+    /// Finishes the skill whose time has come, and gives what to tell the client.
+    pub fn finish_training(&mut self, server: &Server) -> Vec<PyValue> {
+        self.training_ends = None;
+
+        let id = match self.character_id() {
+            Some(id) => id,
+            None => return Vec::new(),
+        };
+
+        let finished = training::finish(&server.lock_database(), id, clock::unix_seconds());
+
+        match finished {
+            Ok(training) => {
+                for skill in &training.finished {
+                    println!(
+                        "Connection {} trained skill {} to level {}",
+                        self.number, skill.type_id, skill.level
+                    );
+                }
+
+                self.notify_training(&training, server);
+            }
+            Err(error) => println!("Couldn't finish the training of {id}: {error}"),
+        }
+
+        std::mem::take(&mut self.notifications)
+    }
+
+    /// Tells the client about its skills and queue, and what new levels change about its ship.
+    fn notify_training(&mut self, training: &Training, server: &Server) {
+        let character = match &self.caller.character {
+            Some(character) => character,
+            None => return,
+        };
+
+        let levels = match skills::levels(&server.lock_database(), character.id) {
+            Ok(levels) => levels,
+            Err(error) => {
+                println!("Couldn't load the skills of {}: {error}", character.id);
+                return;
+            }
+        };
+
+        for (name, args) in notices(training, character, &levels, &server.game_data) {
+            self.notify(name, args);
+        }
+
+        if !training.finished.is_empty() {
+            self.update_ship_stats(server);
+        }
+
+        self.training_ends = match training.queue.first() {
+            Some(first) => first.times.map(|times| times.end),
+            None => None,
+        };
+    }
+
     /// The result, or the error to show the player when they can't do this. Answering None to the
     /// calls the server can't do yet keeps the client going: an error would stop whatever it was
     /// loading.
@@ -226,6 +295,13 @@ impl Client {
 
                 let change = session::enter_game(&self.session, &character, &server.game_data);
 
+                match training::next_end(&server.lock_database(), character.id) {
+                    Ok(end) => self.training_ends = end,
+                    Err(error) => {
+                        println!("Couldn't load the skill queue of {}: {error}", character.id);
+                    }
+                }
+
                 self.notifications.push(change);
                 self.caller.character = Some(character);
                 self.ship_stats = KnownStats::default();
@@ -234,6 +310,8 @@ impl Client {
                 Ok(PyValue::PyNone)
             }
             Answer::Left => {
+                self.training_ends = None;
+
                 if let Some(character) = self.caller.character.take() {
                     println!(
                         "Connection {number} left the game as {} ({})",
@@ -310,6 +388,17 @@ impl Client {
 
                 self.update_ship_stats(server);
                 Ok(result)
+            }
+            Answer::Trained(training) => {
+                println!(
+                    "Connection {number} called {}.{}, {} skills in the queue",
+                    call.service,
+                    call.method,
+                    training.queue.len()
+                );
+
+                self.notify_training(&training, server);
+                Ok(PyValue::PyNone)
             }
             Answer::Notified { result, name, args } => {
                 println!(
@@ -638,6 +727,44 @@ mod tests {
             assert!(notice.contains(&change), "{notice}");
             assert!(notice.contains(&format!("{new}, {old}, None)")), "{notice}");
         }
+    }
+
+    #[test]
+    fn the_client_is_told_when_a_skill_is_trained() {
+        let server = server();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let mut client = Client::new(1, session(), caller());
+
+        let select = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(id)]);
+        let log_off = call_to_service("userSvc", "UserLogOffCharacter", vec![]);
+
+        client.answer(&select, &server);
+        assert_eq!(client.training_ends(), None);
+
+        let sailing = PyValue::PyTuple(vec![number(103), number(1)]);
+        let queue = PyValue::PyDict(vec![(number(0), sailing)]);
+        let save = call_to_service("skillMgr2", "SaveNewQueue", vec![queue]);
+
+        // The new queue, then the reply
+        assert_eq!(client.answer(&save, &server).len(), 2);
+        assert!(client.training_ends().unwrap() > clock::unix_seconds());
+
+        // It goes on after logging off, but nobody has to be told then
+        client.answer(&log_off, &server);
+        assert_eq!(client.training_ends(), None);
+
+        client.answer(&select, &server);
+        assert!(client.training_ends().is_some());
+
+        let query = "UPDATE skill_queue SET starts_at = 0, ends_at = 1";
+        server.lock_database().execute(query, []).unwrap();
+
+        // The skill, what it changes, and the queue
+        let messages = client.finish_training(&server);
+        assert_eq!(messages.len(), 3);
+        assert!(notified(&messages[0]).contains("(103, 1, 250, 1, None)"));
+        assert_eq!(notified(&messages[2]), "(0, (1, ([],)))");
+        assert_eq!(client.training_ends(), None);
     }
 
     #[test]

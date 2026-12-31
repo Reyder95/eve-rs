@@ -1,10 +1,13 @@
 //! The account before a character is picked: what the character selection screen shows.
 
+use rusqlite::Connection;
 use wire::PyValue;
 
 use crate::characters::creation::{self, Choices, Refused};
-use crate::characters::{saved, ships, wallet};
+use crate::characters::saved::{self, Character};
+use crate::characters::{ships, training, wallet};
 use crate::client::Server;
+use crate::clock;
 use crate::packet::Call;
 use crate::services::character_details::selection_details;
 use crate::services::subscription::subscription_end;
@@ -45,7 +48,7 @@ fn select_character(call: &Call, caller: &Caller, server: &Server) -> Answer {
     }
 
     // Only the account's own characters are looked at, so nobody can enter as someone else's
-    let characters = match saved::for_account(&server.lock_database(), caller.account_id) {
+    let characters = match trained_characters(&server.lock_database(), caller.account_id) {
         Ok(characters) => characters,
         Err(error) => {
             println!("Couldn't load character {id}: {error}");
@@ -60,6 +63,12 @@ fn select_character(call: &Call, caller: &Caller, server: &Server) -> Answer {
     }
 
     Answer::Refused("This character isn't on your account.".to_string())
+}
+
+/// The account's characters, with the skills that finished while they weren't in the game.
+fn trained_characters(database: &Connection, account_id: i64) -> rusqlite::Result<Vec<Character>> {
+    training::finish_account(database, account_id, clock::unix_seconds())?;
+    saved::for_account(database, account_id)
 }
 
 /// Whether a new character can have this name. The client asks while the player types it.
@@ -164,7 +173,7 @@ fn characters_details(account_id: i64, server: &Server) -> rusqlite::Result<Vec<
     let database = server.lock_database();
     let mut characters = Vec::new();
 
-    for character in saved::for_account(&database, account_id)? {
+    for character in trained_characters(&database, account_id)? {
         let ship_name = match character.ship_id {
             Some(ship_id) => ships::find_name(&database, &server.game_data, ship_id)?,
             None => None,
@@ -172,7 +181,9 @@ fn characters_details(account_id: i64, server: &Server) -> rusqlite::Result<Vec<
 
         let ship_name = ship_name.unwrap_or_default();
         let balance = wallet::find_balance(&database, character.id)?;
-        let details = selection_details(&character, &ship_name, balance, &server.game_data);
+        let queue = training::queue(&database, character.id)?;
+        let game_data = &server.game_data;
+        let details = selection_details(&character, &ship_name, balance, &queue, game_data);
 
         characters.push(details);
     }
@@ -237,7 +248,7 @@ mod tests {
         };
 
         let saved = saved::for_account(&server.lock_database(), caller().account_id).unwrap();
-        let bob = selection_details(&saved[0], "Boaty", 10_000_000, &server.game_data);
+        let bob = selection_details(&saved[0], "Boaty", 10_000_000, &[], &server.game_data);
 
         assert_eq!(saved[0].name, "Bob");
         assert_eq!(data[2], PyValue::PyList(vec![bob]));

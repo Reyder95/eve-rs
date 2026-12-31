@@ -115,6 +115,19 @@ pub const MIGRATIONS: &[&str] = &[
     CREATE INDEX fitting_items_by_fitting ON fitting_items (fitting_id);",
     // 13. Whether an account is a GM (1), which can use commands.
     "ALTER TABLE accounts ADD COLUMN gm INTEGER NOT NULL DEFAULT 0 CHECK (gm IN (0, 1));",
+    // 14. The skills each character is training, in order. The times are in seconds since 1970,
+    // and NULL while the queue is paused.
+    "CREATE TABLE skill_queue (
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        position INTEGER NOT NULL,
+        type_id INTEGER NOT NULL,
+        level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 5),
+        start_points INTEGER NOT NULL,
+        end_points INTEGER NOT NULL,
+        starts_at INTEGER,
+        ends_at INTEGER,
+        PRIMARY KEY (character_id, position)
+    );",
 ];
 
 #[derive(Debug)]

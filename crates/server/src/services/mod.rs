@@ -5,13 +5,13 @@ mod alert;
 mod calendar;
 mod campaigns;
 mod char_unbound;
-mod character;
+pub mod character;
 pub mod character_details;
 mod configuration;
 mod contracts;
 mod corporation;
 mod corporation_details;
-mod dogma;
+pub mod dogma;
 pub mod fitting;
 mod insurance;
 pub mod inventory;
@@ -34,6 +34,7 @@ mod wallet;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
+use crate::characters::training::Training;
 use crate::client::Server;
 use crate::items::Change;
 use crate::packet::Call;
@@ -74,6 +75,9 @@ pub enum Answer {
     /// No items changed, but the stats of the character's ship did. The client has to know the new
     /// ones before it gets the result.
     StatsChanged(PyValue),
+    /// The character's skill queue changed. The client has to know what's different before it gets
+    /// the result, which is None.
+    Trained(Training),
     /// The client has to know about something else before it gets the result: the notification's
     /// name and arguments.
     Notified {
