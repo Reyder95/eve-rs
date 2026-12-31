@@ -54,6 +54,15 @@ impl Request {
                 let name = "eve_public.plex.vault.api.BalanceResponse";
                 Some(self.envelope(name, &plex_balance()))
             }
+            // The wallet's PLEX tabs. An empty answer means no transactions
+            "eve_public.plex.vault.transaction.api.GetAllLoggedForUserRequest" => {
+                let name = "eve_public.plex.vault.transaction.api.GetAllLoggedForUserResponse";
+                Some(self.envelope(name, b""))
+            }
+            "eve_public.plex.vault.transaction.api.GetStatisticsRequest" => {
+                let name = "eve_public.plex.vault.transaction.api.GetStatisticsResponse";
+                Some(self.envelope(name, b""))
+            }
             _ => None,
         }
     }
@@ -155,6 +164,22 @@ pub mod tests {
 
         let balance = payload.message(2).unwrap().message(1).unwrap();
         assert_eq!(balance.number(1), 0);
+    }
+
+    #[test]
+    fn there_are_no_plex_transactions() {
+        for name in ["GetAllLoggedForUser", "GetStatistics"] {
+            let name = format!("eve_public.plex.vault.transaction.api.{name}");
+            let request = Request::read(&envelope(&format!("{name}Request"), b"")).unwrap();
+            let answer = Fields::read(&request.answer().unwrap()).unwrap();
+
+            let payload = answer.message(5).unwrap();
+            let kind = format!("type.evetech.net/{name}Response");
+
+            assert_eq!(answer.number(3), 200);
+            assert_eq!(payload.bytes(1), kind.as_bytes());
+            assert_eq!(payload.bytes(2), b"");
+        }
     }
 
     #[test]

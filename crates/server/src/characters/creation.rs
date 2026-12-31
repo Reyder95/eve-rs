@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use static_data::StaticData;
 
 use crate::characters::names::{self, NameCheck};
-use crate::characters::{ships, skills};
+use crate::characters::{ships, skills, wallet};
 use crate::clock;
 
 /// The most characters an account can have.
@@ -72,6 +72,7 @@ pub fn create(
     database: &Connection,
     game_data: &StaticData,
     account_id: i64,
+    starting_isk: u64,
     choices: &Choices,
 ) -> Result<i64, Refused> {
     match check_name(database, &choices.name) {
@@ -80,7 +81,7 @@ pub fn create(
         Err(error) => return Err(Refused::Database(error)),
     }
 
-    let start = match find_start(game_data, choices) {
+    let start = match find_start(game_data, starting_isk, choices) {
         Some(start) => start,
         None => return Err(Refused::Origin),
     };
@@ -100,15 +101,16 @@ pub fn create(
     }
 }
 
-/// Where a new character starts.
+/// Where a new character starts, and what they have.
 struct Start {
     corporation_id: i64,
     station_id: i64,
     ship_type_id: i64,
+    isk_cents: i64,
 }
 
 /// None if the race can't be played, or the bloodline or school isn't one of its own.
-fn find_start(game_data: &StaticData, choices: &Choices) -> Option<Start> {
+fn find_start(game_data: &StaticData, starting_isk: u64, choices: &Choices) -> Option<Start> {
     let race = game_data.races.get(&choices.race_id)?;
     let bloodline = game_data.bloodlines.get(&choices.bloodline_id)?;
     let school = game_data.schools.get(&choices.school_id)?;
@@ -123,6 +125,7 @@ fn find_start(game_data: &StaticData, choices: &Choices) -> Option<Start> {
         corporation_id: school.corporation_id,
         station_id,
         ship_type_id,
+        isk_cents: wallet::to_cents(starting_isk),
     })
 }
 
@@ -139,8 +142,9 @@ fn insert(
     start: &Start,
 ) -> rusqlite::Result<i64> {
     let insert = "INSERT INTO characters (account_id, name, race_id, bloodline_id, gender,
-            ancestry_id, school_id, corporation_id, station_id, appearance, portrait, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
+            ancestry_id, school_id, corporation_id, station_id, appearance, portrait, created_at,
+            isk_cents)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)";
 
     let values = (
         account_id,
@@ -155,6 +159,7 @@ fn insert(
         &choices.appearance,
         &choices.portrait,
         clock::unix_seconds(),
+        start.isk_cents,
     );
 
     // The character, its ship and its skills are saved together, or none of them are
@@ -174,10 +179,19 @@ mod tests {
     use super::*;
     use crate::services::tests::{ACCOUNT_ID, choices, database, game_data};
 
+    const STARTING_ISK: u64 = 500;
+
     #[test]
     fn a_new_character_is_saved() {
         let database = database();
-        let id = create(&database, &game_data(), ACCOUNT_ID, &choices(" Bob ")).unwrap();
+        let id = create(
+            &database,
+            &game_data(),
+            ACCOUNT_ID,
+            STARTING_ISK,
+            &choices(" Bob "),
+        )
+        .unwrap();
 
         let query = "SELECT name, corporation_id, station_id, appearance, portrait
             FROM characters WHERE id = ?1";
@@ -198,13 +212,21 @@ mod tests {
 
         assert_eq!(id, 90_000_001);
         assert_eq!(saved, expected);
+        assert_eq!(wallet::find_balance(&database, id).unwrap(), 50_000);
     }
 
     #[test]
     fn a_name_can_only_be_used_once() {
         let database = database();
         let game_data = game_data();
-        create(&database, &game_data, ACCOUNT_ID, &choices("Bob")).unwrap();
+        create(
+            &database,
+            &game_data,
+            ACCOUNT_ID,
+            STARTING_ISK,
+            &choices("Bob"),
+        )
+        .unwrap();
 
         assert_eq!(
             check_name(&database, "bOB ").unwrap(),
@@ -213,7 +235,13 @@ mod tests {
 
         assert_eq!(check_name(&database, "Bobby").unwrap(), NameCheck::Valid);
 
-        match create(&database, &game_data, ACCOUNT_ID, &choices("BOB")) {
+        match create(
+            &database,
+            &game_data,
+            ACCOUNT_ID,
+            STARTING_ISK,
+            &choices("BOB"),
+        ) {
             Err(Refused::Name(NameCheck::Unavailable)) => {}
             other => panic!("expected the name to be refused, got {other:?}"),
         }
@@ -221,7 +249,13 @@ mod tests {
 
     #[test]
     fn a_name_that_breaks_the_rules_is_refused() {
-        match create(&database(), &game_data(), ACCOUNT_ID, &choices("Al")) {
+        match create(
+            &database(),
+            &game_data(),
+            ACCOUNT_ID,
+            STARTING_ISK,
+            &choices("Al"),
+        ) {
             Err(Refused::Name(NameCheck::TooShort)) => {}
             other => panic!("expected the name to be refused, got {other:?}"),
         }
@@ -233,10 +267,23 @@ mod tests {
         let game_data = game_data();
 
         for name in ["One", "Two", "Three"] {
-            create(&database, &game_data, ACCOUNT_ID, &choices(name)).unwrap();
+            create(
+                &database,
+                &game_data,
+                ACCOUNT_ID,
+                STARTING_ISK,
+                &choices(name),
+            )
+            .unwrap();
         }
 
-        match create(&database, &game_data, ACCOUNT_ID, &choices("Four")) {
+        match create(
+            &database,
+            &game_data,
+            ACCOUNT_ID,
+            STARTING_ISK,
+            &choices("Four"),
+        ) {
             Err(Refused::NoFreeSlot) => {}
             other => panic!("expected no free slot, got {other:?}"),
         }
@@ -265,7 +312,13 @@ mod tests {
         };
 
         for choices in [other_race, other_bloodline, no_station, unknown_school] {
-            match create(&database(), &game_data(), ACCOUNT_ID, &choices) {
+            match create(
+                &database(),
+                &game_data(),
+                ACCOUNT_ID,
+                STARTING_ISK,
+                &choices,
+            ) {
                 Err(Refused::Origin) => {}
                 other => panic!("expected {choices:?} to be refused, got {other:?}"),
             }

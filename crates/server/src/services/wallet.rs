@@ -1,34 +1,131 @@
-//! The character's money and loyalty points. Nothing gives them any yet.
+//! The character's money and loyalty points. Nothing adds to them yet.
 
 use wire::{DbType, PyValue};
 
+use crate::characters::wallet;
+use crate::client::Server;
 use crate::packet::Call;
-use crate::services::Answer;
-use crate::services::values::empty_table;
+use crate::services::values::{empty_table, integer_at, key_val};
+use crate::services::{Answer, Caller};
 
 /// Loyalty points are kept apart for each corporation that gives them out.
 const LOYALTY_COLUMNS: &[(&str, DbType)] =
     &[("issuerCorpID", DbType::I4), ("loyaltyPoints", DbType::I4)];
 
-/// Answers for `account` and `LPSvc`.
-pub fn call(call: &Call) -> Answer {
+/// The first argument of `GetCashBalance` when it's about the corporation's wallet. It's 0 for the
+/// character's.
+const CORPORATION_WALLET: i64 = 1;
+
+/// Answers for `account`, `LPSvc` and `rewardMgr`, and the part of `marketProxy` that's about
+/// money.
+pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
-        "GetCashBalance" => Answer::Result(PyValue::PyFloat(0.0)),
+        "GetCashBalance" => balance(call, caller, server),
         "GetTransactions" => Answer::Result(PyValue::PyList(Vec::new())),
+        // The character's trades on the market
+        "CharGetTransactions" => Answer::Result(PyValue::PyList(Vec::new())),
         "GetAllMyCharacterWalletLPBalances" => Answer::Result(empty_table(LOYALTY_COLUMNS)),
+        // The loyalty points earned in incursions
+        "GetRewardLPLogs" => Answer::Result(PyValue::PyList(Vec::new())),
+        "GetCharEscrow" => Answer::Result(no_escrow()),
         _ => Answer::Unhandled,
     }
 }
 
+/// Always a decimal, because the client's wallet does its sums with those.
+fn balance(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let character = match &caller.character {
+        Some(character) => character,
+        None => return Answer::Unhandled,
+    };
+
+    // Corporations don't have wallets yet
+    if integer_at(&call.args, 0) == Some(CORPORATION_WALLET) {
+        return Answer::Result(PyValue::PyFloat(0.0));
+    }
+
+    match wallet::find_balance(&server.lock_database(), character.id) {
+        Ok(cents) => Answer::Result(PyValue::PyFloat(wallet::to_isk(cents))),
+        Err(error) => {
+            println!("Couldn't load the wallet of {}: {error}", character.name);
+            Answer::Refused("The server couldn't load your wallet.".to_string())
+        }
+    }
+}
+
+/// What the character's items are worth, then their PLEX. Characters don't have PLEX yet.
+pub fn asset_worth(caller: &Caller, server: &Server) -> Answer {
+    let character = match &caller.character {
+        Some(character) => character,
+        None => return Answer::Unhandled,
+    };
+
+    let database = server.lock_database();
+
+    match wallet::asset_worth(&database, &server.game_data, character.id) {
+        Ok(worth) => Answer::Result(PyValue::PyTuple(vec![
+            PyValue::PyFloat(worth),
+            PyValue::PyFloat(0.0),
+        ])),
+        Err(error) => {
+            println!("Couldn't add up the items of {}: {error}", character.name);
+            Answer::Refused("The server couldn't load your assets.".to_string())
+        }
+    }
+}
+
+/// The ISK and items held for the character's market orders or contracts. They don't have any yet.
+pub fn no_escrow() -> PyValue {
+    key_val(vec![
+        ("iskEscrow", PyValue::PyFloat(0.0)),
+        ("itemsEscrow", PyValue::PyFloat(0.0)),
+    ])
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::services::tests::answer_in_game;
+    use super::*;
+    use crate::services::tests::{answer_in_game, bob_in_game, call_to};
 
     #[test]
-    fn the_wallet_is_empty() {
+    fn a_new_character_has_the_starting_isk() {
         // A float, like the recording's #338
-        assert_eq!(answer_in_game("account", "GetCashBalance"), "0.0");
+        assert_eq!(answer_in_game("account", "GetCashBalance"), "100000.0");
+    }
+
+    #[test]
+    fn the_corporation_wallet_is_not_the_characters() {
+        let (server, caller) = bob_in_game();
+
+        let call = Call {
+            args: PyValue::PyTuple(vec![PyValue::PyInteger(CORPORATION_WALLET)]),
+            ..call_to("account", "GetCashBalance")
+        };
+
+        let empty = Answer::Result(PyValue::PyFloat(0.0));
+
+        assert_eq!(super::call(&call, &caller, &server), empty);
+    }
+
+    #[test]
+    fn assets_and_escrow_have_a_worth() {
+        let escrow = "util.KeyVal({b\"iskEscrow\": 0.0, b\"itemsEscrow\": 0.0})";
+
+        // The dinghy Bob starts with
+        assert_eq!(answer_in_game("charMgr", "GetAssetWorth"), "(250.0, 0.0)");
+        assert_eq!(answer_in_game("marketProxy", "GetCharEscrow"), escrow);
+
+        assert_eq!(
+            answer_in_game("contractProxy", "GetMyContractEscrow"),
+            escrow
+        );
+    }
+
+    #[test]
+    fn there_are_no_transactions_or_loyalty_points() {
         assert_eq!(answer_in_game("account", "GetTransactions"), "[]");
+        assert_eq!(answer_in_game("marketProxy", "CharGetTransactions"), "[]");
+        assert_eq!(answer_in_game("rewardMgr", "GetRewardLPLogs"), "[]");
 
         let points = answer_in_game("LPSvc", "GetAllMyCharacterWalletLPBalances");
 

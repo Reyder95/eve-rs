@@ -4,6 +4,7 @@ use static_data::StaticData;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
+use crate::characters::wallet::to_isk;
 use crate::clock;
 use crate::services::values::{key_val, text};
 
@@ -15,10 +16,11 @@ pub struct Location {
 }
 
 /// What the character selection screen shows about one character. The fields and their order are
-/// the recording's.
+/// the recording's. The balance is in cents.
 pub fn selection_details(
     character: &Character,
     ship_name: &str,
+    balance: i64,
     game_data: &StaticData,
 ) -> PyValue {
     let location = find_location(character.station_id, game_data);
@@ -49,8 +51,8 @@ pub fn selection_details(
             integer_or_none(location.constellation_id),
         ),
         ("regionID", integer_or_none(location.region_id)),
-        // Characters don't have a wallet, mail or standings yet
-        ("balance", PyValue::PyFloat(0.0)),
+        ("balance", PyValue::PyFloat(to_isk(balance))),
+        // Characters don't have PLEX, mail or standings yet
         ("plexBalance", PyValue::PyInteger(0)),
         ("balanceChange", PyValue::PyFloat(0.0)),
         ("skillPoints", PyValue::PyInteger(character.skill_points)),
@@ -180,7 +182,7 @@ mod tests {
             b\"bloodlineID\": 14, b\"ancestryID\": 64, b\"schoolID\": 30, b\"corporationID\": 5, \
             b\"allianceID\": None, b\"factionID\": None, b\"stationID\": 2000, \
             b\"solarSystemID\": 200, b\"constellationID\": 20, b\"regionID\": 1, \
-            b\"balance\": 0.0, b\"plexBalance\": 0, b\"balanceChange\": 0.0, \
+            b\"balance\": 1234.5, b\"plexBalance\": 0, b\"balanceChange\": 0.0, \
             b\"skillPoints\": 16000, b\"shipTypeID\": 100, b\"shipName\": \"Bob's Dinghy\", \
             b\"securityRating\": 0.0, b\"securityStatus\": 0.0, b\"title\": b\"\", \
             b\"unreadMailCount\": 0, b\"paperdollState\": 0, b\"lockTypeID\": None, \
@@ -188,7 +190,7 @@ mod tests {
             b\"trainingStartTime\": None, b\"trainingEndTime\": None, b\"queueEndTime\": None, \
             b\"finishSP\": None, b\"trainedSP\": None, b\"finishedSkills\": 0})";
 
-        let details = selection_details(&bob(), "Bob's Dinghy", &game_data());
+        let details = selection_details(&bob(), "Bob's Dinghy", 123_450, &game_data());
 
         assert_eq!(details.to_string(), expected);
     }

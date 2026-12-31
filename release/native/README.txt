@@ -50,6 +50,7 @@ config\server.json
   checkPasswords       Default: false | Checks the password upon logging in.
   autoCreateAccounts   Default: true | When a new name is entered, creates a new account.
   alphaClones          Default: false | Upon new account creation, makes users alpha clones.
+  startingIsk          Default: 100000 | How much ISK a new character has.
 
 config\start.json
   clientFolder         Default: "" | The source client Start.bat uses. Automatically filled in via Patch.bat

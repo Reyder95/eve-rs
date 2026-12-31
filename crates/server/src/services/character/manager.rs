@@ -10,7 +10,7 @@ use crate::packet::Call;
 use crate::services::character::{asked_about, notes};
 use crate::services::character_details::character_type;
 use crate::services::values::{empty_table, key_val, rowset, text, text_at};
-use crate::services::{Answer, Caller};
+use crate::services::{Answer, Caller, wallet};
 
 /// Python bytecode the client runs before it sends CCP statistics about the player's settings.
 /// This is the recording's, a function that only returns an empty dict.
@@ -38,6 +38,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "SetCharacterDescription" => save_biography(call, caller, server),
         "GetNote" => notes::note(call, caller, server),
         "SetNote" => notes::save_note(call, caller, server),
+        "GetAssetWorth" => wallet::asset_worth(caller, server),
         "GetRecentShipKillsAndLosses" => Answer::Result(PyValue::PyList(vec![])),
         "GetCharacterSettings" => Answer::Result(settings()),
         "GetPrivateInfoOnCorpChange" => joined_corporation(caller),

@@ -221,6 +221,20 @@ pub fn in_location(
     Ok(items)
 }
 
+/// How many of each type this owner has in all places together: (type, quantity).
+pub fn totals(database: &Connection, owner_id: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
+    let query = "SELECT type_id, sum(quantity) FROM items WHERE owner_id = ?1 GROUP BY type_id";
+    let mut query = database.prepare(query)?;
+    let mut rows = query.query([owner_id])?;
+    let mut totals = Vec::new();
+
+    while let Some(row) = rows.next()? {
+        totals.push((row.get(0)?, row.get(1)?));
+    }
+
+    Ok(totals)
+}
+
 fn read_item(row: &Row) -> rusqlite::Result<Item> {
     Ok(Item {
         id: row.get(0)?,

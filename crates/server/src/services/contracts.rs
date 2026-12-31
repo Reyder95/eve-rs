@@ -3,10 +3,12 @@
 use crate::packet::Call;
 use crate::services::Answer;
 use crate::services::values::{key_val, rowset};
+use crate::services::wallet::no_escrow;
 
 pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
         "GetLoginInfo" => at_login(),
+        "GetMyContractEscrow" => Answer::Result(no_escrow()),
         _ => Answer::Unhandled,
     }
 }

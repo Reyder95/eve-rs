@@ -38,6 +38,8 @@ pub struct ServerConfig {
     /// Turned on, new accounts are Alpha clones, with Alpha's limits. Off, they're Omega. An
     /// account stays what it was made as.
     pub alpha_clones: bool,
+    /// How much ISK a new character has.
+    pub starting_isk: u64,
     /// Where the client sends its web requests, so none of them leave this computer.
     pub proxy_port: u16,
     /// Portraits, logos and icons.
@@ -74,6 +76,7 @@ impl Default for ServerConfig {
             auto_create_accounts: true,
             check_passwords: false,
             alpha_clones: false,
+            starting_isk: 100_000,
             proxy_port: 26002,
             image_port: 26001,
             feature_flags_port: 443,
@@ -474,7 +477,8 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             "{\n  \"address\": \"127.0.0.1\",\n  \"port\": 26000,\n  \
              \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
-             \"alphaClones\": false,\n  \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
+             \"alphaClones\": false,\n  \"startingIsk\": 100000,\n  \
+             \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
              \"featureFlagsPort\": 443,\n  \"gatewayPort\": 26003,\n  \
              \"certificatesFolder\": \"\",\n  \"logReplies\": false\n}\n"
         );
@@ -495,7 +499,8 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             "{\n  \"port\": 26100,\n  \"address\": \"127.0.0.1\",\n  \
              \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
-             \"alphaClones\": false,\n  \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
+             \"alphaClones\": false,\n  \"startingIsk\": 100000,\n  \
+             \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
              \"featureFlagsPort\": 443,\n  \"gatewayPort\": 26003,\n  \
              \"certificatesFolder\": \"\",\n  \"logReplies\": false\n}\n"
         );
@@ -508,7 +513,8 @@ mod tests {
 
         let text = "{\"address\": \"0.0.0.0\", \"port\": 26100, \
                     \"autoCreateAccounts\": false, \"checkPasswords\": true, \
-                    \"alphaClones\": true, \"proxyPort\": 26102, \"imagePort\": 26101, \
+                    \"alphaClones\": true, \"startingIsk\": 5000, \
+                    \"proxyPort\": 26102, \"imagePort\": 26101, \
                     \"featureFlagsPort\": 26443, \"gatewayPort\": 26103, \
                     \"certificatesFolder\": \"C:/certs\", \"logReplies\": true}";
 
@@ -520,6 +526,7 @@ mod tests {
         assert!(!config.auto_create_accounts);
         assert!(config.check_passwords);
         assert!(config.alpha_clones);
+        assert_eq!(config.starting_isk, 5000);
         assert_eq!(config.proxy_port, 26102);
         assert_eq!(config.image_port, 26101);
         assert_eq!(config.feature_flags_port, 26443);

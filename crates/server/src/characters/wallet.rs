@@ -1,0 +1,84 @@
+//! Each character's ISK, and what their items are worth. ISK is saved in cents, hundredths of an
+//! ISK, because adding up decimals isn't exact.
+
+use rusqlite::Connection;
+use static_data::StaticData;
+
+use crate::items;
+
+const BLUEPRINT_CATEGORY: i64 = 9;
+
+/// How many cents this is. An amount that's too large becomes the largest one that can be saved.
+pub fn to_cents(isk: u64) -> i64 {
+    let cents = isk.saturating_mul(100);
+    i64::try_from(cents).unwrap_or(i64::MAX)
+}
+
+/// The amount the way the client reads it.
+pub fn to_isk(cents: i64) -> f64 {
+    cents as f64 / 100.0
+}
+
+/// In cents.
+pub fn find_balance(database: &Connection, character_id: i64) -> rusqlite::Result<i64> {
+    let query = "SELECT isk_cents FROM characters WHERE id = ?1";
+    database.query_row(query, [character_id], |row| row.get(0))
+}
+
+/// The base price of everything the character owns, in ISK. Blueprints aren't counted.
+pub fn asset_worth(
+    database: &Connection,
+    game_data: &StaticData,
+    character_id: i64,
+) -> rusqlite::Result<f64> {
+    let mut worth = 0.0;
+
+    for (type_id, quantity) in items::totals(database, character_id)? {
+        let item_type = match game_data.types.get(&type_id) {
+            Some(item_type) => item_type,
+            None => continue,
+        };
+
+        let category_id = match game_data.groups.get(&item_type.group_id) {
+            Some(group) => group.category_id,
+            None => continue,
+        };
+
+        if category_id != BLUEPRINT_CATEGORY {
+            worth += item_type.base_price * quantity as f64;
+        }
+    }
+
+    Ok(worth)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::items::HANGAR_FLAG;
+    use crate::services::tests::{ACCOUNT_ID, create_character, database, game_data};
+
+    const ROPE: i64 = 101;
+    const STATION_ID: i64 = 2000;
+
+    #[test]
+    fn isk_is_saved_in_cents() {
+        assert_eq!(to_cents(100_000), 10_000_000);
+        assert_eq!(to_cents(u64::MAX), i64::MAX);
+        assert_eq!(to_isk(12_345), 123.45);
+    }
+
+    #[test]
+    fn assets_are_worth_their_base_price() {
+        let database = database();
+        let bob = create_character(&database, ACCOUNT_ID, "Bob");
+
+        // Bob's dinghy
+        assert_eq!(asset_worth(&database, &game_data(), bob).unwrap(), 250.0);
+
+        items::create_stack(&database, ROPE, bob, STATION_ID, HANGAR_FLAG, 40).unwrap();
+        items::create_stack(&database, ROPE, bob, STATION_ID, HANGAR_FLAG, 10).unwrap();
+
+        assert_eq!(asset_worth(&database, &game_data(), bob).unwrap(), 350.0);
+    }
+}

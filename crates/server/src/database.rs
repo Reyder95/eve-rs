@@ -91,6 +91,8 @@ pub const MIGRATIONS: &[&str] = &[
         note TEXT NOT NULL,
         PRIMARY KEY (character_id, subject_id)
     );",
+    // 10. Wallets, in hundredths of an ISK. Characters from before this get 100,000 ISK.
+    "ALTER TABLE characters ADD COLUMN isk_cents INTEGER NOT NULL DEFAULT 10000000;",
 ];
 
 #[derive(Debug)]

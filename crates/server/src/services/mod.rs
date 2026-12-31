@@ -148,8 +148,10 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "contractProxy" => contracts::call(call),
         "notificationMgr" => notifications::call(call),
         "calendarProxy" => calendar::call(call),
-        "account" => wallet::call(call),
-        "LPSvc" => wallet::call(call),
+        "account" => wallet::call(call, caller, server),
+        "LPSvc" => wallet::call(call, caller, server),
+        "rewardMgr" => wallet::call(call, caller, server),
+        "marketProxy" => wallet::call(call, caller, server),
         _ => Answer::Unhandled,
     }
 }
@@ -201,7 +203,10 @@ pub mod tests {
     }
 
     pub fn create_character(database: &Connection, account_id: i64, name: &str) -> i64 {
-        creation::create(database, &game_data(), account_id, &choices(name)).unwrap()
+        let starting_isk = ServerConfig::default().starting_isk;
+        let choices = choices(name);
+
+        creation::create(database, &game_data(), account_id, starting_isk, &choices).unwrap()
     }
 
     /// Two races with a bloodline each. The first race has a school to start at, and another

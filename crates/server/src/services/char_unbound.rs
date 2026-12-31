@@ -3,7 +3,7 @@
 use wire::PyValue;
 
 use crate::characters::creation::{self, Choices, Refused};
-use crate::characters::{saved, ships};
+use crate::characters::{saved, ships, wallet};
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::character_details::selection_details;
@@ -89,6 +89,7 @@ fn create_character(call: &Call, caller: &Caller, server: &Server) -> Answer {
         &server.lock_database(),
         &server.game_data,
         caller.account_id,
+        server.config.starting_isk,
         &choices,
     );
 
@@ -170,7 +171,8 @@ fn characters_details(account_id: i64, server: &Server) -> rusqlite::Result<Vec<
         };
 
         let ship_name = ship_name.unwrap_or_default();
-        let details = selection_details(&character, &ship_name, &server.game_data);
+        let balance = wallet::find_balance(&database, character.id)?;
+        let details = selection_details(&character, &ship_name, balance, &server.game_data);
 
         characters.push(details);
     }
@@ -235,7 +237,7 @@ mod tests {
         };
 
         let saved = saved::for_account(&server.lock_database(), caller().account_id).unwrap();
-        let bob = selection_details(&saved[0], "Boaty", &server.game_data);
+        let bob = selection_details(&saved[0], "Boaty", 10_000_000, &server.game_data);
 
         assert_eq!(saved[0].name, "Bob");
         assert_eq!(data[2], PyValue::PyList(vec![bob]));

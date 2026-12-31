@@ -24,6 +24,9 @@ const OFFICE_COLUMNS: &[(&str, DbType)] = &[
     ("solarsystemID", DbType::I8),
 ];
 
+/// The shares a character or corporation owns, with a row for each corporation they're from.
+const SHARE_COLUMNS: &[&str] = &["corporationID", "shares"];
+
 /// How many titles a corporation can give its members.
 const TITLES: i64 = 16;
 
@@ -41,6 +44,8 @@ pub fn call(call: &Call, server: &Server) -> Answer {
         "GetAggressionSettings" => Answer::Result(aggression_settings()),
         "GetMyCorporationsOffices" => Answer::Result(empty_table(OFFICE_COLUMNS)),
         "GetWars" => Answer::Result(PyValue::PyDict(vec![])),
+        // Nobody owns shares yet
+        "GetSharesByShareholder" => Answer::Result(rowset(SHARE_COLUMNS, vec![])),
         // To join other corporations
         "GetMyApplications" => Answer::Result(PyValue::PyDict(vec![])),
         // The items the corporation has locked in a station, by their IDs. The client looks in
@@ -177,6 +182,15 @@ mod tests {
 
         assert_eq!(answer_in_game("itemLocking", "GetItemsByLocation"), "{}");
         assert_eq!(locations, "ObjectEx1((__builtin__.set, ([],)))");
+    }
+
+    #[test]
+    fn nobody_owns_shares() {
+        assert_eq!(
+            answer_in_game("corpRegistry", "GetSharesByShareholder"),
+            "eve.common.script.sys.rowset.Rowset({b\"header\": [b\"corporationID\", \
+             b\"shares\"], b\"RowClass\": util.Row, b\"lines\": []})"
+        );
     }
 
     // The recording's #144
