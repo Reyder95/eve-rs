@@ -95,6 +95,24 @@ pub const MIGRATIONS: &[&str] = &[
     "ALTER TABLE characters ADD COLUMN isk_cents INTEGER NOT NULL DEFAULT 10000000;",
     // 11. Whether a module fitted to a ship is online (1).
     "ALTER TABLE items ADD COLUMN online INTEGER NOT NULL DEFAULT 0 CHECK (online IN (0, 1));",
+    // 12. Saved fittings, and the modules and cargo in each one. An id is never given out twice.
+    "CREATE TABLE fittings (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        ship_type_id INTEGER NOT NULL,
+        saved_at INTEGER NOT NULL
+    );
+    CREATE INDEX fittings_by_owner ON fittings (owner_id);
+    CREATE TABLE fitting_items (
+        id INTEGER PRIMARY KEY,
+        fitting_id INTEGER NOT NULL REFERENCES fittings (id) ON DELETE CASCADE,
+        type_id INTEGER NOT NULL,
+        flag_id INTEGER NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity > 0)
+    );
+    CREATE INDEX fitting_items_by_fitting ON fitting_items (fitting_id);",
 ];
 
 #[derive(Debug)]

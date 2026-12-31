@@ -1,26 +1,27 @@
 use super::*;
 use static_data::{Attributes, Group};
+use wire::PyValue;
 
 use crate::items::CARGO_FLAG;
 use crate::services::Caller;
 use crate::services::tests::{answer_in_game, bob_in_game, call_to};
 use crate::services::values::text;
 
-const STATION_ID: i64 = 2000;
-const SHIP_ID: i64 = 1_000_000_000_001;
+pub const STATION_ID: i64 = 2000;
+pub const SHIP_ID: i64 = 1_000_000_000_001;
 
 const DINGHY: i64 = 100;
-const ROPE: i64 = 101;
-const CANNON: i64 = 110;
-const SAIL: i64 = 111;
+pub const ROPE: i64 = 101;
+pub const CANNON: i64 = 110;
+pub const SAIL: i64 = 111;
 
-const FIRST_HIGH: i64 = 27;
-const SECOND_HIGH: i64 = 28;
-const FIRST_RIG: i64 = 92;
+pub const FIRST_HIGH: i64 = 27;
+pub const SECOND_HIGH: i64 = 28;
+pub const FIRST_RIG: i64 = 92;
 
 /// Bob's Dinghy has two high slots, two turret hardpoints and a rig slot. A cannon is a turret,
 /// and a sail is a rig.
-fn bob_at_the_shipyard() -> (Server, Caller) {
+pub fn bob_at_the_shipyard() -> (Server, Caller) {
     let (mut server, caller) = bob_in_game();
     let data = &mut server.game_data;
 
@@ -56,7 +57,7 @@ fn bob_at_the_shipyard() -> (Server, Caller) {
     (server, caller)
 }
 
-fn give(server: &Server, caller: &Caller, type_id: i64, quantity: i64) -> Item {
+pub fn give(server: &Server, caller: &Caller, type_id: i64, quantity: i64) -> Item {
     let owner_id = caller.character.as_ref().unwrap().id;
     let database = server.lock_database();
 
@@ -71,11 +72,11 @@ fn give(server: &Server, caller: &Caller, type_id: i64, quantity: i64) -> Item {
     .unwrap()
 }
 
-fn saved(server: &Server, id: i64) -> Item {
+pub fn saved(server: &Server, id: i64) -> Item {
     items::find(&server.lock_database(), id).unwrap().unwrap()
 }
 
-fn move_to(server: &Server, caller: &Caller, item_id: i64, place_id: i64, flag: i64) -> Answer {
+pub fn move_to(server: &Server, caller: &Caller, item_id: i64, place_id: i64, flag: i64) -> Answer {
     let args = vec![PyValue::PyInteger(item_id), PyValue::PyInteger(STATION_ID)];
     let quantity = (text("qty"), PyValue::PyInteger(1));
 
@@ -89,7 +90,7 @@ fn move_to(server: &Server, caller: &Caller, item_id: i64, place_id: i64, flag: 
     crate::services::call(&call, caller, server)
 }
 
-fn ask(server: &Server, caller: &Caller, service: &str, method: &str, args: &[i64]) -> Answer {
+pub fn ask(server: &Server, caller: &Caller, service: &str, method: &str, args: &[i64]) -> Answer {
     let mut values = Vec::new();
 
     for arg in args {

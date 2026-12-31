@@ -2,6 +2,7 @@
 
 pub mod biography;
 pub mod creation;
+pub mod fittings;
 pub mod names;
 pub mod notes;
 pub mod saved;

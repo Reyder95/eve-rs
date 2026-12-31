@@ -6,12 +6,12 @@ use wire::PyValue;
 
 use crate::characters::saved::Character;
 use crate::client::Server;
-use crate::items::{self, Change};
+use crate::items::{self, Change, Item};
 use crate::packet::Call;
 use crate::services::fitting::slots::Slot;
 use crate::services::inventory::places::{
-    Problem, changed, check_room, find_item, find_place, is_ship, item_ids, refusal, refused,
-    type_of, unit_volume,
+    Place, Problem, changed, check_room, find_item, find_place, is_ship, item_ids, refusal,
+    refused, type_of, unit_volume,
 };
 use crate::services::values::{integer_at, integer_named};
 use crate::services::{Answer, fitting};
@@ -142,28 +142,8 @@ fn move_items(
             added_volume += unit_volume(&item, item_type) * quantity as f64;
         }
 
-        if quantity < item.quantity {
-            let rest = item.quantity - quantity;
-            let smaller = items::change_quantity(&transaction, &item, rest)?;
-
-            let part = items::create_stack(
-                &transaction,
-                item.type_id,
-                item.owner_id,
-                place.id,
-                place.flag_id,
-                quantity,
-            )?;
-
-            changes.push(smaller);
-
-            changes.push(Change {
-                before: None,
-                after: part,
-            });
-        } else if !already_there {
-            let moved = items::change_location(&transaction, &item, place.id, place.flag_id)?;
-            changes.push(moved);
+        if quantity < item.quantity || !already_there {
+            move_quantity(&transaction, &item, quantity, &place, &mut changes)?;
         }
     }
 
@@ -173,10 +153,46 @@ fn move_items(
     Ok(changes)
 }
 
+/// Moves a whole item, or part of a stack as a new one. The moved item's change is the last one.
+pub fn move_quantity(
+    database: &Connection,
+    item: &Item,
+    quantity: i64,
+    place: &Place,
+    changes: &mut Vec<Change>,
+) -> rusqlite::Result<()> {
+    if quantity >= item.quantity {
+        let moved = items::change_location(database, item, place.id, place.flag_id)?;
+        items::record(changes, moved);
+
+        return Ok(());
+    }
+
+    let smaller = items::change_quantity(database, item, item.quantity - quantity)?;
+
+    let part = items::create_stack(
+        database,
+        item.type_id,
+        item.owner_id,
+        place.id,
+        place.flag_id,
+        quantity,
+    )?;
+
+    items::record(changes, smaller);
+
+    changes.push(Change {
+        before: None,
+        after: part,
+    });
+
+    Ok(())
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::items::{CARGO_FLAG, HANGAR_FLAG, Item};
+    use crate::items::{CARGO_FLAG, HANGAR_FLAG};
     use crate::services::Caller;
     use crate::services::tests::{ACCOUNT_ID, bob_in_game, call_to, create_character};
     use crate::services::values::text;

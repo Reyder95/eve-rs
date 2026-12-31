@@ -196,9 +196,31 @@ pub fn check_room(
     place: &Place,
     added_volume: f64,
 ) -> Result<(), Problem> {
+    let left = match room_left(database, game_data, character, place)? {
+        Some(left) => left,
+        None => return Ok(()),
+    };
+
+    if added_volume > 0.0 && left < -VOLUME_ROUNDING {
+        return Err(Problem::NoSpace {
+            available: left + added_volume,
+            volume: added_volume,
+        });
+    }
+
+    Ok(())
+}
+
+/// In cubic metres. None for a hangar, which has no limit.
+fn room_left(
+    database: &Connection,
+    game_data: &StaticData,
+    character: &Character,
+    place: &Place,
+) -> Result<Option<f64>, Problem> {
     let capacity = match place.capacity {
         Some(capacity) => capacity,
-        None => return Ok(()),
+        None => return Ok(None),
     };
 
     let mut used = 0.0;
@@ -210,14 +232,27 @@ pub fn check_room(
         }
     }
 
-    if added_volume > 0.0 && used > capacity + VOLUME_ROUNDING {
-        return Err(Problem::NoSpace {
-            available: capacity - (used - added_volume),
-            volume: added_volume,
-        });
+    Ok(Some(capacity - used))
+}
+
+/// How many more items of this volume the place has room for.
+pub fn how_many_fit(
+    database: &Connection,
+    game_data: &StaticData,
+    character: &Character,
+    place: &Place,
+    volume: f64,
+) -> Result<i64, Problem> {
+    let left = match room_left(database, game_data, character, place)? {
+        Some(left) => left,
+        None => return Ok(i64::MAX),
+    };
+
+    if volume <= 0.0 {
+        return Ok(i64::MAX);
     }
 
-    Ok(())
+    Ok(((left + VOLUME_ROUNDING) / volume) as i64)
 }
 
 pub fn unit_volume(item: &Item, item_type: &ItemType) -> f64 {

@@ -252,6 +252,15 @@ impl Client {
 
                 Ok(result)
             }
+            Answer::Notified { result, name, args } => {
+                println!(
+                    "Connection {number} called {}.{}",
+                    call.service, call.method
+                );
+
+                self.notify(name, args);
+                Ok(result)
+            }
             Answer::Refused(reason) => {
                 println!(
                     "Connection {number} called {}.{}, refused: {reason}",

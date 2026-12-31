@@ -70,6 +70,13 @@ pub enum Answer {
         removed: Vec<Change>,
         result: PyValue,
     },
+    /// The client has to know about something else before it gets the result: the notification's
+    /// name and arguments.
+    Notified {
+        result: PyValue,
+        name: &'static str,
+        args: PyValue,
+    },
     /// The player can't do this. The client shows them the text.
     Refused(String),
     /// The player has to agree to this first. This is the client's name for the question. The
@@ -110,8 +117,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "repackagingSvc" => inventory::call(call, caller, server),
         "insuranceSvc" => insurance::call(call),
         "dogmaIM" => dogma::call(call, caller, server),
-        "charFittingMgr" => fitting::call(call),
-        "corpFittingMgr" => fitting::call(call),
+        "charFittingMgr" => fitting::saved::call(call, caller, server),
+        "corpFittingMgr" => fitting::saved::call(call, caller, server),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
         "subscriptionMgr" => subscription::call(call, caller),

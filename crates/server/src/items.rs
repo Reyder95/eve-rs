@@ -241,6 +241,31 @@ pub fn in_location(
     Ok(items)
 }
 
+/// This owner's items of one type, in one place with one flag.
+pub fn of_type(
+    database: &Connection,
+    type_id: i64,
+    owner_id: i64,
+    location_id: i64,
+    flag_id: i64,
+) -> rusqlite::Result<Vec<Item>> {
+    let query = format!(
+        "SELECT {COLUMNS} FROM items
+        WHERE location_id = ?1 AND owner_id = ?2 AND flag_id = ?3 AND type_id = ?4 ORDER BY id"
+    );
+
+    let mut query = database.prepare(&query)?;
+    let mut rows = query.query([location_id, owner_id, flag_id, type_id])?;
+    let mut items = Vec::new();
+
+    while let Some(row) = rows.next()? {
+        let item = read_item(row)?;
+        items.push(item);
+    }
+
+    Ok(items)
+}
+
 /// How many of each type this owner has in all places together: (type, quantity).
 pub fn totals(database: &Connection, owner_id: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
     let query = "SELECT type_id, sum(quantity) FROM items WHERE owner_id = ?1 GROUP BY type_id";

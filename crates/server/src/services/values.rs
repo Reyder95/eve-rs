@@ -106,16 +106,36 @@ pub fn integer_at(args: &PyValue, index: usize) -> Option<i64> {
     }
 }
 
-/// One of a call's named arguments.
-pub fn named<'a>(kwargs: &'a PyValue, name: &str) -> Option<&'a PyValue> {
-    let kwargs = match kwargs {
-        PyValue::PyDict(kwargs) => kwargs,
-        _ => return None,
-    };
+/// What's in a dict, or the fields of an object such as a `util.KeyVal`. Python's `defaultdict` is
+/// an object with its values after the header. Other classes can have a dict in the header.
+pub fn entries(value: &PyValue) -> &[(PyValue, PyValue)] {
+    match value {
+        PyValue::PyDict(entries) => entries,
+        PyValue::PyObject { args, .. } => entries(args),
+        PyValue::PyObjectEx { header, dict, .. } => {
+            if !dict.is_empty() {
+                return dict;
+            }
 
+            if let PyValue::PyTuple(parts) = header.as_ref() {
+                for part in parts {
+                    if let PyValue::PyDict(fields) = part {
+                        return fields;
+                    }
+                }
+            }
+
+            &[]
+        }
+        _ => &[],
+    }
+}
+
+/// One of a call's named arguments, or a field of an object.
+pub fn named<'a>(value: &'a PyValue, name: &str) -> Option<&'a PyValue> {
     let name = text(name);
 
-    for (key, value) in kwargs {
+    for (key, value) in entries(value) {
         if *key == name {
             return Some(value);
         }
@@ -240,6 +260,33 @@ mod tests {
         };
 
         assert_eq!(value, expected);
+    }
+
+    #[test]
+    fn fields_are_found_in_every_kind_of_object() {
+        let two = PyValue::PyInteger(2);
+        let class = PyValue::PyToken("collections.defaultdict".to_string());
+
+        let default_dict = PyValue::PyObjectEx {
+            is_ex2: true,
+            header: Box::new(PyValue::PyTuple(vec![PyValue::PyTuple(vec![class])])),
+            list: Vec::new(),
+            dict: vec![(text("b"), two.clone())],
+        };
+
+        let objects = [
+            PyValue::PyDict(vec![(text("b"), two.clone())]),
+            key_val(vec![("b", two.clone())]),
+            instance("a.Class", vec![], vec![(text("b"), two.clone())]),
+            default_dict,
+        ];
+
+        for object in objects {
+            assert_eq!(named(&object, "b"), Some(&two));
+            assert_eq!(named(&object, "a"), None);
+        }
+
+        assert_eq!(named(&PyValue::PyNone, "b"), None);
     }
 
     #[test]

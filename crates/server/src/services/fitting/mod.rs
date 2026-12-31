@@ -1,12 +1,13 @@
 //! Fitting modules to ships.
 
+pub mod applying;
 pub mod online;
 mod rules;
+pub mod saved;
 pub mod slots;
 
 use rusqlite::Connection;
 use static_data::{ItemType, StaticData};
-use wire::PyValue;
 
 use crate::characters::saved::Character;
 use crate::characters::skills;
@@ -30,16 +31,6 @@ const SUBSYSTEM_CATEGORY: i64 = 32;
 pub struct Module {
     pub item: Item,
     pub online: bool,
-}
-
-/// Answers for `charFittingMgr` and `corpFittingMgr`. Fittings can't be saved yet, so the
-/// character, their corporation and the community have none.
-pub fn call(call: &Call) -> Answer {
-    match call.method.as_str() {
-        "GetFittings" => Answer::Result(PyValue::PyDict(vec![])),
-        "GetCommunityFittings" => Answer::Result(PyValue::PyDict(vec![])),
-        _ => Answer::Unhandled,
-    }
 }
 
 /// The modules on a ship, and whether each one is online.
@@ -106,17 +97,8 @@ pub fn fit(
     ship_id: i64,
     flag: i64,
 ) -> Result<Vec<Change>, Problem> {
-    let ship = find_item(database, character, ship_id)?;
+    let ship = find_ship(database, game_data, character, ship_id)?;
     let ship_type = type_of(&ship, game_data)?;
-
-    if !ship.assembled || !is_ship(ship_type, game_data) {
-        return Err(refused("Modules can only be fitted to an assembled ship."));
-    }
-
-    if ship.location_id != character.station_id {
-        return Err(refused("This ship is somewhere else."));
-    }
-
     let mut changes = Vec::new();
 
     for id in item_ids {
@@ -146,6 +128,27 @@ pub fn fit(
     }
 
     Ok(changes)
+}
+
+/// A ship of the character's that modules can be fitted to.
+fn find_ship(
+    database: &Connection,
+    game_data: &StaticData,
+    character: &Character,
+    ship_id: i64,
+) -> Result<Item, Problem> {
+    let ship = find_item(database, character, ship_id)?;
+    let ship_type = type_of(&ship, game_data)?;
+
+    if !ship.assembled || !is_ship(ship_type, game_data) {
+        return Err(refused("Modules can only be fitted to an assembled ship."));
+    }
+
+    if ship.location_id != character.station_id {
+        return Err(refused("This ship is somewhere else."));
+    }
+
+    Ok(ship)
 }
 
 /// The flag of the slot the module goes in. `wanted` is the one the player picked, or `ANY_SLOT`.

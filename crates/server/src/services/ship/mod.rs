@@ -23,6 +23,10 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "Board" => boarding::board_ship(call, character, server),
         "ActivateShip" => boarding::board_ship(call, character, server),
         "LeaveShip" => leaving::leave_ship(call, character, server),
+        "FitShips" => {
+            let reason = "Fitting several ships at once isn't supported yet.";
+            Answer::Refused(reason.to_string())
+        }
         // When the ship was last cleaned. The client draws more dirt the longer ago it was, and
         // no ship at all without a time. Ships don't get dirty yet
         "GetDirtTimestamp" => Answer::Result(PyValue::PyInteger(clock::now())),

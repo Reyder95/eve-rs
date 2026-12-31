@@ -1,6 +1,6 @@
 //! Inventory: what items are and where they are.
 
-mod moving;
+pub mod moving;
 pub mod naming;
 pub mod places;
 mod repackaging;
@@ -50,6 +50,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "MultiMerge" => stacking::multi_merge(call, character, server),
         "StackAll" => stacking::stack_all(call, character, server),
         "SplitStack" => stacking::split_stack(call, character, server),
+        "FitFitting" => fitting::applying::fit_fitting(call, character, server),
         "StripFitting" => fitting::strip_fitting(call, character, server),
         "DestroyFitting" => fitting::destroy_rig(call, character, server),
         "SetLabel" => naming::set_label(call, character, server),
