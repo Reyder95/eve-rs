@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::client;
 #[cfg(windows)]
 use crate::job;
-use crate::usage::{Meter, Usage};
+use crate::usage::{Usage, Watch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +51,7 @@ pub struct Server {
 struct Process {
     child: Option<Child>,
     failed: bool,
-    meter: Meter,
+    watch: Option<Watch>,
     /// Never read, but the server ends when this is dropped.
     #[cfg(windows)]
     _job: Option<win32job::Job>,
@@ -130,6 +130,7 @@ impl Server {
             thread::spawn(move || read_lines(errors, on_line.as_ref()));
         }
 
+        process.watch = Some(Watch::start(child.id()));
         process.child = Some(child);
         process.failed = false;
         Ok(())
@@ -189,10 +190,11 @@ impl Process {
         }
     }
 
-    fn usage(&mut self) -> Option<Usage> {
-        match &self.child {
-            Some(child) => self.meter.read(child.id()),
-            None => None,
+    fn usage(&self) -> Option<Usage> {
+        match (&self.child, &self.watch) {
+            (Some(_), Some(watch)) => watch.usage(),
+            // The last reading can be from just before the server stopped, so it isn't used
+            _ => None,
         }
     }
 }
@@ -317,7 +319,6 @@ mod tests {
         let status = server.status_with(Health::NoAnswer);
         assert_eq!(status.state, ServerState::Starting);
         assert!(status.started_here);
-        assert!(status.usage.unwrap().memory > 0);
 
         server.stop().unwrap();
 

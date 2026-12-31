@@ -8,7 +8,9 @@ const serverMessage = document.getElementById("server-message");
 const serverLog = document.getElementById("server-log");
 const serverUsage = document.getElementById("server-usage");
 const serverMemory = document.getElementById("server-memory");
+const serverPeakMemory = document.getElementById("server-peak-memory");
 const serverCpu = document.getElementById("server-cpu");
+const serverPeakCpu = document.getElementById("server-peak-cpu");
 
 const MAX_LOG_LINES = 1000;
 
@@ -70,15 +72,20 @@ function showUsage(usage) {
     return;
   }
 
-  const megabytes = usage.memory / 1024 / 1024;
+  serverMemory.textContent = memoryText(usage.memory);
+  serverPeakMemory.textContent = memoryText(usage.peakMemory);
+  serverCpu.textContent = `${usage.cpu.toFixed(1)}%`;
+  serverPeakCpu.textContent = `${usage.peakCpu.toFixed(1)}%`;
+}
+
+function memoryText(bytes) {
+  const megabytes = bytes / 1024 / 1024;
 
   if (megabytes < 1024) {
-    serverMemory.textContent = `${Math.round(megabytes)} MB`;
-  } else {
-    serverMemory.textContent = `${(megabytes / 1024).toFixed(2)} GB`;
+    return `${Math.round(megabytes)} MB`;
   }
 
-  serverCpu.textContent = `${usage.cpu.toFixed(1)}%`;
+  return `${(megabytes / 1024).toFixed(2)} GB`;
 }
 
 function messageFor(state) {
