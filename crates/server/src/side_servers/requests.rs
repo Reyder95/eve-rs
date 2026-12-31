@@ -63,6 +63,13 @@ impl Request {
                 let name = "eve_public.plex.vault.transaction.api.GetStatisticsResponse";
                 Some(self.envelope(name, b""))
             }
+            // One of the map's filters. An empty answer means no solar systems
+            "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest" =>
+            {
+                let name = "eve_public.sovereignty.skyhook.api.\
+                    GetSolarSystemsWithTheftVulnerableSkyhooksResponse";
+                Some(self.envelope(name, b""))
+            }
             _ => None,
         }
     }
@@ -167,9 +174,14 @@ pub mod tests {
     }
 
     #[test]
-    fn there_are_no_plex_transactions() {
-        for name in ["GetAllLoggedForUser", "GetStatistics"] {
-            let name = format!("eve_public.plex.vault.transaction.api.{name}");
+    fn some_requests_have_an_empty_answer() {
+        let names = [
+            "eve_public.plex.vault.transaction.api.GetAllLoggedForUser",
+            "eve_public.plex.vault.transaction.api.GetStatistics",
+            "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooks",
+        ];
+
+        for name in names {
             let request = Request::read(&envelope(&format!("{name}Request"), b"")).unwrap();
             let answer = Fields::read(&request.answer().unwrap()).unwrap();
 

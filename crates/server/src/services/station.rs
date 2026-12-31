@@ -11,6 +11,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetGuests" => guests(caller),
         "GetStationItemBits" => station_details(caller, server),
+        // The solar systems held by alliances, for the map
+        "GetAllianceSystems" => Answer::Result(PyValue::PyList(vec![])),
         _ => Answer::Unhandled,
     }
 }

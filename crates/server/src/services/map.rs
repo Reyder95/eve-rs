@@ -6,6 +6,7 @@ use wire::{DbType, PyValue};
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::character_details::{find_location, integer_or_none};
+use crate::services::map_filters;
 use crate::services::values::{empty_indexed_table, empty_table, rowset};
 use crate::services::{Answer, Caller};
 
@@ -52,7 +53,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetLocalOccupationState" => occupation(caller, server),
         // The incursions happening now. The Agency window can't open without it
         "GetIncursionGlobalReport" => Answer::Result(PyValue::PyList(vec![])),
-        _ => Answer::Unhandled,
+        _ => map_filters::call(call, server),
     }
 }
 

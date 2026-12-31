@@ -162,8 +162,19 @@ pub fn call(call: &Call) -> Answer {
         "GetTime" => Answer::Result(PyValue::PyInteger(clock::now())),
         // Keeps an idle connection open. The client ignores the answer
         "Ping" => Answer::Result(PyValue::PyNone),
+        "GetClusterGameStatisticsForClient" => Answer::Result(pilot_counts()),
         _ => Answer::Unhandled,
     }
+}
+
+/// The pilots in each solar system, how many of them are docked, and what to divide both by.
+/// Nobody is counted yet.
+fn pilot_counts() -> PyValue {
+    PyValue::PyTuple(vec![
+        PyValue::PyDict(vec![]),
+        PyValue::PyDict(vec![]),
+        PyValue::PyInteger(1),
+    ])
 }
 
 /// A dict of each service's name, and what it lives with if anything.
@@ -230,6 +241,20 @@ mod tests {
 
         assert!(time >= before);
         assert!(time <= clock::now());
+    }
+
+    #[test]
+    fn no_pilots_are_counted() {
+        let counts = PyValue::PyTuple(vec![
+            PyValue::PyDict(vec![]),
+            PyValue::PyDict(vec![]),
+            PyValue::PyInteger(1),
+        ]);
+
+        assert_eq!(
+            call(&machonet_call("GetClusterGameStatisticsForClient")),
+            Answer::Result(counts)
+        );
     }
 
     #[test]

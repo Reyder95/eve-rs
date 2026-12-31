@@ -49,6 +49,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetEveOwners" => Answer::Result(PyValue::PyList(vec![])),
         "GetAggressionSettings" => Answer::Result(aggression_settings()),
         "GetMyCorporationsOffices" => Answer::Result(empty_table(OFFICE_COLUMNS)),
+        // Where the corporation has offices or items
+        "GetAssetInventory" => Answer::Result(PyValue::PyList(vec![])),
         "GetWars" => Answer::Result(PyValue::PyDict(vec![])),
         "GetWarsByOwnerID" => Answer::Result(PyValue::PyList(vec![])),
         // Nobody owns shares yet

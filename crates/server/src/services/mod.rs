@@ -16,6 +16,7 @@ mod insurance;
 pub mod inventory;
 mod machonet;
 mod map;
+mod map_filters;
 mod notifications;
 mod population;
 mod raffle;
@@ -118,6 +119,14 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "structureDirectory" => map::call(call, caller, server),
         "fwWarzoneSolarsystem" => map::call(call, caller, server),
         "dynamicBountyMgr" => map::call(call, caller, server),
+        "dungeonInstanceCacheMgr" => map_filters::call(call, server),
+        "dynamicResourceCacheMgr" => map_filters::call(call, server),
+        "fwVictoryPointMgr" => map_filters::call(call, server),
+        "insurgencySolarsystem" => map_filters::call(call, server),
+        "solarsystemInterferenceMgr" => map_filters::call(call, server),
+        "devIndexManager" => map_filters::call(call, server),
+        "planetMgr" => map_filters::call(call, server),
+        "taleMgr" => map_filters::call(call, server),
         "userSvc" => user::call(call),
         "populationCap" => population::call(call, caller, server),
         "charMgr" => character::manager::call(call, caller, server),
