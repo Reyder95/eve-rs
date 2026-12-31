@@ -7,7 +7,7 @@ use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
-use crate::services::character::asked_about;
+use crate::services::character::{asked_about, notes};
 use crate::services::character_details::character_type;
 use crate::services::values::{empty_table, key_val, rowset, text, text_at};
 use crate::services::{Answer, Caller};
@@ -36,6 +36,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetPublicInfo3" => more_public_info(call, server),
         "GetCharacterDescription" => biography(call, server),
         "SetCharacterDescription" => save_biography(call, caller, server),
+        "GetNote" => notes::note(call, caller, server),
+        "SetNote" => notes::save_note(call, caller, server),
         "GetRecentShipKillsAndLosses" => Answer::Result(PyValue::PyList(vec![])),
         "GetCharacterSettings" => Answer::Result(settings()),
         "GetPrivateInfoOnCorpChange" => joined_corporation(caller),

@@ -11,6 +11,7 @@ pub mod decorations;
 pub mod home_station;
 pub mod jump_clones;
 pub mod manager;
+pub mod notes;
 pub mod skills;
 pub mod standings;
 

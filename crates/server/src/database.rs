@@ -83,6 +83,14 @@ pub const MIGRATIONS: &[&str] = &[
     "ALTER TABLE items ADD COLUMN name TEXT;",
     // 8. The biography on each character's sheet.
     "ALTER TABLE characters ADD COLUMN biography TEXT NOT NULL DEFAULT '';",
+    // 9. The notes each character writes. The subject is the ID of whatever the note is about: a
+    // character, a corporation, an item or a place.
+    "CREATE TABLE notes (
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        subject_id INTEGER NOT NULL,
+        note TEXT NOT NULL,
+        PRIMARY KEY (character_id, subject_id)
+    );",
 ];
 
 #[derive(Debug)]
