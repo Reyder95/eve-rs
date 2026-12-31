@@ -1,0 +1,148 @@
+//! The commands the Characters tab calls. Those that ask the server run apart from the window.
+
+use config::ExternalServer;
+use tauri::async_runtime;
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+use crate::characters::view::{self, SetView};
+use crate::characters::{self, Characters, EXTERNAL, InUse, Login};
+use crate::external;
+use crate::game::{self, Clients, CodeLogin};
+use crate::server::Server;
+
+/// Every server set, with the one in use updated from its server.
+#[tauri::command]
+pub async fn server_sets(app: AppHandle) -> Result<Vec<SetView>, String> {
+    let work = move || {
+        app.state::<Characters>().with(|sets| {
+            let in_use = InUse::ask()?;
+            characters::refresh(sets, &in_use);
+            Ok(view::all(sets, &in_use))
+        })
+    };
+
+    match async_runtime::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn sign_in(
+    app: AppHandle,
+    set: String,
+    account: String,
+    password: String,
+    create: bool,
+) -> Result<(), String> {
+    let work = move || {
+        let login = Login {
+            account: &account,
+            password: &password,
+            create,
+        };
+
+        app.state::<Characters>()
+            .with(|sets| characters::sign_in(sets, &InUse::ask()?, &set, &login))
+    };
+
+    match async_runtime::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn sign_out(app: AppHandle, set: String, account: String) -> Result<(), String> {
+    let work = move || {
+        app.state::<Characters>()
+            .with(|sets| characters::sign_out(sets, &InUse::ask()?, &set, &account))
+    };
+
+    match async_runtime::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn confirm_address(app: AppHandle, set: String, address: String) -> Result<(), String> {
+    let work = move || {
+        app.state::<Characters>()
+            .with(|sets| characters::confirm_address(sets, &InUse::ask()?, &set, &address))
+    };
+
+    match async_runtime::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Starts the client logged in to the account. Without a character, it opens on the account's
+/// character selection, which is where one is created.
+#[tauri::command]
+pub async fn play_character(
+    app: AppHandle,
+    window: WebviewWindow,
+    set: String,
+    account: String,
+    character: Option<i64>,
+) -> Result<(), String> {
+    let work = move || {
+        // The server sets are only in use while the code is made, not while the client starts
+        let log_in = || {
+            let code = app.state::<Characters>().with(|sets| {
+                let in_use = InUse::ask()?;
+                characters::login_code(sets, &in_use, &set, &account, character)
+            })?;
+
+            Ok(Some(CodeLogin { code, character }))
+        };
+
+        game::launch(&app.state::<Clients>(), log_in)
+    };
+
+    match async_runtime::spawn_blocking(work).await {
+        Ok(result) => result?,
+        Err(error) => return Err(error.to_string()),
+    }
+
+    game::minimize_launcher(&window);
+    Ok(())
+}
+
+/// Sets the launcher to another server. Switching to an external one stops the server if it was
+/// started here.
+#[tauri::command]
+pub async fn switch_server(app: AppHandle, set: String) -> Result<ExternalServer, String> {
+    match async_runtime::spawn_blocking(move || switch(&app, &set)).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn switch(app: &AppHandle, set: &str) -> Result<ExternalServer, String> {
+    if app.state::<Clients>().any_running() {
+        return Err("close the game before switching servers".to_string());
+    }
+
+    let id = match set.strip_prefix(EXTERNAL) {
+        Some(id) => id,
+        None => return external::enable(false),
+    };
+
+    let address = app.state::<Characters>().with(|sets| {
+        let found = match sets.find(id, true) {
+            Some(set) => set.address,
+            None => None,
+        };
+
+        match found {
+            Some(address) => Ok(address),
+            None => Err("couldn't find that server set".to_string()),
+        }
+    })?;
+
+    app.state::<Server>().stop()?;
+    external::use_address(address)
+}

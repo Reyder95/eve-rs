@@ -150,20 +150,48 @@ async function pressExternalEnabled() {
   }
 
   externalEnabled.disabled = true;
-  externalSaved = externalSaved.then(() => enableExternalServer(enabled));
+
+  externalSaved = externalSaved.then(async () => {
+    const error = await changeServer("enable_external_server", { enabled });
+
+    if (error === null) {
+      showExternalMessage("");
+    } else {
+      showExternalError(error);
+    }
+  });
 }
 
-async function enableExternalServer(enabled) {
+// Sets the launcher to the server of a server set. Gives the error, or null if there wasn't one
+export async function switchToServer(set) {
+  if (set !== "local" && serverStartedHere() && !(await askToStopServer())) {
+    return null;
+  }
+
+  const switched = externalSaved.then(() => changeServer("switch_server", { set }));
+  externalSaved = switched;
+
+  const error = await switched;
+
+  if (error === null) {
+    showExternalMessage("");
+  }
+
+  return error;
+}
+
+// Gives the error, or null if there wasn't one
+async function changeServer(command, values) {
   shared.serverBusy = true;
   changed();
 
   let external = shared.external;
+  let failure = null;
 
   try {
-    external = await invoke("enable_external_server", { enabled });
-    showExternalMessage("");
+    external = await invoke(command, values);
   } catch (error) {
-    showExternalError(error);
+    failure = error;
   }
 
   await finishStopping();
@@ -175,6 +203,7 @@ async function enableExternalServer(enabled) {
 
   shared.serverBusy = false;
   changed();
+  return failure;
 }
 
 async function saveExternalServer() {

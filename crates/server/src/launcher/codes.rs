@@ -1,7 +1,11 @@
 //! One-time login codes.
 //!
 //! The launcher starts the client with one of these in place of the account name. Other programs
-//! can read what a client was started with, so a code only works once and expires quickly.
+//! can read what a client was started with, so a code expires quickly, and even sooner once it's
+//! used.
+//!
+//! It still has to work a second time. After its automatic login, the client can log in again
+//! with the same code before it knows the first login worked.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
@@ -17,13 +21,17 @@ const CODE_BYTES: usize = 16;
 /// Long enough for a client to start on a slow computer.
 const VALID_FOR: Duration = Duration::from_secs(120);
 
-/// The codes that haven't been used yet. They're only in memory, so a restart cancels them.
+/// How long a code keeps working after it's first used. The second login comes within a second.
+const VALID_AFTER_USE: Duration = Duration::from_secs(10);
+
+/// The codes that haven't expired yet. They're only in memory, so a restart cancels them.
 #[derive(Default)]
 pub struct LoginCodes(Mutex<HashMap<String, Code>>);
 
 struct Code {
     account_id: i64,
     expires: Instant,
+    used: bool,
 }
 
 impl LoginCodes {
@@ -34,6 +42,7 @@ impl LoginCodes {
         let code = Code {
             account_id,
             expires: now + VALID_FOR,
+            used: false,
         };
 
         let mut codes = self.lock();
@@ -43,16 +52,23 @@ impl LoginCodes {
         Ok(name)
     }
 
-    /// The account the code logs in to. The code stops working. `None` if it was already used,
-    /// has expired or never existed.
+    /// The account the code logs in to. `None` if the code has expired or never existed.
     pub fn use_up(&self, name: &str, now: Instant) -> Option<i64> {
-        let code = self.lock().remove(name)?;
+        let mut codes = self.lock();
+        let code = codes.get_mut(name)?;
 
-        if now < code.expires {
-            Some(code.account_id)
-        } else {
-            None
+        if now >= code.expires {
+            codes.remove(name);
+            return None;
         }
+
+        // Only the first use sets this, so using a code again can't keep it working
+        if !code.used {
+            code.used = true;
+            code.expires = code.expires.min(now + VALID_AFTER_USE);
+        }
+
+        Some(code.account_id)
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Code>> {
@@ -75,14 +91,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_code_works_once() {
+    fn a_used_code_works_a_little_longer() {
         let codes = LoginCodes::default();
         let now = Instant::now();
         let code = codes.create(7, now).unwrap();
+        let second = Duration::from_secs(1);
 
         assert!(is_code(&code));
         assert_eq!(codes.use_up(&code, now), Some(7));
-        assert_eq!(codes.use_up(&code, now), None);
+
+        // Using it again doesn't give it more time
+        let almost = now + VALID_AFTER_USE - second;
+        assert_eq!(codes.use_up(&code, almost), Some(7));
+        assert_eq!(codes.use_up(&code, now + VALID_AFTER_USE), None);
+    }
+
+    #[test]
+    fn using_a_code_late_does_not_extend_it() {
+        let codes = LoginCodes::default();
+        let now = Instant::now();
+        let code = codes.create(7, now).unwrap();
+        let almost = now + VALID_FOR - Duration::from_secs(1);
+
+        assert_eq!(codes.use_up(&code, almost), Some(7));
+        assert_eq!(codes.use_up(&code, now + VALID_FOR), None);
     }
 
     #[test]

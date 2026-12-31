@@ -29,6 +29,15 @@ pub fn set(address: &str, port: &str) -> Result<ExternalServer, String> {
     store(config)
 }
 
+/// Enables the external server at this address.
+pub fn use_address(address: SocketAddr) -> Result<ExternalServer, String> {
+    let mut config = load()?;
+    config.external_server.enabled = true;
+    config.external_server.address = Some(address.ip());
+    config.external_server.port = address.port();
+    store(config)
+}
+
 /// Asks the server's proxy, since every connection to the game port is written to its log.
 pub fn status(external: &ExternalServer) -> ServerStatus {
     let health = match external.address {

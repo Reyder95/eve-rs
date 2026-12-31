@@ -68,6 +68,17 @@ pub fn command(client_folder: &Path, server: &Server) -> Result<Command, String>
     Ok(command)
 }
 
+/// Logs the client in with a one-time code once it opens, then selects the character if there is
+/// one. The code goes in place of the account name, and the client needs a password to send too,
+/// which the server ignores.
+pub fn log_in(command: &mut Command, code: &str, character: Option<i64>) {
+    command.arg(format!("/login:{code}:unused"));
+
+    if let Some(character) = character {
+        command.arg(format!("/autoSelectCharacter:{character}"));
+    }
+}
+
 /// The client's game files, in `ResFiles` beside its `tq` folder.
 fn game_files_folder(client_folder: &Path) -> Result<PathBuf, String> {
     let install = match client_folder.parent() {
@@ -256,6 +267,22 @@ mod tests {
 
         let args: Vec<&OsStr> = command.get_args().collect();
         assert!(args.contains(&OsStr::new("/noconsole")), "{args:?}");
+    }
+
+    #[test]
+    fn a_login_code_goes_in_place_of_the_account_name() {
+        let mut command = Command::new("client");
+        log_in(&mut command, "code", Some(90000001));
+
+        let args: Vec<&OsStr> = command.get_args().collect();
+        assert_eq!(
+            args,
+            ["/login:code:unused", "/autoSelectCharacter:90000001"]
+        );
+
+        let mut command = Command::new("client");
+        log_in(&mut command, "code", None);
+        assert_eq!(command.get_args().count(), 1);
     }
 
     #[test]

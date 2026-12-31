@@ -274,23 +274,28 @@ mod tests {
     use crate::services::tests::{ACCOUNT_ID, server};
 
     #[test]
-    fn a_login_code_logs_in_once_without_the_password() {
+    fn a_login_code_logs_in_without_the_password() {
         let mut server = server();
         server.config.check_passwords = true;
 
         let code = server.login_codes.create(ACCOUNT_ID, Instant::now());
         let code = code.unwrap();
 
-        let logged_in = log_in(&server, &code, b"anything").unwrap();
-        assert_eq!(logged_in.account.name, "Scarlet");
-
-        match log_in(&server, &code, b"anything") {
-            Err(Refused::BadCode) => {}
-            other => panic!("expected a used code to be refused, got {other:?}"),
+        // The client can log in twice in a row
+        for _ in 0..2 {
+            let logged_in = log_in(&server, &code, b"anything").unwrap();
+            assert_eq!(logged_in.account.name, "Scarlet");
         }
 
-        // A used code isn't taken for the name of a new account
+        let unknown = format!("{code}0");
+
+        match log_in(&server, &unknown, b"anything") {
+            Err(Refused::BadCode) => {}
+            other => panic!("expected an unknown code to be refused, got {other:?}"),
+        }
+
+        // It isn't taken for the name of a new account
         let database = server.lock_database();
-        assert_eq!(accounts::find(&database, &code).unwrap(), None);
+        assert_eq!(accounts::find(&database, &unknown).unwrap(), None);
     }
 }

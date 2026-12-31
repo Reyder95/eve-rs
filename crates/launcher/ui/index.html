@@ -57,8 +57,32 @@
     </section>
 
     <section id="characters">
-      <h2>Characters</h2>
-      <p class="empty">No characters</p>
+      <h2>
+        Characters
+
+        <div class="server-set">
+          <label for="set-select">Server Set</label>
+
+          <select id="set-select">
+            <button><selectedcontent></selectedcontent></button>
+          </select>
+        </div>
+      </h2>
+
+      <div class="set-bar">
+        <span id="set-online" class="badge" hidden></span>
+        <span id="set-message"></span>
+        <button id="set-switch" class="secondary" hidden>Switch to This Server</button>
+        <button id="set-sign-in" class="secondary" disabled>Add</button>
+      </div>
+
+      <div id="set-moved" hidden>
+        <p id="set-moved-text"></p>
+        <button id="set-confirm" class="secondary">Use New Address</button>
+      </div>
+
+      <p id="set-error" hidden></p>
+      <div id="accounts"></div>
     </section>
 
     <section id="server">
@@ -136,6 +160,36 @@
     <form method="dialog">
       <button id="client-dialog-close" class="secondary" autofocus>Cancel</button>
       <button id="client-dialog-confirm" class="primary" type="button"></button>
+    </form>
+  </dialog>
+
+  <dialog id="sign-in-dialog">
+    <h3 id="sign-in-title"></h3>
+    <p id="sign-in-server"></p>
+
+    <form id="sign-in-form" method="dialog">
+      <label>
+        Account Name
+        <input id="sign-in-account" type="text" spellcheck="false" autocomplete="off" required>
+      </label>
+
+      <label id="sign-in-password-field">
+        Password
+        <input id="sign-in-password" type="password" autocomplete="off">
+      </label>
+
+      <label id="sign-in-create-field" class="checkbox">
+        <input id="sign-in-create" type="checkbox">
+        Create a new account
+      </label>
+
+      <p id="sign-in-warning" class="note">This server is on another computer, and the connection to it isn't encrypted. Don't use a password you use anywhere else</p>
+      <p id="sign-in-error"></p>
+
+      <div class="actions">
+        <button id="sign-in-cancel" class="secondary" type="button">Cancel</button>
+        <button id="sign-in-confirm" class="primary"></button>
+      </div>
     </form>
   </dialog>
 

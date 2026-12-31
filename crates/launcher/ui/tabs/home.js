@@ -161,7 +161,7 @@ function pressGameButton() {
   const { state } = shared.client;
 
   if (state === "patched") {
-    startGame();
+    playGame("start_game", {});
   } else if (state === "notPatched" || state === "patchedElsewhere") {
     openPatchDialog();
   } else {
@@ -169,13 +169,14 @@ function pressGameButton() {
   }
 }
 
-async function startGame() {
+// `command` is what starts the game: at the login screen, or as a character
+export async function playGame(command, values) {
   shared.gameStarting = true;
   shared.clientBusy = true;
   changed();
 
   try {
-    await invoke("start_game");
+    await invoke(command, values);
   } catch (error) {
     showGameError(error);
   }

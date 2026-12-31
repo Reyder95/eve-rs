@@ -4,6 +4,7 @@ import { launcherWindow, loadClient, showTab, watchServer } from "./bridge.js";
 import { loadExternalServer } from "./tabs/settings.js";
 
 import "./tabs/home.js";
+import "./tabs/characters.js";
 import "./tabs/server.js";
 import "./dialogs/close.js";
 

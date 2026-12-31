@@ -3,6 +3,7 @@
 // No console window behind the launcher in a release build
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod characters;
 mod client;
 mod external;
 mod force_stop;
@@ -17,7 +18,9 @@ use serde::Serialize;
 use tauri::async_runtime;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewWindow};
 
+use crate::characters::{Characters, commands};
 use crate::client::ClientStatus;
+use crate::game::Clients;
 use crate::server::{Server, ServerState, ServerStatus};
 
 /// Sent to the page with each line the server prints.
@@ -42,6 +45,8 @@ fn main() {
     let result = tauri::Builder::default()
         .plugin(one_launcher)
         .manage(Server::default())
+        .manage(Clients::default())
+        .manage(Characters::default())
         .invoke_handler(tauri::generate_handler![
             client_status,
             choose_client,
@@ -55,7 +60,13 @@ fn main() {
             enable_external_server,
             set_external_server,
             start_game,
-            hide_to_tray
+            hide_to_tray,
+            commands::server_sets,
+            commands::sign_in,
+            commands::sign_out,
+            commands::confirm_address,
+            commands::play_character,
+            commands::switch_server
         ])
         .build(tauri::generate_context!());
 
@@ -284,17 +295,15 @@ async fn set_external_server(address: String, port: String) -> Result<ExternalSe
 
 /// Starts the game, then minimizes the launcher once the game's window opens.
 #[tauri::command]
-async fn start_game(window: WebviewWindow) -> Result<(), String> {
-    match async_runtime::spawn_blocking(game::launch).await {
+async fn start_game(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let launch = move || game::launch(&app.state::<Clients>(), || Ok(None));
+
+    match async_runtime::spawn_blocking(launch).await {
         Ok(result) => result?,
         Err(error) => return Err(error.to_string()),
     }
 
-    // Minimizing a window that's hidden in the tray would put it back on the taskbar
-    if let Ok(true) = window.is_visible() {
-        let _ = window.minimize();
-    }
-
+    game::minimize_launcher(&window);
     Ok(())
 }
 

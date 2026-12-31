@@ -1,13 +1,15 @@
-//! Starting the game: one client, at its normal login screen.
+//! Starting the game: one client, at its normal login screen or logged in with a code.
 
 use std::net::SocketAddr;
 use std::process::Child;
+use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use launch::server::{self, Health};
 use launch::{start, window};
 use patch::setup;
+use tauri::WebviewWindow;
 
 use crate::client::{self, ClientState};
 use crate::external;
@@ -18,8 +20,38 @@ const WINDOW_WAIT: Duration = Duration::from_secs(60);
 /// The gap between one look for the window and the next.
 const BETWEEN_LOOKS: Duration = Duration::from_millis(500);
 
-/// Starts a client and waits for its window to open.
-pub fn launch() -> Result<(), String> {
+/// The clients started here.
+#[derive(Default)]
+pub struct Clients(Mutex<Vec<Child>>);
+
+impl Clients {
+    pub fn any_running(&self) -> bool {
+        let mut clients = self.lock();
+        clients.retain_mut(|client| !matches!(client.try_wait(), Ok(Some(_))));
+        !clients.is_empty()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Child>> {
+        match self.0.lock() {
+            Ok(clients) => clients,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+}
+
+/// Logs the client in as soon as it opens.
+pub struct CodeLogin {
+    pub code: String,
+    /// None opens the account's character selection.
+    pub character: Option<i64>,
+}
+
+/// Starts a client and waits for its window to open. `log_in` is called right before it starts,
+/// since a login code expires quickly. It gives None for the normal login screen.
+pub fn launch(
+    clients: &Clients,
+    log_in: impl FnOnce() -> Result<Option<CodeLogin>, String>,
+) -> Result<(), String> {
     // The client is patched to connect only to the server beside the launcher
     if external::settings()?.enabled {
         return Err("joining an external server isn't implemented".to_string());
@@ -51,16 +83,32 @@ pub fn launch() -> Result<(), String> {
 
     let mut command = start::command(&client.folder, &server)?;
     start::hide_console(&mut command);
-    wait_for_window(start::start(command)?)
+
+    if let Some(login) = log_in()? {
+        start::log_in(&mut command, &login.code, login.character);
+    }
+
+    let mut client = start::start(command)?;
+    let result = wait_for_window(&mut client);
+
+    clients.lock().push(client);
+    result
 }
 
-fn wait_for_window(mut client: Child) -> Result<(), String> {
+/// Minimizing a window that's hidden in the tray would put it back on the taskbar.
+pub fn minimize_launcher(window: &WebviewWindow) {
+    if let Ok(true) = window.is_visible() {
+        let _ = window.minimize();
+    }
+}
+
+fn wait_for_window(client: &mut Child) -> Result<(), String> {
     let started = Instant::now();
 
     while started.elapsed() < WINDOW_WAIT {
         thread::sleep(BETWEEN_LOOKS);
 
-        if let Some(code) = start::closed(&mut client)? {
+        if let Some(code) = start::closed(client)? {
             return Err(format!(
                 "the client closed before its window opened (exit code {code})"
             ));
@@ -84,9 +132,13 @@ mod tests {
 
     #[test]
     fn a_client_that_closes_first_is_an_error() {
-        let client = Command::new("cmd").args(["/c", "exit 3"]).spawn().unwrap();
-        let error = wait_for_window(client).unwrap_err();
+        let mut client = Command::new("cmd").args(["/c", "exit 3"]).spawn().unwrap();
+        let error = wait_for_window(&mut client).unwrap_err();
 
         assert!(error.contains("exit code 3"), "{error}");
+
+        let clients = Clients::default();
+        clients.lock().push(client);
+        assert!(!clients.any_running());
     }
 }

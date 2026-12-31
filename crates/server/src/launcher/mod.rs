@@ -42,7 +42,7 @@ struct Asked {
     /// Creates the account instead of signing in to one that exists.
     create: bool,
     key: String,
-    character_id: i64,
+    character_id: Option<i64>,
 }
 
 /// Why a request failed.
@@ -244,23 +244,14 @@ fn characters(asked: &Asked, server: &Server) -> Result<Value, Failed> {
 }
 
 /// A code that logs the client in to the account. The client is told which character to select
-/// when it's started, so the character is only checked here.
+/// when it's started, so the character is only checked here. Creating one needs a code too, and
+/// that request has no character.
 fn code(asked: &Asked, server: &Server) -> Result<Value, Failed> {
     let (account, characters) = signed_in(asked, server)?;
-    let mut found = None;
 
-    for character in &characters {
-        if character.id == asked.character_id {
-            found = Some(character);
-        }
-    }
-
-    let character = match found {
-        Some(character) => character,
-        None => {
-            let message = "the account doesn't have that character";
-            return Err(failed(StatusCode::NOT_FOUND, "unknownCharacter", message));
-        }
+    let name = match asked.character_id {
+        Some(id) => character_name(&characters, id)?,
+        None => &account.name,
     };
 
     let code = match server.login_codes.create(account.id, Instant::now()) {
@@ -268,9 +259,20 @@ fn code(asked: &Asked, server: &Server) -> Result<Value, Failed> {
         Err(reason) => return Err(server_error(&reason)),
     };
 
-    println!("Launcher: gave a login code for {}", character.name);
+    println!("Launcher: gave a login code for {name}");
 
     Ok(json!({ "code": code }))
+}
+
+fn character_name(characters: &[Character], id: i64) -> Result<&str, Failed> {
+    for character in characters {
+        if character.id == id {
+            return Ok(&character.name);
+        }
+    }
+
+    let message = "the account doesn't have that character";
+    Err(failed(StatusCode::NOT_FOUND, "unknownCharacter", message))
 }
 
 fn sign_out(asked: &Asked, server: &Server) -> Result<Value, Failed> {
@@ -358,6 +360,18 @@ mod tests {
 
         let asked = json!({ "key": key, "characterId": bob });
         let answer = ask(&server, "/launcher/code", asked).unwrap();
+        let code = answer["code"].as_str().unwrap();
+
+        let account = server.login_codes.use_up(code, Instant::now());
+        assert_eq!(account, Some(ACCOUNT_ID));
+    }
+
+    #[test]
+    fn an_account_without_characters_gets_a_code_to_create_one() {
+        let server = server();
+        let key = scarlets_key(&server);
+
+        let answer = ask(&server, "/launcher/code", json!({ "key": key })).unwrap();
         let code = answer["code"].as_str().unwrap();
 
         let account = server.login_codes.use_up(code, Instant::now());
