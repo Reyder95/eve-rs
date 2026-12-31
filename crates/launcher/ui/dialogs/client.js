@@ -82,14 +82,27 @@ function openDialog(newAction) {
   dialog.showModal();
 }
 
-export function showGameError(error) {
+// The errors being shown, one for each client that didn't start
+let gameErrors = [];
+
+// `name` is the character that couldn't be started, or null for the login screen
+export function showGameError(error, name) {
+  if (!dialog.open) {
+    gameErrors = [];
+  }
+
+  gameErrors.push(name === null ? capitalized(error) : `${name}: ${error}`);
+
   title.textContent = "Couldn't Start the Game";
   confirmButton.hidden = true;
   closeButton.textContent = "Close";
 
   showProgress("failed", "100%");
-  stepText.textContent = capitalized(error);
-  dialog.showModal();
+  stepText.textContent = gameErrors.join("\n");
+
+  if (!dialog.open) {
+    dialog.showModal();
+  }
 }
 
 // Shows the progress bar in place of the details

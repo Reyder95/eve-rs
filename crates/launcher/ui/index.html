@@ -69,11 +69,17 @@
         </div>
       </h2>
 
+      <div class="lists" role="tablist">
+        <button data-list="accounts" role="tab" aria-controls="accounts">Accounts</button>
+        <button data-list="groups" role="tab" aria-controls="groups">Groups</button>
+      </div>
+
       <div class="set-bar">
         <span id="set-online" class="badge" hidden></span>
         <span id="set-message"></span>
         <button id="set-switch" class="secondary" hidden>Switch to This Server</button>
         <button id="set-sign-in" class="secondary" disabled>Add</button>
+        <button id="new-group" class="secondary" disabled hidden>New Group</button>
       </div>
 
       <div id="set-moved" hidden>
@@ -82,7 +88,8 @@
       </div>
 
       <p id="set-error" hidden></p>
-      <div id="accounts"></div>
+      <div id="accounts" class="cards"></div>
+      <div id="groups" class="cards" hidden></div>
     </section>
 
     <section id="server">
@@ -164,7 +171,7 @@
   <dialog id="sign-in-dialog">
     <h3 id="sign-in-title"></h3>
 
-    <form id="sign-in-form" method="dialog">
+    <form id="sign-in-form" class="fields" method="dialog">
       <label>
         Account Name
         <input id="sign-in-account" type="text" spellcheck="false" autocomplete="off" required>
@@ -175,12 +182,40 @@
         <input id="sign-in-password" type="password" autocomplete="off">
       </label>
 
-      <p id="sign-in-error"></p>
+      <p id="sign-in-error" class="error"></p>
 
       <div class="actions">
         <button id="sign-in-cancel" class="secondary" type="button">Cancel</button>
         <button id="sign-in-confirm" class="primary"></button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="group-dialog">
+    <h3 id="group-title"></h3>
+
+    <form id="group-form" class="fields" method="dialog">
+      <label>
+        Name
+        <input id="group-name" type="text" maxlength="40" spellcheck="false" autocomplete="off" required>
+      </label>
+
+      <p id="group-error" class="error"></p>
+
+      <div class="actions">
+        <button id="group-delete" class="secondary" type="button">Delete</button>
+        <button id="group-cancel" class="secondary" type="button">Cancel</button>
+        <button id="group-confirm" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="add-dialog">
+    <h3 id="add-title"></h3>
+    <div id="add-list"></div>
+
+    <form method="dialog">
+      <button class="secondary">Close</button>
     </form>
   </dialog>
 

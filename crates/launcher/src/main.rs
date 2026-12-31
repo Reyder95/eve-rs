@@ -65,6 +65,11 @@ fn main() {
             commands::sign_in,
             commands::sign_out,
             commands::confirm_address,
+            commands::create_group,
+            commands::rename_group,
+            commands::delete_group,
+            commands::add_to_group,
+            commands::remove_from_group,
             commands::play_character,
             commands::switch_server
         ])

@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::characters::server_sets::{Character, ServerSet, ServerSets};
+use crate::characters::server_sets::{Character, Group, ServerSet, ServerSets};
 use crate::characters::{InUse, LOCAL, external_id};
 use crate::game::Clients;
 
@@ -24,6 +24,7 @@ pub struct SetView {
     /// Why the server can't be used even though something answers.
     pub problem: Option<String>,
     pub accounts: Vec<AccountView>,
+    pub groups: Vec<Group>,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,6 +51,7 @@ pub fn all(sets: &ServerSets, in_use: &InUse) -> Vec<SetView> {
 
     if let Some(set) = sets.find(&sets.last_local, false) {
         local.accounts = accounts(set);
+        local.groups = set.groups.clone();
     }
 
     if !in_use.external {
@@ -70,6 +72,7 @@ pub fn all(sets: &ServerSets, in_use: &InUse) -> Vec<SetView> {
         let mut external = view(external_id(&set.id), address.to_string());
         external.external = true;
         external.accounts = accounts(set);
+        external.groups = set.groups.clone();
 
         if id_in_use.as_ref() == Some(&set.id) {
             found = true;
@@ -127,6 +130,7 @@ fn view(id: String, name: String) -> SetView {
         new_address: None,
         problem: None,
         accounts: Vec::new(),
+        groups: Vec::new(),
     }
 }
 

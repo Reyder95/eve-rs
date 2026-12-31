@@ -25,6 +25,27 @@ pub struct ServerSet {
     /// Where an external server was last used, or None for a server beside the launcher.
     pub address: Option<SocketAddr>,
     pub accounts: Vec<Account>,
+    /// Missing from files saved before there were groups.
+    #[serde(default)]
+    pub groups: Vec<Group>,
+}
+
+/// Characters that are started together. They're all on different accounts, since an account can
+/// only be logged in once.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    /// Different from the server set's other groups.
+    pub id: u32,
+    pub name: String,
+    pub members: Vec<Member>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Member {
+    /// The account's name.
+    pub account: String,
+    /// The character's ID.
+    pub character: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,6 +139,35 @@ impl ServerSet {
             .iter_mut()
             .find(|account| account.name == name)
     }
+
+    pub fn has_character(&self, account_name: &str, character_id: i64) -> bool {
+        for account in &self.accounts {
+            if account.name != account_name {
+                continue;
+            }
+
+            for character in &account.characters {
+                if character.id == character_id {
+                    return true;
+                }
+            }
+        }
+
+        false
+    }
+
+    /// Takes the characters that don't exist anymore out of the groups.
+    pub fn remove_missing_members(&mut self) {
+        let mut groups = std::mem::take(&mut self.groups);
+
+        for group in &mut groups {
+            group
+                .members
+                .retain(|member| self.has_character(&member.account, member.character));
+        }
+
+        self.groups = groups;
+    }
 }
 
 pub fn file(config_folder: &Path) -> PathBuf {
@@ -173,6 +223,7 @@ mod tests {
             id: "empty".to_string(),
             address: None,
             accounts: vec![account("Scarlet", Vec::new())],
+            groups: Vec::new(),
         };
 
         let mut sets = ServerSets {
@@ -197,17 +248,40 @@ mod tests {
         assert_eq!(load(&path), Ok(ServerSets::default()));
         assert!(!path.exists());
 
+        let miners = Group {
+            id: 1,
+            name: "Miners".to_string(),
+            members: vec![Member {
+                account: "Scarlet".to_string(),
+                character: 1,
+            }],
+        };
+
         let sets = ServerSets {
             last_local: String::new(),
             sets: vec![ServerSet {
                 id: "7e".to_string(),
                 address: Some(SocketAddr::from(([192, 168, 1, 20], 26002))),
                 accounts: vec![account("Scarlet", vec![bob()])],
+                groups: vec![miners],
             }],
         };
 
         store(&path, &sets).unwrap();
         assert_eq!(load(&path), Ok(sets));
+
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_file_without_groups_still_loads() {
+        let path = env::temp_dir().join("eve-rs-server-sets-old-test.json");
+        let old =
+            "{\"lastLocal\":\"7e\",\"sets\":[{\"id\":\"7e\",\"address\":null,\"accounts\":[]}]}";
+        fs::write(&path, old).unwrap();
+
+        let sets = load(&path).unwrap();
+        assert!(sets.sets[0].groups.is_empty());
 
         fs::remove_file(&path).unwrap();
     }

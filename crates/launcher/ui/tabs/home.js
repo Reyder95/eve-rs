@@ -163,7 +163,7 @@ function pressGameButton() {
   const { state } = shared.client;
 
   if (state === "patched") {
-    playGame("start_game", {});
+    playGame("start_game", {}, null);
   } else if (state === "notPatched" || state === "patchedElsewhere") {
     openPatchDialog();
   } else {
@@ -172,19 +172,22 @@ function pressGameButton() {
 }
 
 // `command` is what starts the game: at the login screen, or as a character. Several can start at
-// the same time
-export async function playGame(command, values) {
+// the same time, and `name` tells their errors apart
+export async function playGame(command, values, name) {
   shared.gamesStarting += 1;
   changed();
 
   try {
     await invoke(command, values);
   } catch (error) {
-    showGameError(error);
+    showGameError(error, name);
   }
 
-  // The client may have changed since the last check, which would be why it didn't start
-  await loadClient();
+  // The client may have changed since the last check, which would be why it didn't start. The
+  // check is slow, so only the last one to finish does it
+  if (shared.gamesStarting === 1) {
+    await loadClient();
+  }
 
   shared.gamesStarting -= 1;
   changed();

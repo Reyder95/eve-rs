@@ -5,6 +5,7 @@
 //! until the player agrees to it.
 
 pub mod commands;
+mod groups;
 mod requests;
 mod server_sets;
 mod view;
@@ -218,8 +219,25 @@ fn refresh(sets: &mut ServerSets, in_use: &InUse) {
             }
             Err(Failed::NotSignedIn) => account.key.clear(),
             // The last known characters stay until the server answers again
-            Err(_) => return,
+            Err(_) => break,
         }
+    }
+
+    set.remove_missing_members();
+}
+
+/// The set the page calls `set_id`.
+fn find_set<'a>(sets: &'a mut ServerSets, set_id: &str) -> Result<&'a mut ServerSet, String> {
+    let last_local = sets.last_local.clone();
+
+    let set = match set_id.strip_prefix(EXTERNAL) {
+        Some(id) => sets.find_mut(id, true),
+        None => sets.find_mut(&last_local, false),
+    };
+
+    match set {
+        Some(set) => Ok(set),
+        None => Err("couldn't find that server set".to_string()),
     }
 }
 
@@ -281,6 +299,7 @@ fn sign_in(
                 id: ready.id,
                 address,
                 accounts: vec![account],
+                groups: Vec::new(),
             });
 
             return Ok(());
@@ -310,23 +329,14 @@ fn sign_out(sets: &mut ServerSets, in_use: &InUse, set_id: &str, name: &str) -> 
         Err(_) => None,
     };
 
-    let last_local = sets.last_local.clone();
-
-    let set = match set_id.strip_prefix(EXTERNAL) {
-        Some(id) => sets.find_mut(id, true),
-        None => sets.find_mut(&last_local, false),
-    };
-
-    let set = match set {
-        Some(set) => set,
-        None => return Err("couldn't find that server set".to_string()),
-    };
+    let set = find_set(sets, set_id)?;
 
     if let (Some(address), Some(account)) = (address, set.account_mut(name)) {
         let _ = requests::sign_out(address, &account.key);
     }
 
     set.accounts.retain(|account| account.name != name);
+    set.remove_missing_members();
     Ok(())
 }
 

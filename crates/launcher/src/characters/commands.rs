@@ -4,8 +4,9 @@ use config::ExternalServer;
 use tauri::async_runtime;
 use tauri::{AppHandle, Manager};
 
+use crate::characters::server_sets::{Member, ServerSet};
 use crate::characters::view::{self, SetView};
-use crate::characters::{self, Characters, EXTERNAL, InUse, Login};
+use crate::characters::{self, Characters, EXTERNAL, InUse, Login, groups};
 use crate::external;
 use crate::game::{self, Clients, CodeLogin};
 use crate::server::Server;
@@ -71,6 +72,69 @@ pub async fn confirm_address(app: AppHandle, set: String, address: String) -> Re
     let work = move || {
         app.state::<Characters>()
             .with(|sets| characters::confirm_address(sets, &InUse::ask()?, &set, &address))
+    };
+
+    match async_runtime::spawn_blocking(work).await {
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+#[tauri::command]
+pub async fn create_group(app: AppHandle, set: String, name: String) -> Result<(), String> {
+    change_groups(app, set, move |set| groups::create(set, &name)).await
+}
+
+#[tauri::command]
+pub async fn rename_group(
+    app: AppHandle,
+    set: String,
+    group: u32,
+    name: String,
+) -> Result<(), String> {
+    change_groups(app, set, move |set| groups::rename(set, group, &name)).await
+}
+
+#[tauri::command]
+pub async fn delete_group(app: AppHandle, set: String, group: u32) -> Result<(), String> {
+    let delete = move |set: &mut ServerSet| {
+        groups::delete(set, group);
+        Ok(())
+    };
+
+    change_groups(app, set, delete).await
+}
+
+#[tauri::command]
+pub async fn add_to_group(
+    app: AppHandle,
+    set: String,
+    group: u32,
+    account: String,
+    character: i64,
+) -> Result<(), String> {
+    let member = Member { account, character };
+    change_groups(app, set, move |set| groups::add(set, group, member)).await
+}
+
+#[tauri::command]
+pub async fn remove_from_group(
+    app: AppHandle,
+    set: String,
+    group: u32,
+    account: String,
+) -> Result<(), String> {
+    change_groups(app, set, move |set| groups::remove(set, group, &account)).await
+}
+
+async fn change_groups(
+    app: AppHandle,
+    set_id: String,
+    change: impl FnOnce(&mut ServerSet) -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let work = move || {
+        app.state::<Characters>()
+            .with(|sets| change(characters::find_set(sets, &set_id)?))
     };
 
     match async_runtime::spawn_blocking(work).await {

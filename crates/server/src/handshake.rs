@@ -34,8 +34,13 @@ pub const NODE_ID: i64 = 65450;
 /// What the client asks for its password to be sent as: 2 means hashed.
 const PASSWORD_VERSION: i64 = 2;
 
-/// The signed function: Python's marshal format for the code `None`, which does nothing.
-const SIGNED_FUNCTION: &[u8] = b"t\x04\x00\x00\x00None";
+/// The signed function: a Python expression that turns off the client's automatic login.
+///
+/// The login screen repeats that login until the client has its account ID, which arrives shortly
+/// after the login finishes. A repeat in between replaces the connection that just logged in, and
+/// the client shows "Connection Lost".
+const SIGNED_FUNCTION: &str =
+    "setattr(sm.GetService('connection'), 'TryAutomaticLogin', lambda: None)";
 
 /// From CCP's code, as the recording has them. The client answers the challenge with its own
 /// number, and nothing checks either.
@@ -355,7 +360,7 @@ pub fn transport_closed(code: &str) -> PyValue {
 /// The server's details, with the signed function for the client to run.
 fn server_handshake(players_online: i64, image_port: u16) -> PyValue {
     let signed_function = PyValue::PyTuple(vec![
-        PyValue::PyBuffer(SIGNED_FUNCTION.to_vec()),
+        PyValue::PyBuffer(marshaled(SIGNED_FUNCTION)),
         PyValue::PyInteger(0),
     ]);
 
@@ -392,6 +397,16 @@ fn server_handshake(players_online: i64, image_port: u16) -> PyValue {
         PyValue::PyDict(Vec::new()),
         details,
     ])
+}
+
+/// Text in Python's marshal format: a type letter, the length, then the text.
+fn marshaled(text: &str) -> Vec<u8> {
+    let length = text.len() as u32;
+
+    let mut bytes = vec![b't'];
+    bytes.extend(length.to_le_bytes());
+    bytes.extend(text.as_bytes());
+    bytes
 }
 
 /// The last handshake message: the client is logged in after this.
@@ -835,11 +850,10 @@ mod tests {
 
         assert_eq!(
             items[1],
-            PyTuple(vec![
-                PyBuffer(b"t\x04\x00\x00\x00None".to_vec()),
-                PyInteger(0)
-            ])
+            PyTuple(vec![PyBuffer(marshaled(SIGNED_FUNCTION)), PyInteger(0)])
         );
+
+        assert_eq!(marshaled("None"), b"t\x04\x00\x00\x00None");
 
         assert_eq!(items[2], PyDict(vec![]));
         assert_eq!(get(&items[3], "cluster_usercount"), Some(&PyInteger(3)));
