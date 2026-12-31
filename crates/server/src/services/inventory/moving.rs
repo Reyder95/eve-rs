@@ -1,49 +1,19 @@
 //! Moving items between the station's hangar and the cargo holds of the ships in it.
 
 use rusqlite::Connection;
-use static_data::{ItemType, StaticData};
+use static_data::StaticData;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
 use crate::client::Server;
-use crate::items::{self, Change, Item};
+use crate::items::{self, Change};
 use crate::packet::Call;
 use crate::services::Answer;
-use crate::services::values::{argument, integer_at, integer_named};
-
-const SHIP_CATEGORY: i64 = 6;
-
-/// The client sends this instead of a flag for "anywhere in there".
-const NO_FLAG: i64 = 0;
-
-/// How far over its capacity a hold can be, since adding up volumes isn't exact.
-const VOLUME_ROUNDING: f64 = 0.000001;
-
-/// Why items can't be moved.
-#[derive(Debug)]
-enum Problem {
-    Refused(String),
-    /// The room that's left, and how much the items take up. Both in cubic metres.
-    NoSpace {
-        available: f64,
-        volume: f64,
-    },
-    Database(rusqlite::Error),
-}
-
-impl From<rusqlite::Error> for Problem {
-    fn from(error: rusqlite::Error) -> Self {
-        Problem::Database(error)
-    }
-}
-
-/// Where items are moved to.
-struct Place {
-    id: i64,
-    flag_id: i64,
-    /// In cubic metres. None for a hangar, which has no limit.
-    capacity: Option<f64>,
-}
+use crate::services::inventory::places::{
+    Problem, changed, check_room, find_item, find_place, is_ship, item_ids, refusal, refused,
+    type_of, unit_volume,
+};
+use crate::services::values::{integer_at, integer_named};
 
 /// Moves one item, or part of a stack: (item, where it is), with `qty` and `flag` by name. The
 /// answer is the ID of what was moved.
@@ -90,18 +60,15 @@ pub fn multi_add(call: &Call, character: &Character, server: &Server) -> Answer 
         None => return Answer::Unhandled,
     };
 
-    let ids = match argument(&call.args, 0) {
-        Some(PyValue::PyList(ids)) => ids,
-        _ => return Answer::Unhandled,
+    let ids = match item_ids(&call.args, 0) {
+        Some(ids) => ids,
+        None => return Answer::Unhandled,
     };
 
     let mut moves = Vec::new();
 
     for id in ids {
-        match id {
-            PyValue::PyInteger(id) => moves.push((*id, None)),
-            _ => return Answer::Unhandled,
-        }
+        moves.push((id, None));
     }
 
     let flag = integer_named(&call.kwargs, "flag");
@@ -115,24 +82,7 @@ pub fn multi_add(call: &Call, character: &Character, server: &Server) -> Answer 
         flag,
     );
 
-    match result {
-        Ok(changes) => Answer::Changed {
-            result: PyValue::PyNone,
-            changes,
-        },
-        Err(problem) => refusal(problem),
-    }
-}
-
-fn refusal(problem: Problem) -> Answer {
-    match problem {
-        Problem::Refused(reason) => Answer::Refused(reason),
-        Problem::NoSpace { available, volume } => Answer::NoSpace { available, volume },
-        Problem::Database(error) => {
-            println!("Couldn't move items: {error}");
-            Answer::Refused("The server couldn't move these items.".to_string())
-        }
-    }
+    changed(result)
 }
 
 /// Moves each item, by its ID and how many of it. None is the whole stack. When one can't be
@@ -161,7 +111,7 @@ fn move_items(
             return Err(refused("This stack doesn't have that many items."));
         }
 
-        let already_there = item.location_id == place.id && item.flag_id == place.flag_id;
+        let already_there = place.holds(&item);
 
         if place.capacity.is_some() && !already_there {
             if item.assembled && is_ship(item_type, game_data) {
@@ -196,161 +146,43 @@ fn move_items(
         }
     }
 
-    if let Some(capacity) = place.capacity {
-        // What's just been moved in is counted too
-        let used = used_volume(&transaction, game_data, character, &place)?;
-
-        if added_volume > 0.0 && used > capacity + VOLUME_ROUNDING {
-            return Err(Problem::NoSpace {
-                available: capacity - (used - added_volume),
-                volume: added_volume,
-            });
-        }
-    }
+    check_room(&transaction, game_data, character, &place, added_volume)?;
 
     transaction.commit()?;
     Ok(changes)
 }
 
-fn find_place(
-    database: &Connection,
-    game_data: &StaticData,
-    character: &Character,
-    place_id: i64,
-    flag: Option<i64>,
-) -> Result<Place, Problem> {
-    let flag = flag.unwrap_or(NO_FLAG);
-
-    if place_id == character.station_id {
-        return match flag {
-            NO_FLAG | items::HANGAR_FLAG => Ok(Place {
-                id: place_id,
-                flag_id: items::HANGAR_FLAG,
-                capacity: None,
-            }),
-            _ => Err(refused("Items can't be put there yet.")),
-        };
-    }
-
-    let ship = find_item(database, character, place_id)?;
-    let ship_type = type_of(&ship, game_data)?;
-
-    if !ship.assembled || !is_ship(ship_type, game_data) {
-        return Err(refused("Items can't be put there yet."));
-    }
-
-    match flag {
-        NO_FLAG | items::CARGO_FLAG => Ok(Place {
-            id: place_id,
-            flag_id: items::CARGO_FLAG,
-            capacity: Some(ship_type.capacity),
-        }),
-        _ => Err(refused("Items can't be put there yet.")),
-    }
-}
-
-/// An item of the character's that they can reach: in their station, or in a ship there.
-fn find_item(database: &Connection, character: &Character, id: i64) -> Result<Item, Problem> {
-    let item = match items::find(database, id)? {
-        Some(item) => item,
-        None => return Err(refused("This item doesn't exist.")),
-    };
-
-    if item.owner_id != character.id {
-        return Err(refused("This item belongs to someone else."));
-    }
-
-    if item.location_id == character.station_id {
-        return Ok(item);
-    }
-
-    let in_station = match items::find(database, item.location_id)? {
-        Some(holder) => holder.location_id == character.station_id,
-        None => false,
-    };
-
-    if in_station {
-        Ok(item)
-    } else {
-        Err(refused("This item is somewhere else."))
-    }
-}
-
-fn used_volume(
-    database: &Connection,
-    game_data: &StaticData,
-    character: &Character,
-    place: &Place,
-) -> Result<f64, Problem> {
-    let mut used = 0.0;
-
-    for item in items::in_location(database, place.id, character.id)? {
-        if item.flag_id == place.flag_id {
-            let item_type = type_of(&item, game_data)?;
-            used += unit_volume(&item, item_type) * item.quantity as f64;
-        }
-    }
-
-    Ok(used)
-}
-
-fn unit_volume(item: &Item, item_type: &ItemType) -> f64 {
-    if item.assembled {
-        item_type.volume
-    } else {
-        item_type.packaged_volume
-    }
-}
-
-fn type_of<'a>(item: &Item, game_data: &'a StaticData) -> Result<&'a ItemType, Problem> {
-    match game_data.types.get(&item.type_id) {
-        Some(item_type) => Ok(item_type),
-        None => Err(refused("This item's type doesn't exist.")),
-    }
-}
-
-fn is_ship(item_type: &ItemType, game_data: &StaticData) -> bool {
-    match game_data.groups.get(&item_type.group_id) {
-        Some(group) => group.category_id == SHIP_CATEGORY,
-        None => false,
-    }
-}
-
-fn refused(reason: &str) -> Problem {
-    Problem::Refused(reason.to_string())
-}
-
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
-    use crate::items::{CARGO_FLAG, HANGAR_FLAG};
+    use crate::items::{CARGO_FLAG, HANGAR_FLAG, Item};
     use crate::services::Caller;
     use crate::services::tests::{ACCOUNT_ID, bob_in_game, call_to, create_character};
     use crate::services::values::text;
 
-    const STATION_ID: i64 = 2000;
+    pub const STATION_ID: i64 = 2000;
 
     /// It has room for 1.5 m³, and a rope takes up 0.5.
-    const SHIP_ID: i64 = 1_000_000_000_001;
+    pub const SHIP_ID: i64 = 1_000_000_000_001;
     const ROPE: i64 = 101;
 
     /// Bob with some rope in the hangar.
-    fn bob_with_rope(quantity: i64) -> (Server, Caller, Item) {
+    pub fn bob_with_rope(quantity: i64) -> (Server, Caller, Item) {
         let (server, caller) = bob_in_game();
         let rope = give_rope(&server, bob(&caller).id, STATION_ID, HANGAR_FLAG, quantity);
 
         (server, caller, rope)
     }
 
-    fn bob(caller: &Caller) -> &Character {
+    pub fn bob(caller: &Caller) -> &Character {
         caller.character.as_ref().unwrap()
     }
 
-    fn give_rope(server: &Server, owner: i64, place: i64, flag: i64, quantity: i64) -> Item {
+    pub fn give_rope(server: &Server, owner: i64, place: i64, flag: i64, quantity: i64) -> Item {
         items::create_stack(&server.lock_database(), ROPE, owner, place, flag, quantity).unwrap()
     }
 
-    fn number(number: i64) -> PyValue {
+    pub fn number(number: i64) -> PyValue {
         PyValue::PyInteger(number)
     }
 
@@ -378,22 +210,22 @@ mod tests {
         }
     }
 
-    fn ask(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    pub fn ask(call: &Call, caller: &Caller, server: &Server) -> Answer {
         crate::services::call(call, caller, server)
     }
 
-    fn changes(answer: Answer) -> Vec<Change> {
+    pub fn changes(answer: Answer) -> Vec<Change> {
         match answer {
             Answer::Changed { changes, .. } => changes,
             other => panic!("expected changes, got {other:?}"),
         }
     }
 
-    fn saved(server: &Server, id: i64) -> Item {
+    pub fn saved(server: &Server, id: i64) -> Item {
         items::find(&server.lock_database(), id).unwrap().unwrap()
     }
 
-    fn refused_with(reason: &str) -> Answer {
+    pub fn refused_with(reason: &str) -> Answer {
         Answer::Refused(reason.to_string())
     }
 

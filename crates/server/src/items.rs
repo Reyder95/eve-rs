@@ -14,6 +14,9 @@ pub const PILOT_FLAG: i64 = 57;
 /// The most in one stack, which is the largest quantity the client can read.
 pub const LARGEST_STACK: i64 = i32::MAX as i64;
 
+/// The client removes an item that's moved here.
+const TRASH_LOCATION: i64 = 6;
+
 const COLUMNS: &str = "id, type_id, owner_id, location_id, flag_id, quantity, assembled";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +117,33 @@ pub fn change_quantity(
             ..item.clone()
         },
     })
+}
+
+/// Deletes the item. In the change it's in the trash, which is how the client learns that it's
+/// gone.
+pub fn remove(database: &Connection, item: &Item) -> rusqlite::Result<Change> {
+    database.execute("DELETE FROM items WHERE id = ?1", [item.id])?;
+
+    Ok(Change {
+        before: Some(item.clone()),
+        after: Item {
+            location_id: TRASH_LOCATION,
+            ..item.clone()
+        },
+    })
+}
+
+/// Adds to the changes made so far. An item that's already in there keeps only what it was at
+/// first and what it is now.
+pub fn record(changes: &mut Vec<Change>, change: Change) {
+    for earlier in changes.iter_mut() {
+        if earlier.after.id == change.after.id {
+            earlier.after = change.after;
+            return;
+        }
+    }
+
+    changes.push(change);
 }
 
 pub fn find(database: &Connection, id: i64) -> rusqlite::Result<Option<Item>> {

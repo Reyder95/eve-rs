@@ -1,7 +1,10 @@
 //! Inventory: what items are and where they are.
 
 mod moving;
+mod places;
 pub mod rows;
+mod stacking;
+mod trash;
 
 use wire::PyValue;
 
@@ -38,6 +41,10 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetAvailableTurretSlots" => turret_slots(call, character, server),
         "Add" => moving::add(call, character, server),
         "MultiAdd" => moving::multi_add(call, character, server),
+        "MultiMerge" => stacking::multi_merge(call, character, server),
+        "StackAll" => stacking::stack_all(call, character, server),
+        "SplitStack" => stacking::split_stack(call, character, server),
+        "TrashItems" => trash::trash_items(call, character, server),
         _ => Answer::Unhandled,
     }
 }
