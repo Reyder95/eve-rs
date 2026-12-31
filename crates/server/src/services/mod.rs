@@ -54,6 +54,8 @@ pub enum Answer {
         available: f64,
         volume: f64,
     },
+    /// The client reported an error of its own. This is the report, for the log.
+    ClientError(String),
     /// The server doesn't have this service or method yet.
     Unhandled,
 }

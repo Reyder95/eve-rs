@@ -202,6 +202,10 @@ impl Client {
 
                 Err(services::no_space_error(available, volume))
             }
+            Answer::ClientError(report) => {
+                println!("Connection {number} reported a client error:{report}");
+                Ok(PyValue::PyNone)
+            }
             Answer::Unhandled => {
                 println!(
                     "Connection {number} UNHANDLED {}.{}{}, answered None",
