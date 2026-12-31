@@ -8,12 +8,13 @@ use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::items::{self, Change};
 use crate::packet::Call;
-use crate::services::Answer;
+use crate::services::fitting::slots::Slot;
 use crate::services::inventory::places::{
     Problem, changed, check_room, find_item, find_place, is_ship, item_ids, refusal, refused,
     type_of, unit_volume,
 };
 use crate::services::values::{integer_at, integer_named};
+use crate::services::{Answer, fitting};
 
 /// Moves one item, or part of a stack: (item, where it is), with `qty` and `flag` by name. The
 /// answer is the ID of what was moved.
@@ -98,6 +99,20 @@ fn move_items(
     // Nothing is saved until the commit
     let transaction = database.transaction()?;
 
+    let mut ids = Vec::new();
+
+    for (item_id, _) in moves {
+        ids.push(*item_id);
+    }
+
+    if fitting::is_fitting(&transaction, game_data, character, &ids, place_id, flag)? {
+        let flag = flag.unwrap_or_default();
+        let changes = fitting::fit(&transaction, game_data, character, &ids, place_id, flag)?;
+
+        transaction.commit()?;
+        return Ok(changes);
+    }
+
     let place = find_place(&transaction, game_data, character, place_id, flag)?;
     let mut added_volume = 0.0;
     let mut changes = Vec::new();
@@ -109,6 +124,12 @@ fn move_items(
 
         if quantity < 1 || quantity > item.quantity {
             return Err(refused("This stack doesn't have that many items."));
+        }
+
+        if Slot::of_flag(item.flag_id) == Some(Slot::Rig) {
+            return Err(refused(
+                "Rigs can't be removed. They can only be destroyed.",
+            ));
         }
 
         let already_there = place.holds(&item);

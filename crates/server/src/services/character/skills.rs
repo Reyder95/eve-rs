@@ -45,6 +45,9 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
             Answer::Result(PyValue::PyTuple(vec![queue, PyValue::PyInteger(0)]))
         }
         "GetSkillHistory" => Answer::Result(empty_table(HISTORY_COLUMNS)),
+        // Skills trained recently, with the points each gained. The Ship Tree marks the ships they
+        // unlocked
+        "GetSkillChangesForISIS" => Answer::Result(PyValue::PyList(vec![])),
         // Skills that finished training while the player was away
         "CheckAndSendNotifications" => Answer::Result(PyValue::PyList(vec![])),
         _ => Answer::Unhandled,
@@ -241,5 +244,7 @@ mod tests {
             answer_in_game("skillMgr2", "GetSkillQueueAndFreePoints"),
             "([], 0)"
         );
+
+        assert_eq!(answer_in_game("skillMgr2", "GetSkillChangesForISIS"), "[]");
     }
 }

@@ -12,6 +12,7 @@ mod contracts;
 mod corporation;
 mod corporation_details;
 mod dogma;
+mod fitting;
 mod insurance;
 pub mod inventory;
 mod machonet;
@@ -109,6 +110,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "repackagingSvc" => inventory::call(call, caller, server),
         "insuranceSvc" => insurance::call(call),
         "dogmaIM" => dogma::call(call, caller, server),
+        "charFittingMgr" => fitting::call(call),
+        "corpFittingMgr" => fitting::call(call),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
         "subscriptionMgr" => subscription::call(call, caller),

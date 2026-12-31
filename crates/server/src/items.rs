@@ -82,14 +82,14 @@ pub fn create_stack(
     })
 }
 
-/// Moves a whole item. It keeps its ID.
+/// Moves a whole item. It keeps its ID. A module goes offline.
 pub fn change_location(
     database: &Connection,
     item: &Item,
     location_id: i64,
     flag_id: i64,
 ) -> rusqlite::Result<Change> {
-    let update = "UPDATE items SET location_id = ?1, flag_id = ?2 WHERE id = ?3";
+    let update = "UPDATE items SET location_id = ?1, flag_id = ?2, online = 0 WHERE id = ?3";
     database.execute(update, (location_id, flag_id, item.id))?;
 
     Ok(Change {
@@ -130,6 +130,26 @@ pub fn assemble(database: &Connection, item: &Item) -> rusqlite::Result<Change> 
             ..item.clone()
         },
     })
+}
+
+/// Puts a module online or offline.
+pub fn set_online(database: &Connection, id: i64, online: bool) -> rusqlite::Result<()> {
+    database.execute("UPDATE items SET online = ?1 WHERE id = ?2", (online, id))?;
+    Ok(())
+}
+
+/// The IDs of the modules that are online in one place.
+pub fn online_in(database: &Connection, location_id: i64) -> rusqlite::Result<Vec<i64>> {
+    let query = "SELECT id FROM items WHERE location_id = ?1 AND online = 1 ORDER BY id";
+    let mut query = database.prepare(query)?;
+    let mut rows = query.query([location_id])?;
+    let mut ids = Vec::new();
+
+    while let Some(row) = rows.next()? {
+        ids.push(row.get(0)?);
+    }
+
+    Ok(ids)
 }
 
 /// Saves the name a player gave an item.

@@ -10,7 +10,7 @@ use crate::items::{self, Change, HANGAR_FLAG, Item};
 use crate::packet::Call;
 use crate::services::inventory::places::{Problem, find_item, is_ship, refusal, refused, type_of};
 use crate::services::values::integer_at;
-use crate::services::{Answer, dogma};
+use crate::services::{Answer, dogma, fitting};
 
 /// Boards a ship: (the ship, the one the character is in now). The client gets the state of the
 /// new ship back.
@@ -38,7 +38,13 @@ pub fn board_ship(call: &Call, character: &Character, server: &Server) -> Answer
         ..character.clone()
     };
 
-    let result = dogma::state(&character, &Some(ship), &levels, &server.game_data);
+    let modules = match fitting::modules(&database, &ship) {
+        Ok(modules) => modules,
+        Err(error) => return refusal(Problem::Database(error)),
+    };
+
+    let ship = Some(ship);
+    let result = dogma::state(&character, &ship, &modules, &levels, &server.game_data);
 
     Answer::Boarded {
         character,

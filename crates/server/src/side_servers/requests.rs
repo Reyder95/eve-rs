@@ -63,6 +63,11 @@ impl Request {
                 let name = "eve_public.plex.vault.transaction.api.GetStatisticsResponse";
                 Some(self.envelope(name, b""))
             }
+            // The logos the character can put on their ships. An empty answer means none
+            "eve_public.entitlement.character.GetAllRequest" => {
+                let name = "eve_public.entitlement.character.GetAllResponse";
+                Some(self.envelope(name, b""))
+            }
             // One of the map's filters. An empty answer means no solar systems
             "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest" =>
             {
@@ -178,6 +183,7 @@ pub mod tests {
         let names = [
             "eve_public.plex.vault.transaction.api.GetAllLoggedForUser",
             "eve_public.plex.vault.transaction.api.GetStatistics",
+            "eve_public.entitlement.character.GetAll",
             "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooks",
         ];
 

@@ -14,15 +14,17 @@ use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::items::{self, Item};
 use crate::packet::Call;
+use crate::services::fitting::slots::has_effect;
 use crate::services::inventory::rows::{item_descriptor, item_row};
 use crate::services::values::{integer_at, integer_named, named, set};
-use crate::services::{Answer, Caller, dogma};
+use crate::services::{Answer, Caller, dogma, fitting};
 
 /// The client's number for the hangar of the station the character is in.
 const HANGAR: i64 = 10004;
 
-/// The attribute for how many turrets fit on a ship.
+/// The attribute for how many turrets fit on a ship, and the effect every turret has.
 const TURRET_SLOTS: i64 = 102;
+const TURRET: i64 = 42;
 
 /// Answers for `invbroker` and `repackagingSvc`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
@@ -48,6 +50,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "MultiMerge" => stacking::multi_merge(call, character, server),
         "StackAll" => stacking::stack_all(call, character, server),
         "SplitStack" => stacking::split_stack(call, character, server),
+        "StripFitting" => fitting::strip_fitting(call, character, server),
+        "DestroyFitting" => fitting::destroy_rig(call, character, server),
         "SetLabel" => naming::set_label(call, character, server),
         "TrashItems" => trash::trash_items(call, character, server),
         "RepackageItems" => repackaging::repackage_items(call, character, server),
@@ -176,14 +180,16 @@ fn place_itself(call: &Call, character: &Character, server: &Server) -> Answer {
     }
 }
 
-/// How many more turrets fit on the ship. Nothing can be fitted yet, so it's all of them.
+/// How many more turrets fit on the ship.
 fn turret_slots(call: &Call, character: &Character, server: &Server) -> Answer {
     let ship_id = match call.inventory {
         Some(ship_id) => ship_id,
         None => return Answer::Unhandled,
     };
 
-    let ship = match items::find(&server.lock_database(), ship_id) {
+    let database = server.lock_database();
+
+    let ship = match items::find(&database, ship_id) {
         Ok(Some(ship)) => ship,
         Ok(None) => return Answer::Unhandled,
         Err(error) => return couldnt_load(ship_id, error),
@@ -193,10 +199,21 @@ fn turret_slots(call: &Call, character: &Character, server: &Server) -> Answer {
         return Answer::Refused("This item belongs to someone else.".to_string());
     }
 
-    let attributes = dogma::type_attributes(ship.type_id, &server.game_data);
-    let slots = dogma::value(&attributes, TURRET_SLOTS);
+    let modules = match fitting::modules(&database, &ship) {
+        Ok(modules) => modules,
+        Err(error) => return couldnt_load(ship_id, error),
+    };
 
-    Answer::Result(PyValue::PyInteger(slots as i64))
+    let attributes = dogma::type_attributes(ship.type_id, &server.game_data);
+    let mut slots = dogma::value(&attributes, TURRET_SLOTS) as i64;
+
+    for module in &modules {
+        if has_effect(module.item.type_id, TURRET, &server.game_data) {
+            slots -= 1;
+        }
+    }
+
+    Answer::Result(PyValue::PyInteger(slots))
 }
 
 fn couldnt_load(id: i64, error: rusqlite::Error) -> Answer {

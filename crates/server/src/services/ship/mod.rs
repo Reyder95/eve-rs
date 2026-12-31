@@ -32,6 +32,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetEnabledCosmetics" => Answer::Result(PyValue::PyDict(vec![])),
         // The SKINs the character owns, which is how the client spells it
         "GetLicencedSkins" => Answer::Result(PyValue::PyList(vec![])),
+        "GetLicencedSkinsForShipType" => Answer::Result(PyValue::PyList(vec![])),
         // Fighters in the bay, fighters in the launch tubes, and their abilities
         "GetFightersForShip" => Answer::Result(PyValue::PyTuple(vec![
             PyValue::PyList(vec![]),
@@ -72,7 +73,9 @@ mod tests {
 
     #[test]
     fn the_character_owns_no_skins() {
-        assert_eq!(answer_in_game("shipCosmeticsMgr", "GetLicencedSkins"), "[]");
+        for method in ["GetLicencedSkins", "GetLicencedSkinsForShipType"] {
+            assert_eq!(answer_in_game("shipCosmeticsMgr", method), "[]");
+        }
     }
 
     #[test]

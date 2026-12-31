@@ -93,6 +93,8 @@ pub const MIGRATIONS: &[&str] = &[
     );",
     // 10. Wallets, in hundredths of an ISK. Characters from before this get 100,000 ISK.
     "ALTER TABLE characters ADD COLUMN isk_cents INTEGER NOT NULL DEFAULT 10000000;",
+    // 11. Whether a module fitted to a ship is online (1).
+    "ALTER TABLE items ADD COLUMN online INTEGER NOT NULL DEFAULT 0 CHECK (online IN (0, 1));",
 ];
 
 #[derive(Debug)]
