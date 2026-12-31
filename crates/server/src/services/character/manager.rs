@@ -2,9 +2,10 @@
 
 use wire::{DbType, PyValue};
 
+use crate::clock;
 use crate::packet::Call;
-use crate::services::Answer;
 use crate::services::values::{empty_table, key_val, text};
+use crate::services::{Answer, Caller};
 
 /// Python bytecode the client runs before it sends CCP statistics about the player's settings.
 /// This is the recording's, a function that only returns an empty dict.
@@ -24,9 +25,10 @@ const BLOCKED_COLUMNS: &[(&str, DbType)] = &[("senderID", DbType::I4)];
 const ONLINE_COLUMNS: &[(&str, DbType)] = &[("contactID", DbType::I4), ("online", DbType::Bool)];
 
 /// Answers for `charMgr` and `onlineStatus`.
-pub fn call(call: &Call) -> Answer {
+pub fn call(call: &Call, caller: &Caller) -> Answer {
     match call.method.as_str() {
         "GetCharacterSettings" => Answer::Result(settings()),
+        "GetPrivateInfoOnCorpChange" => joined_corporation(caller),
         "GetSettingsInfo" => {
             let code = PyValue::PyBuffer(SETTINGS_STATISTICS.to_vec());
             Answer::Result(PyValue::PyTuple(vec![code, PyValue::PyInteger(0)]))
@@ -45,6 +47,25 @@ pub fn call(call: &Call) -> Answer {
     }
 }
 
+/// The character's corporation, and when they joined it. Nobody can change corporations yet, so
+/// that's when the character was made.
+fn joined_corporation(caller: &Caller) -> Answer {
+    let character = match &caller.character {
+        Some(character) => character,
+        None => return Answer::Unhandled,
+    };
+
+    let joined = clock::from_unix_seconds(character.created_at);
+
+    Answer::Result(key_val(vec![
+        (
+            "corporationID",
+            PyValue::PyInteger(character.corporation_id),
+        ),
+        ("corporationDateTime", PyValue::PyInteger(joined)),
+    ]))
+}
+
 /// The settings the client keeps on the server, such as the mail window's. None are saved yet.
 fn settings() -> PyValue {
     // The recording has this too, beside the settings
@@ -59,6 +80,14 @@ fn settings() -> PyValue {
 #[cfg(test)]
 mod tests {
     use crate::services::tests::answer_in_game;
+
+    #[test]
+    fn the_character_joined_their_first_corporation() {
+        let answer = answer_in_game("charMgr", "GetPrivateInfoOnCorpChange");
+        let start = "util.KeyVal({b\"corporationID\": 5, b\"corporationDateTime\": 1";
+
+        assert!(answer.starts_with(start), "{answer}");
+    }
 
     #[test]
     fn there_are_no_settings() {

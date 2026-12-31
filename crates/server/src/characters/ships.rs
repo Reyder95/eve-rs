@@ -3,6 +3,7 @@
 use rusqlite::Connection;
 use static_data::StaticData;
 
+use crate::characters::saved;
 use crate::items;
 
 /// Puts a new ship in the station's hangar, with the character in it.
@@ -24,6 +25,32 @@ pub fn give(
     database.execute(update, (ship_id, character_id))?;
 
     Ok(())
+}
+
+/// The name of an item that's a character's ship. None if there's no such item, or nobody by
+/// its owner's ID.
+pub fn find_name(
+    database: &Connection,
+    game_data: &StaticData,
+    ship_id: i64,
+) -> rusqlite::Result<Option<String>> {
+    let ship = match items::find(database, ship_id)? {
+        Some(ship) => ship,
+        None => return Ok(None),
+    };
+
+    match saved::find(database, ship.owner_id)? {
+        Some(owner) => Ok(Some(name(&owner.name, ship.type_id, game_data))),
+        None => Ok(None),
+    }
+}
+
+/// What a ship is called until its owner renames it, like "Bob's Reaper".
+pub fn name(owner: &str, ship_type_id: i64, game_data: &StaticData) -> String {
+    match game_data.types.get(&ship_type_id) {
+        Some(ship_type) => format!("{owner}'s {}", ship_type.name),
+        None => format!("{owner}'s ship"),
+    }
 }
 
 /// Gives a ship to every character that was made before there were ships, and returns how many
@@ -65,7 +92,6 @@ fn without_ship(database: &Connection) -> rusqlite::Result<Vec<(i64, i64, i64)>>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::characters::saved;
     use crate::services::tests::{ACCOUNT_ID, create_character, database, game_data};
 
     #[test]

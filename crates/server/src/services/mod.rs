@@ -23,6 +23,7 @@ mod subscription;
 mod tutorial;
 mod user;
 pub mod values;
+mod wallet;
 
 use wire::PyValue;
 
@@ -78,8 +79,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "dynamicBountyMgr" => map::call(call, caller, server),
         "userSvc" => user::call(call),
         "populationCap" => population::call(call, caller, server),
-        "charMgr" => character::manager::call(call),
-        "onlineStatus" => character::manager::call(call),
+        "charMgr" => character::manager::call(call, caller),
+        "onlineStatus" => character::manager::call(call, caller),
         "skillMgr2" => character::skills::call(call, caller),
         "standingMgr" => character::standings::call(call),
         "monolithTaskTrackerMgr" => character::achievements::call(call),
@@ -99,6 +100,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "contractProxy" => contracts::call(call),
         "notificationMgr" => notifications::call(call),
         "calendarProxy" => calendar::call(call),
+        "account" => wallet::call(call),
+        "LPSvc" => wallet::call(call),
         _ => Answer::Unhandled,
     }
 }

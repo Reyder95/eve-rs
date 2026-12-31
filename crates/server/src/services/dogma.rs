@@ -34,7 +34,7 @@ const HEAT_GENERATION: i64 = 1224;
 const HEAT: [(i64, i64, i64); 3] = [(1175, 1178, 1179), (1176, 1199, 1196), (1177, 1200, 1198)];
 
 /// What a new character has: charisma, intelligence, memory, perception and willpower.
-const NEW_CHARACTER: [(i64, f64); 5] = [
+pub const NEW_CHARACTER: [(i64, f64); 5] = [
     (164, 19.0),
     (165, 20.0),
     (166, 20.0),

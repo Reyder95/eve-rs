@@ -2,16 +2,17 @@
 
 use wire::PyValue;
 
-use crate::characters::saved;
+use crate::characters::{saved, ships};
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::Answer;
 use crate::services::character_details::{owner_columns, owner_row};
-use crate::services::values::set;
+use crate::services::values::{set, text};
 
 pub fn call(call: &Call, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetMultiOwnersEx" => owners(call, server),
+        "GetMultiLocationsEx" => locations(call, server),
         // Planets the client won't offer for planetary production. None until static data
         "GetBlackListedPlanets" => Answer::Result(set(vec![])),
         "GetOldStationData" => Answer::Result(PyValue::PyList(vec![])),
@@ -55,6 +56,61 @@ fn owners(call: &Call, server: &Server) -> Answer {
         owner_columns(),
         PyValue::PyTuple(rows),
     ]))
+}
+
+/// Names for a list of places, laid out like the owners. A ship is a place, since things can be
+/// in it. The client has the names of stations and solar systems itself.
+fn locations(call: &Call, server: &Server) -> Answer {
+    let ids = match first_list(&call.args) {
+        Some(ids) => ids,
+        None => return Answer::Unhandled,
+    };
+
+    let database = server.lock_database();
+    let mut rows = Vec::new();
+
+    for id in ids {
+        let id = match id {
+            PyValue::PyInteger(id) => *id,
+            _ => continue,
+        };
+
+        match ships::find_name(&database, &server.game_data, id) {
+            Ok(Some(name)) => rows.push(location_row(id, &name)),
+            Ok(None) => println!("The client asked for the name of place {id}, which is unknown"),
+            Err(error) => println!("Couldn't load the name of ship {id}: {error}"),
+        }
+    }
+
+    if rows.is_empty() {
+        return Answer::Unhandled;
+    }
+
+    let columns = PyValue::PyTuple(vec![
+        text("locationID"),
+        text("locationName"),
+        text("solarSystemID"),
+        text("x"),
+        text("y"),
+        text("z"),
+        text("locationNameID"),
+    ]);
+
+    Answer::Result(PyValue::PyTuple(vec![columns, PyValue::PyTuple(rows)]))
+}
+
+/// Ships don't say which solar system they're in, or where.
+fn location_row(id: i64, name: &str) -> PyValue {
+    PyValue::PyTuple(vec![
+        PyValue::PyInteger(id),
+        text(name),
+        PyValue::PyNone,
+        PyValue::PyFloat(0.0),
+        PyValue::PyFloat(0.0),
+        PyValue::PyFloat(0.0),
+        // For names that are translated
+        PyValue::PyNone,
+    ])
 }
 
 fn first_list(args: &PyValue) -> Option<&[PyValue]> {
@@ -115,6 +171,31 @@ mod tests {
     fn only_unknown_ids_are_unhandled() {
         assert_eq!(owners_of(&server(), vec![5]), Answer::Unhandled);
         assert_eq!(config_call("GetMultiOwnersEx"), Answer::Unhandled);
+    }
+
+    #[test]
+    fn ships_have_names() {
+        let server = server();
+        create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+
+        let ids = vec![
+            PyValue::PyInteger(1_000_000_000_001),
+            PyValue::PyInteger(1_000_000_000_002),
+        ];
+
+        let call = Call {
+            args: PyValue::PyTuple(vec![PyValue::PyList(ids)]),
+            ..call_to("config", "GetMultiLocationsEx")
+        };
+
+        let expected = "((b\"locationID\", b\"locationName\", b\"solarSystemID\", b\"x\", \
+            b\"y\", b\"z\", b\"locationNameID\"), \
+            ((1000000000001, b\"Bob\\'s Dinghy\", None, 0.0, 0.0, 0.0, None),))";
+
+        match super::call(&call, &server) {
+            Answer::Result(answer) => assert_eq!(answer.to_string(), expected),
+            other => panic!("expected the names, got {other:?}"),
+        }
     }
 
     #[test]

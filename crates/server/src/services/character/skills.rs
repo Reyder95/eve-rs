@@ -3,6 +3,7 @@
 use wire::{DbType, PyValue};
 
 use crate::packet::Call;
+use crate::services::dogma::NEW_CHARACTER;
 use crate::services::values::{empty_table, text};
 use crate::services::{Answer, Caller};
 
@@ -20,6 +21,9 @@ pub fn call(call: &Call, caller: &Caller) -> Answer {
         "GetSkills" => Answer::Result(PyValue::PyDict(vec![])),
         "GetAllSkills" => Answer::Result(PyValue::PyDict(vec![])),
         "GetBoosters" => Answer::Result(PyValue::PyDict(vec![])),
+        "GetImplants" => Answer::Result(PyValue::PyDict(vec![])),
+        "GetAttributes" => Answer::Result(attributes()),
+        "GetFreeSkillPoints" => Answer::Result(PyValue::PyInteger(0)),
         // The queue, then the skill points that aren't in a skill
         "GetSkillQueueAndFreePoints" => {
             let queue = PyValue::PyList(vec![]);
@@ -30,6 +34,18 @@ pub fn call(call: &Call, caller: &Caller) -> Answer {
         "CheckAndSendNotifications" => Answer::Result(PyValue::PyList(vec![])),
         _ => Answer::Unhandled,
     }
+}
+
+/// Intelligence, memory and so on, which decide how fast skills train. They're whole numbers
+/// here, but not in the character's stats.
+fn attributes() -> PyValue {
+    let mut attributes = Vec::new();
+
+    for (id, value) in NEW_CHARACTER {
+        attributes.push((PyValue::PyInteger(id), PyValue::PyInteger(value as i64)));
+    }
+
+    PyValue::PyDict(attributes)
 }
 
 /// Tells the client what to bind for the character's skills. It's called a moniker: the service,
@@ -74,8 +90,20 @@ mod tests {
         assert_eq!(super::call(&call, &caller()), Answer::Unhandled);
     }
 
+    // Shaped like the recording's #294 and #296, taken with another character
+    #[test]
+    fn a_new_character_has_attributes_and_no_implants() {
+        assert_eq!(answer_in_game("skillMgr2", "GetImplants"), "{}");
+
+        assert_eq!(
+            answer_in_game("skillMgr2", "GetAttributes"),
+            "{164: 19, 165: 20, 166: 20, 167: 20, 168: 20}"
+        );
+    }
+
     #[test]
     fn nothing_is_trained_or_training() {
+        assert_eq!(answer_in_game("skillMgr2", "GetFreeSkillPoints"), "0");
         assert_eq!(answer_in_game("skillMgr2", "GetSkills"), "{}");
 
         assert_eq!(

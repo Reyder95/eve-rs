@@ -4,6 +4,7 @@ use static_data::StaticData;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
+use crate::characters::ships;
 use crate::clock;
 use crate::services::values::{key_val, text};
 
@@ -19,7 +20,7 @@ pub struct Location {
 pub fn selection_details(character: &Character, game_data: &StaticData) -> PyValue {
     let location = find_location(character.station_id, game_data);
     let type_id = character_type(character.bloodline_id);
-    let ship_name = ship_name(character.ship_type_id, game_data);
+    let ship_name = ship_name(character, game_data);
     let created = clock::from_unix_seconds(character.created_at);
 
     key_val(vec![
@@ -140,14 +141,9 @@ pub fn find_location(station_id: i64, game_data: &StaticData) -> Location {
     location
 }
 
-fn ship_name(ship_type_id: Option<i64>, game_data: &StaticData) -> String {
-    let ship_type_id = match ship_type_id {
-        Some(id) => id,
-        None => return String::new(),
-    };
-
-    match game_data.types.get(&ship_type_id) {
-        Some(ship) => ship.name.clone(),
+fn ship_name(character: &Character, game_data: &StaticData) -> String {
+    match character.ship_type_id {
+        Some(ship_type_id) => ships::name(&character.name, ship_type_id, game_data),
         None => String::new(),
     }
 }
@@ -189,7 +185,7 @@ mod tests {
             b\"allianceID\": None, b\"factionID\": None, b\"stationID\": 2000, \
             b\"solarSystemID\": 200, b\"constellationID\": 20, b\"regionID\": 1, \
             b\"balance\": 0.0, b\"plexBalance\": 0, b\"balanceChange\": 0.0, \
-            b\"skillPoints\": 0, b\"shipTypeID\": 100, b\"shipName\": b\"Dinghy\", \
+            b\"skillPoints\": 0, b\"shipTypeID\": 100, b\"shipName\": b\"Bob\\'s Dinghy\", \
             b\"securityRating\": 0.0, b\"securityStatus\": 0.0, b\"title\": b\"\", \
             b\"unreadMailCount\": 0, b\"paperdollState\": 0, b\"lockTypeID\": None, \
             b\"logoffDate\": 116444736000000000, b\"skillTypeID\": None, b\"toLevel\": None, \
