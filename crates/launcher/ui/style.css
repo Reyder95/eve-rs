@@ -732,6 +732,43 @@ h3 {
   height: 18px;
 }
 
+/* Dragging characters between groups */
+
+.character[draggable] {
+  position: relative;
+  cursor: grab;
+}
+
+.character.dragged {
+  opacity: 0.4;
+}
+
+.set-card.drop-target {
+  border-color: var(--gold);
+}
+
+.set-card.drop-refused {
+  border-color: var(--bad);
+}
+
+/* The line where the character would go */
+.drop-before::before,
+.drop-after::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: 0;
+  left: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--gold);
+}
+
+.drop-after::before {
+  top: auto;
+  bottom: -8px;
+}
+
 /* Adding characters to a group */
 
 #add-list {

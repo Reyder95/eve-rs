@@ -3,6 +3,7 @@
 import { openAddCharacter } from "../../dialogs/add-character.js";
 import { openGroup } from "../../dialogs/group.js";
 import { collapseButton } from "./collapse.js";
+import { acceptDrops, isDragging, makeDraggable } from "./drag.js";
 import { button, element } from "./elements.js";
 import { accountReason, isStarting, pressedKeys, setReason, startCharacter } from "./play.js";
 import { change, hideError, onSets, shownSet } from "./sets.js";
@@ -19,7 +20,7 @@ function showGroups(set) {
   const reason = setReason(set);
   const data = JSON.stringify([set, reason, pressedKeys()]);
 
-  if (data === built) {
+  if (data === built || isDragging()) {
     return;
   }
 
@@ -84,6 +85,7 @@ function groupCard(set, group, reason) {
     card.append(row);
   }
 
+  acceptDrops(card, set, group);
   return card;
 }
 
@@ -105,6 +107,7 @@ function memberRow(set, group, account, character) {
 
   row.append(about);
   row.append(remove);
+  makeDraggable(row, group, account);
   return row;
 }
 

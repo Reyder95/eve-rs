@@ -70,6 +70,7 @@ fn main() {
             commands::delete_group,
             commands::add_to_group,
             commands::remove_from_group,
+            commands::move_member,
             commands::play_character,
             commands::switch_server
         ])

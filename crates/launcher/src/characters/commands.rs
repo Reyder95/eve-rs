@@ -4,6 +4,7 @@ use config::ExternalServer;
 use tauri::async_runtime;
 use tauri::{AppHandle, Manager};
 
+use crate::characters::groups::Move;
 use crate::characters::server_sets::{Member, ServerSet};
 use crate::characters::view::{self, SetView};
 use crate::characters::{self, Characters, EXTERNAL, InUse, Login, groups};
@@ -125,6 +126,12 @@ pub async fn remove_from_group(
     account: String,
 ) -> Result<(), String> {
     change_groups(app, set, move |set| groups::remove(set, group, &account)).await
+}
+
+/// Drops a dragged character, in its own group or another one.
+#[tauri::command]
+pub async fn move_member(app: AppHandle, set: String, change: Move) -> Result<(), String> {
+    change_groups(app, set, move |set| groups::move_member(set, &change)).await
 }
 
 async fn change_groups(

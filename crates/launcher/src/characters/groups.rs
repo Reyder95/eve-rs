@@ -1,5 +1,7 @@
 //! Changing a server set's groups. None of this needs the server.
 
+use serde::Deserialize;
+
 use crate::characters::server_sets::{Group, Member, ServerSet};
 
 pub fn create(set: &mut ServerSet, name: &str) -> Result<(), String> {
@@ -52,6 +54,67 @@ pub fn remove(set: &mut ServerSet, id: u32, account: &str) -> Result<(), String>
     let group = find(set, id)?;
     group.members.retain(|member| member.account != account);
     Ok(())
+}
+
+/// Where a dragged character is dropped.
+#[derive(Deserialize)]
+pub struct Move {
+    pub account: String,
+    pub from: u32,
+    /// The same group as `from` when the character only changes places in it.
+    pub to: u32,
+    /// The account whose character it's dropped in front of. None is the end of the group.
+    pub before: Option<String>,
+    /// Keeps the character in the first group too.
+    pub copy: bool,
+}
+
+pub fn move_member(set: &mut ServerSet, change: &Move) -> Result<(), String> {
+    if change.from != change.to {
+        let members = &find(set, change.from)?.members;
+
+        let member = match position(members, &change.account) {
+            Some(index) => members[index].clone(),
+            None => return Err("couldn't find that character".to_string()),
+        };
+
+        // This is what can be refused, so it's done before anything else changes
+        add(set, change.to, member)?;
+
+        if !change.copy {
+            remove(set, change.from, &change.account)?;
+        }
+    }
+
+    let members = &mut find(set, change.to)?.members;
+    place(members, &change.account, change.before.as_deref());
+    Ok(())
+}
+
+fn place(members: &mut Vec<Member>, account: &str, before: Option<&str>) {
+    // Dropped where it already is
+    if before == Some(account) {
+        return;
+    }
+
+    let member = match position(members, account) {
+        Some(index) => members.remove(index),
+        None => return,
+    };
+
+    let next = match before {
+        Some(before) => position(members, before),
+        None => None,
+    };
+
+    match next {
+        Some(index) => members.insert(index, member),
+        None => members.push(member),
+    }
+}
+
+fn position(members: &[Member], account: &str) -> Option<usize> {
+    members.iter().position(|member| member.account == account)
 }
 
 fn find(set: &mut ServerSet, id: u32) -> Result<&mut Group, String> {
@@ -149,6 +212,68 @@ mod tests {
         // Crimson doesn't have it, and there's no group 9
         assert!(add(&mut set, 2, member("Crimson", 1)).is_err());
         assert!(add(&mut set, 9, member("Crimson", 3)).is_err());
+    }
+
+    fn drop_at(account: &str, from: u32, to: u32, before: Option<&str>, copy: bool) -> Move {
+        Move {
+            account: account.to_string(),
+            from,
+            to,
+            before: before.map(str::to_string),
+            copy,
+        }
+    }
+
+    #[test]
+    fn a_character_changes_places_in_its_group() {
+        let mut set = set();
+        let scarlet = member("Scarlet", 1);
+        let crimson = member("Crimson", 3);
+
+        create(&mut set, "Miners").unwrap();
+        add(&mut set, 1, scarlet.clone()).unwrap();
+        add(&mut set, 1, crimson.clone()).unwrap();
+
+        let to_the_front = drop_at("Crimson", 1, 1, Some("Scarlet"), false);
+        move_member(&mut set, &to_the_front).unwrap();
+        assert_eq!(set.groups[0].members, [crimson.clone(), scarlet.clone()]);
+
+        let to_the_end = drop_at("Crimson", 1, 1, None, false);
+        move_member(&mut set, &to_the_end).unwrap();
+        assert_eq!(set.groups[0].members, [scarlet.clone(), crimson.clone()]);
+
+        let onto_itself = drop_at("Scarlet", 1, 1, Some("Scarlet"), false);
+        move_member(&mut set, &onto_itself).unwrap();
+        assert_eq!(set.groups[0].members, [scarlet, crimson]);
+    }
+
+    #[test]
+    fn a_character_moves_or_copies_to_another_group() {
+        let mut set = set();
+        let scarlet = member("Scarlet", 1);
+        let crimson = member("Crimson", 3);
+
+        create(&mut set, "Miners").unwrap();
+        create(&mut set, "Fighters").unwrap();
+        add(&mut set, 1, scarlet.clone()).unwrap();
+        add(&mut set, 2, crimson.clone()).unwrap();
+
+        let copy = drop_at("Scarlet", 1, 2, Some("Crimson"), true);
+        move_member(&mut set, &copy).unwrap();
+        assert_eq!(set.groups[0].members, [member("Scarlet", 1)]);
+        assert_eq!(set.groups[1].members, [scarlet.clone(), crimson.clone()]);
+
+        // A refused one changes nothing
+        let again = drop_at("Scarlet", 1, 2, None, false);
+        let error = move_member(&mut set, &again).unwrap_err();
+        assert_eq!(error, "the group already has a character from Scarlet");
+        assert_eq!(set.groups[0].members, [member("Scarlet", 1)]);
+        assert_eq!(set.groups[1].members, [scarlet.clone(), crimson.clone()]);
+
+        let to_the_miners = drop_at("Crimson", 2, 1, None, false);
+        move_member(&mut set, &to_the_miners).unwrap();
+        assert_eq!(set.groups[0].members, [scarlet.clone(), crimson]);
+        assert_eq!(set.groups[1].members, [scarlet]);
     }
 
     #[test]
