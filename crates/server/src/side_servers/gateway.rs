@@ -2,9 +2,9 @@
 //!
 //! The client reaches it through the proxy, then speaks TLS, then HTTP/2, then gRPC: a way of
 //! calling functions where the path names the function, such as
-//! `/eve_public.gateway.Requests/Send`, and the body holds the arguments. No function is built
-//! yet. The client's three long-lived lines are kept open with nothing said on them, and any
-//! other call is answered "unimplemented". Both are logged.
+//! `/eve_public.gateway.Requests/Send`, and the body holds the arguments. The client's three
+//! long-lived lines are kept open. Only the requests line is answered, and `requests.rs` has
+//! the answers. Any other call is answered "unimplemented" and logged.
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -19,7 +19,10 @@ use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio_rustls::TlsAcceptor;
+
+use super::requests;
 
 /// gRPC's answer for a function the server doesn't have.
 const UNIMPLEMENTED: &str = "12";
@@ -64,17 +67,18 @@ async fn answer(request: Request<Incoming>) -> Result<Response<Reply>, Infallibl
         Line::Notices => {
             println!("Gateway: {path} opened, no notices to send");
             tokio::spawn(throw_away(body));
-            Ok(kept_open())
+            Ok(kept_open(Reply::Silent))
         }
         Line::Events => {
             println!("Gateway: {path} opened, received events are discarded");
             tokio::spawn(throw_away(body));
-            Ok(kept_open())
+            Ok(kept_open(Reply::Silent))
         }
         Line::Requests => {
             println!("Gateway: {path} opened");
-            tokio::spawn(read_requests(body));
-            Ok(kept_open())
+            let (sender, receiver) = mpsc::unbounded_channel();
+            tokio::spawn(read_requests(body, sender));
+            Ok(kept_open(Reply::Answers(receiver)))
         }
         Line::Unknown => {
             println!("Gateway: UNHANDLED {path}, answered unimplemented");
@@ -107,7 +111,7 @@ fn decide(path: &str) -> Line {
 
 /// A gRPC answer with no body, only the status, which gRPC calls "trailers only".
 fn unimplemented() -> Response<Reply> {
-    let mut response = Response::new(Reply { stays_open: false });
+    let mut response = Response::new(Reply::Finished);
     *response.status_mut() = StatusCode::OK;
 
     let headers = response.headers_mut();
@@ -120,8 +124,8 @@ fn unimplemented() -> Response<Reply> {
 
 /// The start of a gRPC answer that never finishes, so the line stays open. Its status would
 /// come at the end.
-fn kept_open() -> Response<Reply> {
-    let mut response = Response::new(Reply { stays_open: true });
+fn kept_open(reply: Reply) -> Response<Reply> {
+    let mut response = Response::new(reply);
     *response.status_mut() = StatusCode::OK;
 
     let headers = response.headers_mut();
@@ -142,9 +146,8 @@ async fn throw_away(mut body: Incoming) {
     }
 }
 
-/// Reads the client's requests until it closes the line, logging each one. They aren't
-/// answered yet, so the client waits on them.
-async fn read_requests(mut body: Incoming) {
+/// Reads the client's requests until it closes the line. The answers go to `answers`.
+async fn read_requests(mut body: Incoming, answers: UnboundedSender<Bytes>) {
     let mut received = Vec::new();
 
     loop {
@@ -162,10 +165,50 @@ async fn read_requests(mut body: Incoming) {
         received.extend_from_slice(&data);
 
         while let Some(length) = message_length(&received) {
-            println!("Gateway: UNHANDLED request of {length} bytes on Requests/Send, not answered");
-            received.drain(..MESSAGE_HEADER + length);
+            let end = MESSAGE_HEADER + length;
+
+            if let Some(answer) = answer_request(&received[MESSAGE_HEADER..end]) {
+                // Sending only fails once the line has closed, when nobody is waiting for it
+                let _ = answers.send(framed(&answer));
+            }
+
+            received.drain(..end);
         }
     }
+}
+
+/// A request that isn't handled is logged and not answered, so the client waits until it
+/// gives up.
+fn answer_request(message: &[u8]) -> Option<Vec<u8>> {
+    let request = match requests::Request::read(message) {
+        Some(request) => request,
+        None => {
+            println!(
+                "Gateway: couldn't read a request of {} bytes",
+                message.len()
+            );
+            return None;
+        }
+    };
+
+    let answer = request.answer();
+
+    if answer.is_none() {
+        println!("Gateway: UNHANDLED request {}, not answered", request.name);
+    }
+
+    answer
+}
+
+/// A message with its gRPC header in front, not compressed.
+fn framed(message: &[u8]) -> Bytes {
+    let length = message.len() as u32;
+
+    let mut framed = vec![0];
+    framed.extend_from_slice(&length.to_be_bytes());
+    framed.extend_from_slice(message);
+
+    Bytes::from(framed)
 }
 
 /// Each gRPC message starts with a byte saying whether it's compressed, then its length in
@@ -188,10 +231,15 @@ fn message_length(received: &[u8]) -> Option<usize> {
     Some(length)
 }
 
-/// An answer's body: nothing, then either the end or never anything, which keeps the line open
-/// until the client closes it.
-pub struct Reply {
-    stays_open: bool,
+/// An answer's body. The last two never end, which keeps the line open until the client closes
+/// it.
+pub enum Reply {
+    /// Nothing, and the answer is complete.
+    Finished,
+    /// Nothing.
+    Silent,
+    /// The answers to requests, sent as they come.
+    Answers(UnboundedReceiver<Bytes>),
 }
 
 impl Body for Reply {
@@ -200,18 +248,26 @@ impl Body for Reply {
 
     fn poll_frame(
         self: Pin<&mut Self>,
-        _context: &mut Context<'_>,
+        context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        if self.stays_open {
-            Poll::Pending
-        } else {
-            Poll::Ready(None)
+        match self.get_mut() {
+            Reply::Finished => Poll::Ready(None),
+            Reply::Silent => Poll::Pending,
+            Reply::Answers(receiver) => match receiver.poll_recv(context) {
+                Poll::Ready(Some(answer)) => Poll::Ready(Some(Ok(Frame::data(answer)))),
+                Poll::Ready(None) => Poll::Pending,
+                Poll::Pending => Poll::Pending,
+            },
         }
     }
 
     // Tells HTTP/2 a finished answer is finished with its headers, as "trailers only" needs
     fn is_end_stream(&self) -> bool {
-        !self.stays_open
+        match self {
+            Reply::Finished => true,
+            Reply::Silent => false,
+            Reply::Answers(_) => false,
+        }
     }
 }
 
@@ -237,13 +293,44 @@ mod tests {
         assert_eq!(decide("/eve_public.gateway.Requests/Send"), Line::Requests);
         assert_eq!(decide("/eve_public.gateway.Requests/Ping"), Line::Unknown);
 
-        let response = kept_open();
+        let response = kept_open(Reply::Silent);
         assert!(response.headers().get("grpc-status").is_none());
         assert!(!response.body().is_end_stream());
 
-        let mut reply = Reply { stays_open: true };
+        let mut reply = Reply::Silent;
         let mut context = Context::from_waker(std::task::Waker::noop());
         assert!(Pin::new(&mut reply).poll_frame(&mut context).is_pending());
+    }
+
+    #[test]
+    fn answers_are_sent_and_the_line_stays_open() {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let mut reply = Reply::Answers(receiver);
+        let mut context = Context::from_waker(std::task::Waker::noop());
+
+        assert!(Pin::new(&mut reply).poll_frame(&mut context).is_pending());
+
+        sender.send(framed(b"abc")).unwrap();
+
+        match Pin::new(&mut reply).poll_frame(&mut context) {
+            Poll::Ready(Some(Ok(frame))) => {
+                let data = frame.into_data().unwrap();
+                assert_eq!(&data[..], b"\x00\x00\x00\x00\x03abc");
+            }
+            _ => panic!("the answer wasn't sent"),
+        }
+
+        drop(sender);
+        assert!(Pin::new(&mut reply).poll_frame(&mut context).is_pending());
+    }
+
+    #[test]
+    fn only_requests_that_are_handled_are_answered() {
+        let unknown = requests::tests::envelope("eve_public.made.up.GetRequest", b"");
+
+        assert!(answer_request(&requests::tests::skin_request()).is_some());
+        assert_eq!(answer_request(&unknown), None);
+        assert_eq!(answer_request(&[0xff; 11]), None);
     }
 
     #[test]

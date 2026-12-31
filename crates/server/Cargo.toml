@@ -11,7 +11,7 @@ hyper-util = { version = "0.1.22", features = ["tokio"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 sde = { path = "../sde" }
 static-data = { path = "../static-data" }
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "net", "io-util", "sync"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 wire = { path = "../wire" }
 
