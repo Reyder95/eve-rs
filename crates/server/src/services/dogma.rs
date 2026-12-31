@@ -8,7 +8,7 @@ use static_data::{Attributes, StaticData};
 use wire::{DbType, PyValue};
 
 use crate::characters::saved::Character;
-use crate::characters::skills;
+use crate::characters::{skills, training};
 use crate::client::Server;
 use crate::clock;
 use crate::items::{self, Item};
@@ -86,7 +86,7 @@ fn all_info(call: &Call, character: &Character, server: &Server) -> Answer {
     let game_data = &server.game_data;
 
     let character_info = match argument(&call.args, 0) {
-        Some(PyValue::PyBool(true)) => character_info(character, &levels, game_data),
+        Some(PyValue::PyBool(true)) => character_info(character, &levels, server),
         _ => nothing.clone(),
     };
 
@@ -248,7 +248,9 @@ pub fn value(attributes: &Attributes, id: i64) -> f64 {
 }
 
 /// The character as an item, followed by what their skills change.
-fn character_info(character: &Character, levels: &Levels, game_data: &StaticData) -> PyValue {
+fn character_info(character: &Character, levels: &Levels, server: &Server) -> PyValue {
+    let game_data = &server.game_data;
+
     let location_id = match character.ship_id {
         Some(ship_id) => ship_id,
         None => character.station_id,
@@ -265,7 +267,7 @@ fn character_info(character: &Character, levels: &Levels, game_data: &StaticData
     };
 
     let mut attributes = type_attributes(item.type_id, game_data);
-    attributes.extend(NEW_CHARACTER);
+    attributes.extend(training::attributes_shown(&server.config));
 
     let info = item_info(&item, &attributes, Vec::new(), game_data);
     let bonuses = skill_bonuses::all(character, levels, game_data);

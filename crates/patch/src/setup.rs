@@ -112,12 +112,13 @@ fn save_settings(client: &Path, settings: Settings) -> Result<Option<PathBuf>, S
 
     let mut server = settings.server;
 
-    if server.certificates_folder.as_os_str().is_empty() {
+    let old = server.general.certificates_folder;
+
+    if old.as_os_str().is_empty() {
         return Ok(None);
     }
 
-    let old = server.certificates_folder;
-    server.certificates_folder = PathBuf::new();
+    server.general.certificates_folder = PathBuf::new();
 
     if let Err(error) = config::store(&config::server_file(&settings.folder), &server) {
         return Err(error.to_string());
@@ -149,13 +150,13 @@ mod tests {
         let folder = env::temp_dir().join(format!("eve-rs-setup-{name}"));
         let _ = fs::remove_dir_all(&folder);
 
+        let mut server = ServerConfig::default();
+        server.general.certificates_folder = PathBuf::from(certificates_folder);
+
         let settings = Settings {
             folder: folder.clone(),
             start: StartConfig::default(),
-            server: ServerConfig {
-                certificates_folder: PathBuf::from(certificates_folder),
-                ..ServerConfig::default()
-            },
+            server,
         };
 
         let previous = save_settings(Path::new("D:/EVE/tq"), settings).unwrap();
@@ -175,6 +176,7 @@ mod tests {
         let (previous, settings) = saved("certificates", "C:/certs");
 
         assert_eq!(previous, Some(PathBuf::from("C:/certs")));
-        assert_eq!(settings.server.certificates_folder, PathBuf::new());
+        let folder = settings.server.general.certificates_folder;
+        assert_eq!(folder, PathBuf::new());
     }
 }

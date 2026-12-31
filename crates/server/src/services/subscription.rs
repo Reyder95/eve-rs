@@ -1,5 +1,6 @@
 //! Alpha or Omega.
 
+use config::ServerConfig;
 use wire::PyValue;
 
 use crate::packet::Call;
@@ -36,10 +37,47 @@ pub fn subscription_end(caller: &Caller) -> PyValue {
     }
 }
 
+/// Whether all of the account's characters can train at once, instead of one of them. The client
+/// calls it Multiple Character Training.
+pub fn can_train_several(caller: &Caller, config: &ServerConfig) -> bool {
+    if caller.omega {
+        config.skills.mct_enabled_for_omega
+    } else {
+        config.skills.mct_enabled_for_alpha
+    }
+}
+
+/// The account's extra training slots: the number of each and when it ends. The first slot is
+/// always there and isn't one of them.
+pub fn training_slots(caller: &Caller, config: &ServerConfig) -> Vec<(i64, i64)> {
+    if can_train_several(caller, config) {
+        vec![(2, SUBSCRIPTION_END), (3, SUBSCRIPTION_END)]
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::services::tests::{call_to, caller};
+
+    #[test]
+    fn the_training_slots_go_by_the_setting_for_the_clone_grade() {
+        let alpha = Caller {
+            omega: false,
+            ..caller()
+        };
+
+        let mut config = ServerConfig::default();
+        assert_eq!(training_slots(&caller(), &config).len(), 2);
+        assert_eq!(training_slots(&alpha, &config), []);
+
+        config.skills.mct_enabled_for_alpha = true;
+        config.skills.mct_enabled_for_omega = false;
+        assert_eq!(training_slots(&caller(), &config), []);
+        assert_eq!(training_slots(&alpha, &config).len(), 2);
+    }
 
     #[test]
     fn the_clone_grade_follows_the_account() {

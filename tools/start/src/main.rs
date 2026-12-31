@@ -139,15 +139,15 @@ fn start_clients(options: &Options) -> Result<Vec<Started>, String> {
     firewall::check(&client_folder)?;
     println!("  Windows Firewall: external connections blocked");
 
-    let proxy = SocketAddr::new(address, server_config.proxy_port);
+    let proxy = SocketAddr::new(address, server_config.general.proxy_port);
     println!("Waiting for the server at {proxy}");
     server::wait_until_up(proxy, SERVER_WAIT)?;
     println!("  The server is up");
 
     let server = Server {
         address,
-        game_port: server_config.port,
-        proxy_port: server_config.proxy_port,
+        game_port: server_config.general.port,
+        proxy_port: server_config.general.proxy_port,
     };
 
     println!("Launching clients...");

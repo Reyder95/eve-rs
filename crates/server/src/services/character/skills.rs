@@ -4,10 +4,10 @@ use static_data::StaticData;
 use wire::{DbType, PyValue};
 
 use crate::characters::skills::{self, Skill};
+use crate::characters::training;
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::character::skill_queue;
-use crate::services::dogma::NEW_CHARACTER;
 use crate::services::values::{empty_table, key_val, text};
 use crate::services::{Answer, Caller};
 
@@ -35,7 +35,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetAllSkills" => all_skills(caller, server),
         "GetBoosters" => Answer::Result(PyValue::PyDict(vec![])),
         "GetImplants" => Answer::Result(PyValue::PyDict(vec![])),
-        "GetAttributes" => Answer::Result(attributes()),
+        "GetAttributes" => Answer::Result(attributes(server)),
         "GetRespecInfo" => Answer::Result(remaps()),
         // Skills lent for a while, by the type ID of what lent them
         "GetMyExpertSystems" => Answer::Result(PyValue::PyDict(vec![])),
@@ -130,13 +130,19 @@ fn skill_entry(character_id: i64, skill: &Skill, game_data: &StaticData) -> PyVa
     }
 }
 
-/// Intelligence, memory and so on, which decide how fast skills train. They're whole numbers
-/// here, but not in the character's stats.
-fn attributes() -> PyValue {
+/// Intelligence, memory and so on, which decide how fast skills train. They're integers here when
+/// they can be, but not in the character's stats.
+fn attributes(server: &Server) -> PyValue {
     let mut attributes = Vec::new();
 
-    for (id, value) in NEW_CHARACTER {
-        attributes.push((PyValue::PyInteger(id), PyValue::PyInteger(value as i64)));
+    for (id, value) in training::attributes_shown(&server.config) {
+        let value = if value.fract() == 0.0 {
+            PyValue::PyInteger(value as i64)
+        } else {
+            PyValue::PyFloat(value)
+        };
+
+        attributes.push((PyValue::PyInteger(id), value));
     }
 
     PyValue::PyDict(attributes)
@@ -219,6 +225,17 @@ mod tests {
         assert_eq!(
             answer_in_game("skillMgr2", "GetAttributes"),
             "{164: 19, 165: 20, 166: 20, 167: 20, 168: 20}"
+        );
+    }
+
+    #[test]
+    fn the_attributes_include_the_training_speed() {
+        let mut server = server();
+        server.config.skills.skill_training_speed_mult = 1.5;
+
+        assert_eq!(
+            attributes(&server).to_string(),
+            "{164: 28.5, 165: 30, 166: 30, 167: 30, 168: 30}"
         );
     }
 

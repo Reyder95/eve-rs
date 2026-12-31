@@ -64,10 +64,8 @@ mod tests {
     fn only_the_new_password_works_after_a_reset() {
         let mut database = database();
 
-        let config = ServerConfig {
-            check_passwords: true,
-            ..ServerConfig::default()
-        };
+        let mut config = ServerConfig::default();
+        config.account.check_passwords = true;
 
         let old = password::hash("Scarlet", "old");
         let new = password::hash("Scarlet", "new");

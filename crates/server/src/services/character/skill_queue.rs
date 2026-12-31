@@ -12,6 +12,7 @@ use crate::packet::Call;
 use crate::services::character::skills::skill_entries;
 use crate::services::fitting::ammo_info::Notice;
 use crate::services::skill_bonuses;
+use crate::services::subscription::can_train_several;
 use crate::services::values::{argument, entries, integer_at, key_val, named};
 use crate::services::{Answer, Caller};
 
@@ -58,13 +59,29 @@ pub fn save(call: &Call, caller: &Caller, server: &Server) -> Answer {
 
     let active = named(&call.kwargs, "activate") != Some(&PyValue::PyBool(false));
 
+    let now = clock::unix_seconds();
+    let database = server.lock_database();
+
+    if active && !wanted.is_empty() && !can_train_several(caller, &server.config) {
+        let taken = training::another_is_training(&database, caller.account_id, character.id, now);
+
+        match taken {
+            Ok(false) => (),
+            Ok(true) => {
+                let reason = "Another character on this account is already training.";
+                return Answer::Refused(reason.to_string());
+            }
+            Err(error) => return changed(Err(Problem::Database(error)), character),
+        }
+    }
+
     let saved = training::save(
-        &server.lock_database(),
+        &database,
         character.id,
         &wanted,
         active,
-        caller.omega,
-        clock::unix_seconds(),
+        training::speed(caller.omega, &server.config),
+        now,
         &server.game_data,
     );
 
@@ -211,7 +228,8 @@ fn is_paused(queue: &[Entry]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{bob_in_game, call_to};
+    use crate::characters::saved;
+    use crate::services::tests::{ACCOUNT_ID, bob_in_game, call_to, create_character};
 
     fn number(number: i64) -> PyValue {
         PyValue::PyInteger(number)
@@ -311,6 +329,38 @@ mod tests {
                 "OnSkillQueuePausedServer"
             ]
         );
+    }
+
+    #[test]
+    fn a_second_character_only_trains_when_several_can() {
+        let (mut server, bob) = bob_in_game();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Alice");
+        let character = saved::find(&server.lock_database(), id).unwrap();
+
+        let alice = Caller {
+            character,
+            ..bob.clone()
+        };
+
+        server.config.skills.mct_enabled_for_omega = false;
+        trained(save(&save_call(true), &bob, &server));
+
+        // Bob can still change his queue, and Alice can save one for later
+        trained(save(&save_call(true), &bob, &server));
+        trained(save(&save_call(false), &alice, &server));
+
+        let refused = "Another character on this account is already training.".to_string();
+        let answer = save(&save_call(true), &alice, &server);
+        assert_eq!(answer, Answer::Refused(refused));
+
+        server.config.skills.mct_enabled_for_omega = true;
+        let training = trained(save(&save_call(true), &alice, &server));
+        assert!(!is_paused(&training.queue));
+
+        // Once Bob stops, Alice doesn't need the setting
+        server.config.skills.mct_enabled_for_omega = false;
+        trained(pause(&bob, &server));
+        trained(save(&save_call(true), &alice, &server));
     }
 
     #[test]

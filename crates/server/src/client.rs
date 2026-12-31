@@ -224,7 +224,7 @@ async fn run_handshake(
 
                     accepted = Some((session.clone(), caller));
 
-                    handshake.accept(session, PLAYERS_ONLINE, server.config.image_port)
+                    handshake.accept(session, PLAYERS_ONLINE, server.config.general.image_port)
                 }
                 Err(refused) => {
                     println!("Connection {number} rejected: {refused}");
@@ -316,7 +316,7 @@ async fn send(
 ) -> bool {
     match connection.send(value).await {
         Ok(()) => {
-            if server.config.log_replies {
+            if server.config.general.log_replies {
                 println!("Connection {number} replied: {}", shown(value));
             }
 
@@ -397,7 +397,7 @@ mod tests {
     #[test]
     fn a_login_code_logs_in_without_the_password() {
         let mut server = server();
-        server.config.check_passwords = true;
+        server.config.account.check_passwords = true;
 
         let code = server.login_codes.create(ACCOUNT_ID, Instant::now());
         let code = code.unwrap();

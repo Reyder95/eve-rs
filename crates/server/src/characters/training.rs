@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use config::ServerConfig;
 use rusqlite::Connection;
 use static_data::StaticData;
 
@@ -159,6 +160,43 @@ pub fn pause(database: &Connection, character_id: i64, now: i64) -> rusqlite::Re
     })
 }
 
+/// Whether any other character on the account is training.
+pub fn another_is_training(
+    database: &Connection,
+    account_id: i64,
+    character_id: i64,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let query = "SELECT EXISTS (SELECT 1 FROM skill_queue
+        JOIN characters ON characters.id = character_id
+        WHERE account_id = ?1 AND character_id != ?2 AND ends_at > ?3)";
+
+    database.query_row(query, (account_id, character_id, now), |row| row.get(0))
+}
+
+/// How many times faster than an Omega's skills this account's train. An Alpha's train at half
+/// the speed, and the server's setting applies to both.
+pub fn speed(omega: bool, config: &ServerConfig) -> f64 {
+    if omega {
+        config.skills.skill_training_speed_mult
+    } else {
+        config.skills.skill_training_speed_mult / 2.0
+    }
+}
+
+/// The attributes the client is given. It works out training times from them by itself and has no
+/// setting for the speed, so the server's is included in them.
+pub fn attributes_shown(config: &ServerConfig) -> Vec<(i64, f64)> {
+    let speed = config.skills.skill_training_speed_mult;
+    let mut attributes = Vec::new();
+
+    for (attribute_id, value) in NEW_CHARACTER {
+        attributes.push((attribute_id, value * speed));
+    }
+
+    attributes
+}
+
 /// Replaces the queue with these skills and levels, in this order. An inactive queue is saved
 /// but doesn't train.
 pub fn save(
@@ -166,7 +204,7 @@ pub fn save(
     character_id: i64,
     wanted: &[(i64, i64)],
     active: bool,
-    omega: bool,
+    speed: f64,
     now: i64,
     game_data: &StaticData,
 ) -> Result<Training, Problem> {
@@ -195,7 +233,7 @@ pub fn save(
     let mut entries = plan(&skills, &wanted, game_data)?;
 
     if active {
-        schedule(&mut entries, current, omega, now, game_data)?;
+        schedule(&mut entries, current, speed, now, game_data)?;
     }
 
     replace(&transaction, character_id, &entries)?;
@@ -304,7 +342,7 @@ fn plan(
 fn schedule(
     entries: &mut [Entry],
     current: Option<Entry>,
-    omega: bool,
+    speed: f64,
     now: i64,
     game_data: &StaticData,
 ) -> Result<(), Problem> {
@@ -322,8 +360,11 @@ fn schedule(
         }
 
         let points = (entry.end_points - entry.start_points) as f64;
-        let seconds = points * 60.0 / points_per_minute(entry.type_id, omega, game_data);
-        let end = start + seconds.ceil() as i64;
+        let points_per_minute = points_per_minute(entry.type_id, game_data) * speed;
+        let seconds = points * 60.0 / points_per_minute;
+
+        // At a very low speed the end can be too far away for the number
+        let end = start.saturating_add(seconds.ceil() as i64);
 
         entry.times = Some(Times { start, end });
         start = end;
@@ -336,14 +377,12 @@ fn schedule(
     Ok(())
 }
 
-/// How fast a skill trains, from the two attributes of the character that it uses. An Alpha
-/// trains at half the speed.
-fn points_per_minute(type_id: i64, omega: bool, game_data: &StaticData) -> f64 {
+/// How fast a skill trains, from the two attributes of the character that it uses.
+fn points_per_minute(type_id: i64, game_data: &StaticData) -> f64 {
     let primary = attribute_for(type_id, PRIMARY_ATTRIBUTE, game_data);
     let secondary = attribute_for(type_id, SECONDARY_ATTRIBUTE, game_data);
-    let speed = primary + secondary / 2.0;
 
-    if omega { speed } else { speed / 2.0 }
+    primary + secondary / 2.0
 }
 
 fn attribute_for(type_id: i64, which: i64, game_data: &StaticData) -> f64 {
@@ -481,7 +520,7 @@ mod tests {
     }
 
     fn save_at(database: &Connection, id: i64, wanted: &[(i64, i64)], now: i64) -> Training {
-        save(database, id, wanted, true, true, now, &game_data()).unwrap()
+        save(database, id, wanted, true, 1.0, now, &game_data()).unwrap()
     }
 
     fn times(training: &Training) -> Vec<(i64, i64)> {
@@ -567,12 +606,34 @@ mod tests {
     }
 
     #[test]
-    fn an_alpha_trains_at_half_the_speed() {
+    fn the_speed_depends_on_the_clone_grade_and_the_setting() {
         let (database, id) = bob();
+        let mut config = ServerConfig::default();
         let wanted = [(SAILING, 1)];
-        let saved = save(&database, id, &wanted, true, false, 1000, &game_data()).unwrap();
 
-        assert_eq!(times(&saved), [(1000, 2000)]);
+        let cases = [
+            (true, 1.0, 1500),
+            (false, 1.0, 2000),
+            (true, 10.0, 1050),
+            (false, 10.0, 1100),
+            (true, 0.5, 2000),
+        ];
+
+        for (omega, mult, end) in cases {
+            config.skills.skill_training_speed_mult = mult;
+            let speed = speed(omega, &config);
+
+            // An empty queue first, so nothing is left of the last one
+            save(&database, id, &[], true, speed, 1000, &game_data()).unwrap();
+            let saved = save(&database, id, &wanted, true, speed, 1000, &game_data()).unwrap();
+
+            assert_eq!(times(&saved), [(1000, end)], "{omega} {mult}");
+        }
+
+        // Level 1 is done by now
+        let wanted = [(SAILING, 2)];
+        let result = save(&database, id, &wanted, true, 1e-300, 2000, &game_data());
+        assert!(matches!(result, Err(Problem::Refused(_))), "{result:?}");
     }
 
     #[test]
@@ -608,7 +669,7 @@ mod tests {
         ];
 
         for wanted in cases {
-            let result = save(&database, id, wanted, true, true, 1100, &game_data);
+            let result = save(&database, id, wanted, true, 1.0, 1100, &game_data);
 
             assert!(
                 matches!(result, Err(Problem::Refused(_))),
@@ -619,6 +680,6 @@ mod tests {
 
         // After Rowing 4 it's fine
         let wanted = [(ROWING, 4), (SAILING, 1)];
-        assert!(save(&database, id, &wanted, true, true, 1100, &game_data).is_ok());
+        assert!(save(&database, id, &wanted, true, 1.0, 1100, &game_data).is_ok());
     }
 }

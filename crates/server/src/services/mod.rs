@@ -149,7 +149,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "devIndexManager" => map_filters::call(call, server),
         "planetMgr" => map_filters::call(call, server),
         "taleMgr" => map_filters::call(call, server),
-        "userSvc" => user::call(call),
+        "userSvc" => user::call(call, caller, server),
         "populationCap" => population::call(call, caller, server),
         "charMgr" => character::manager::call(call, caller, server),
         "onlineStatus" => character::manager::call(call, caller, server),
@@ -238,7 +238,7 @@ pub mod tests {
     }
 
     pub fn create_character(database: &Connection, account_id: i64, name: &str) -> i64 {
-        let starting_isk = ServerConfig::default().starting_isk;
+        let starting_isk = ServerConfig::default().account.starting_isk;
         let choices = choices(name);
 
         creation::create(database, &game_data(), account_id, starting_isk, &choices).unwrap()

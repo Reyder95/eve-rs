@@ -132,7 +132,7 @@ async fn main() {
             process::exit(1);
         }
 
-        if !config.check_passwords {
+        if !config.account.check_passwords {
             println!("checkPasswords is off in config/server.json, so any password works");
         }
 
@@ -179,25 +179,26 @@ async fn main() {
         }
     };
 
-    let gateway_address = SocketAddr::new(config.address, config.gateway_port);
+    let general = &config.general;
+    let gateway_address = SocketAddr::new(general.address, general.gateway_port);
 
     // Listening on every address includes this computer's own, which the proxy can reach
-    let gateway_target = if config.address.is_unspecified() {
-        SocketAddr::from(([127, 0, 0, 1], config.gateway_port))
+    let gateway_target = if general.address.is_unspecified() {
+        SocketAddr::from(([127, 0, 0, 1], general.gateway_port))
     } else {
         gateway_address
     };
 
     // The proxy starts first, so it can tell the start tool that the server is still starting.
     // Getting the game data can take minutes the first time
-    let proxy_address = SocketAddr::new(config.address, config.proxy_port);
+    let proxy_address = SocketAddr::new(general.address, general.proxy_port);
     let proxy_setting = "proxyPort in config/server.json";
     let proxy_listener = listen(proxy_address, "the proxy", proxy_setting).await;
 
     let started = Arc::new(OnceLock::new());
     let proxy_server = proxy::run(
         proxy_listener,
-        config.image_port,
+        general.image_port,
         gateway_target,
         started.clone(),
     );
@@ -237,11 +238,11 @@ async fn main() {
         }
     }
 
-    let address = SocketAddr::new(config.address, config.port);
+    let address = SocketAddr::new(general.address, general.port);
     let setting = "port in config/server.json or with --port";
     let listener = listen(address, "the game", setting).await;
 
-    let image_address = SocketAddr::new(config.address, config.image_port);
+    let image_address = SocketAddr::new(general.address, general.image_port);
     let image_setting = "imagePort in config/server.json";
     let image_listener = listen(image_address, "pictures", image_setting).await;
 
@@ -251,7 +252,7 @@ async fn main() {
     // still kept in, just with more errors in its own log
     match https_certificates(&config.certificates_in(&config_folder)) {
         Some(acceptor) => {
-            let flags_address = SocketAddr::new(config.address, config.feature_flags_port);
+            let flags_address = SocketAddr::new(general.address, general.feature_flags_port);
             let flags_setting = "featureFlagsPort in config/server.json";
             let flags_listener = listen(flags_address, "feature flags", flags_setting).await;
 

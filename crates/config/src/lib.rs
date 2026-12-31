@@ -14,7 +14,14 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+
+mod sections;
+mod server;
+
+use sections::Moved;
+
+pub use server::{Account, General, ServerConfig, Skills, server_file};
 
 pub const CONFIG_FOLDER: &str = "config";
 
@@ -24,72 +31,6 @@ pub const DATA_FOLDER: &str = "data";
 /// What the HTTPS side servers show the client, and the key that goes with it.
 pub const CERTIFICATE_FILE: &str = "gateway-dns-cert.pem";
 pub const KEY_FILE: &str = "gateway-dns-key.pem";
-
-/// `config/server.json`
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-pub struct ServerConfig {
-    pub address: IpAddr,
-    pub port: u16,
-    /// Logging in with a name nobody has used yet makes that account.
-    pub auto_create_accounts: bool,
-    /// Turned off, any password works for any account.
-    pub check_passwords: bool,
-    /// Turned on, new accounts are Alpha clones, with Alpha's limits. Off, they're Omega. An
-    /// account stays what it was made as.
-    pub alpha_clones: bool,
-    /// How much ISK a new character has.
-    pub starting_isk: u64,
-    /// Where the client sends its web requests, so none of them leave this computer.
-    pub proxy_port: u16,
-    /// Portraits, logos and icons.
-    pub image_port: u16,
-    /// Where the client asks which of CCP's features are switched on. It's HTTPS, so it needs
-    /// `certificates_folder`.
-    pub feature_flags_port: u16,
-    /// Stands in for CCP's gateway. The proxy sends the client here. Also needs
-    /// `certificates_folder`.
-    pub gateway_port: u16,
-    /// The certificates made when the client was set up, which it already trusts. Empty means
-    /// the ones in `config/certificates`. Without any, the HTTPS side servers don't start.
-    pub certificates_folder: PathBuf,
-    /// Turned on, the log has every reply sent to a client, not only its calls.
-    pub log_replies: bool,
-}
-
-impl ServerConfig {
-    /// Where the certificates are, or would be. `config_folder` is where the settings are.
-    pub fn certificates_in(&self, config_folder: &Path) -> PathBuf {
-        if self.certificates_folder.as_os_str().is_empty() {
-            config_folder.join("certificates")
-        } else {
-            self.certificates_folder.clone()
-        }
-    }
-}
-
-impl Default for ServerConfig {
-    fn default() -> Self {
-        ServerConfig {
-            address: IpAddr::from([127, 0, 0, 1]),
-            port: 26000,
-            auto_create_accounts: true,
-            check_passwords: false,
-            alpha_clones: false,
-            starting_isk: 100_000,
-            proxy_port: 26002,
-            image_port: 26001,
-            feature_flags_port: 443,
-            gateway_port: 26003,
-            certificates_folder: PathBuf::new(),
-            log_replies: false,
-        }
-    }
-}
-
-pub fn server_file(folder: &Path) -> PathBuf {
-    folder.join("server.json")
-}
 
 /// `config/start.json`, for starting the client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,7 +78,7 @@ impl Default for ExternalServer {
         ExternalServer {
             enabled: false,
             address: None,
-            port: ServerConfig::default().proxy_port,
+            port: General::default().proxy_port,
         }
     }
 }
@@ -167,6 +108,12 @@ pub enum ConfigError {
         path: PathBuf,
         error: serde_json::Error,
     },
+    /// A setting that isn't in its section yet, so its line isn't known.
+    InvalidSetting {
+        path: PathBuf,
+        name: String,
+        error: serde_json::Error,
+    },
     NotAnObject {
         path: PathBuf,
     },
@@ -179,6 +126,9 @@ impl fmt::Display for ConfigError {
             ConfigError::Io { path, error } => write!(f, "{}: {error}", path.display()),
             // serde_json's message already ends with the line and column
             ConfigError::Invalid { path, error } => write!(f, "{}: {error}", path.display()),
+            ConfigError::InvalidSetting { path, name, error } => {
+                write!(f, "{}: {name}: {error}", path.display())
+            }
             ConfigError::NotAnObject { path } => {
                 write!(
                     f,
@@ -191,7 +141,8 @@ impl fmt::Display for ConfigError {
     }
 }
 
-/// Reads one config file, creating it or adding any missing settings first.
+/// Reads one config file, creating it or adding any missing settings first. Settings outside
+/// their section are moved into it.
 ///
 /// A file with a mistake in it is never written to, so nothing the person typed gets lost.
 pub fn load<T>(path: &Path) -> Result<T, ConfigError>
@@ -221,26 +172,64 @@ where
         None => contents.as_str(),
     };
 
-    // Read straight from the text, so a mistake is reported with its line and column
-    let config: T = match serde_json::from_str(text) {
-        Ok(config) => config,
-        Err(error) => return Err(invalid(path, error)),
-    };
-
     let mut written = match serde_json::from_str(text) {
         Ok(Value::Object(written)) => written,
         Ok(_) => return Err(ConfigError::NotAnObject { path: path.into() }),
         Err(error) => return Err(invalid(path, error)),
     };
 
-    let added = add_missing(&mut written, &defaults);
+    let moved = sections::move_into_sections(&mut written, &defaults);
+
+    let config: T = if moved.is_empty() {
+        // Read straight from the text, so a mistake is reported with its line and column
+        match serde_json::from_str(text) {
+            Ok(config) => config,
+            Err(error) => return Err(invalid(path, error)),
+        }
+    } else {
+        read_moved(path, &written, &moved)?
+    };
+
+    let added = sections::add_missing(&mut written, &defaults);
+
+    if !moved.is_empty() || !added.is_empty() {
+        save(path, &written)?;
+    }
+
+    if !moved.is_empty() {
+        println!("Moved the settings in {} into sections", path.display());
+    }
 
     if !added.is_empty() {
-        save(path, &written)?;
         println!("Added {} to {}", added.join(", "), path.display());
     }
 
     Ok(config)
+}
+
+/// Reads the settings after some moved into sections. The lines in the file don't match them
+/// anymore, so each one that moved is checked by itself, and a mistake is reported by name.
+fn read_moved<T: DeserializeOwned>(
+    path: &Path,
+    written: &Map<String, Value>,
+    moved: &[Moved],
+) -> Result<T, ConfigError> {
+    for Moved { section, name } in moved {
+        let alone = json!({ section: { name: written[section][name] } });
+
+        if let Err(error) = serde_json::from_value::<T>(alone) {
+            return Err(ConfigError::InvalidSetting {
+                path: path.into(),
+                name: name.clone(),
+                error,
+            });
+        }
+    }
+
+    match serde_json::from_value(Value::Object(written.clone())) {
+        Ok(config) => Ok(config),
+        Err(error) => Err(invalid(path, error)),
+    }
 }
 
 /// Writes one config file with these settings, over the one that's there.
@@ -250,21 +239,6 @@ pub fn store<T: Serialize>(path: &Path, config: &T) -> Result<(), ConfigError> {
         Ok(_) => Err(ConfigError::NotAnObject { path: path.into() }),
         Err(error) => Err(invalid(path, error)),
     }
-}
-
-/// Adds each default setting the file doesn't have, after the ones it does. Returns the names
-/// of the settings added.
-fn add_missing(written: &mut Map<String, Value>, defaults: &Map<String, Value>) -> Vec<String> {
-    let mut added = Vec::new();
-
-    for (name, value) in defaults {
-        if !written.contains_key(name) {
-            written.insert(name.clone(), value.clone());
-            added.push(name.clone());
-        }
-    }
-
-    added
 }
 
 fn save(path: &Path, settings: &Map<String, Value>) -> Result<(), ConfigError> {
@@ -336,15 +310,15 @@ pub struct GiveItem {
 impl Arguments {
     pub fn apply(&self, config: &mut ServerConfig) {
         if let Some(folder) = &self.certificates_folder {
-            config.certificates_folder = folder.clone();
+            config.general.certificates_folder = folder.clone();
         }
 
         if let Some(address) = self.address {
-            config.address = address;
+            config.general.address = address;
         }
 
         if let Some(port) = self.port {
-            config.port = port;
+            config.general.port = port;
         }
     }
 }
@@ -487,12 +461,30 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "{\n  \"address\": \"127.0.0.1\",\n  \"port\": 26000,\n  \
-             \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
-             \"alphaClones\": false,\n  \"startingIsk\": 100000,\n  \
-             \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
-             \"featureFlagsPort\": 443,\n  \"gatewayPort\": 26003,\n  \
-             \"certificatesFolder\": \"\",\n  \"logReplies\": false\n}\n"
+            r#"{
+  "general": {
+    "address": "127.0.0.1",
+    "port": 26000,
+    "proxyPort": 26002,
+    "imagePort": 26001,
+    "featureFlagsPort": 443,
+    "gatewayPort": 26003,
+    "certificatesFolder": "",
+    "logReplies": false
+  },
+  "account": {
+    "autoCreateAccounts": true,
+    "checkPasswords": false,
+    "alphaClones": false,
+    "startingIsk": 100000
+  },
+  "skills": {
+    "mctEnabledForAlpha": false,
+    "mctEnabledForOmega": true,
+    "skillTrainingSpeedMult": 1.0
+  }
+}
+"#
         );
     }
 
@@ -500,22 +492,45 @@ mod tests {
     fn missing_settings_are_added_and_the_rest_kept() {
         let path = test_file("partial");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "{ \"port\": 26100 }").unwrap();
+        fs::write(&path, "{ \"general\": { \"port\": 26100 } }").unwrap();
 
         let config: ServerConfig = load(&path).unwrap();
 
-        assert_eq!(config.port, 26100);
-        assert_eq!(config.address, ServerConfig::default().address);
+        assert_eq!(config.general.port, 26100);
+        assert_eq!(config.general.address, General::default().address);
+        assert_eq!(config.skills, Skills::default());
 
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            "{\n  \"port\": 26100,\n  \"address\": \"127.0.0.1\",\n  \
-             \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
-             \"alphaClones\": false,\n  \"startingIsk\": 100000,\n  \
-             \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
-             \"featureFlagsPort\": 443,\n  \"gatewayPort\": 26003,\n  \
-             \"certificatesFolder\": \"\",\n  \"logReplies\": false\n}\n"
-        );
+        let text = fs::read_to_string(&path).unwrap();
+        let start = "{\n  \"general\": {\n    \"port\": 26100,\n    \"address\": \"127.0.0.1\",\n";
+
+        assert!(text.starts_with(start), "{text}");
+        assert!(text.contains("\"skillTrainingSpeedMult\": 1.0"), "{text}");
+        assert_eq!(load::<ServerConfig>(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn a_file_without_sections_keeps_its_settings() {
+        let path = test_file("no_sections");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let text = "{\"address\": \"0.0.0.0\", \"checkPasswords\": true, \"port\": 26100, \
+                    \"skillTrainingSpeedMult\": 5}";
+
+        fs::write(&path, text).unwrap();
+
+        let mut expected = ServerConfig::default();
+        expected.general.address = IpAddr::from([0, 0, 0, 0]);
+        expected.general.port = 26100;
+        expected.account.check_passwords = true;
+        expected.skills.skill_training_speed_mult = 5.0;
+
+        assert_eq!(load::<ServerConfig>(&path).unwrap(), expected);
+
+        // The second time, it's read from the sections
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("{\n  \"general\": {"), "{text}");
+        assert_eq!(load::<ServerConfig>(&path).unwrap(), expected);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
@@ -523,40 +538,45 @@ mod tests {
         let path = test_file("complete");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
 
-        let text = "{\"address\": \"0.0.0.0\", \"port\": 26100, \
-                    \"autoCreateAccounts\": false, \"checkPasswords\": true, \
-                    \"alphaClones\": true, \"startingIsk\": 5000, \
+        let text = "{\"general\": {\"address\": \"0.0.0.0\", \"port\": 26100, \
                     \"proxyPort\": 26102, \"imagePort\": 26101, \
                     \"featureFlagsPort\": 26443, \"gatewayPort\": 26103, \
-                    \"certificatesFolder\": \"C:/certs\", \"logReplies\": true}";
+                    \"certificatesFolder\": \"C:/certs\", \"logReplies\": true}, \
+                    \"account\": {\"autoCreateAccounts\": false, \"checkPasswords\": true, \
+                    \"alphaClones\": true, \"startingIsk\": 5000}, \
+                    \"skills\": {\"mctEnabledForAlpha\": true, \"mctEnabledForOmega\": false, \
+                    \"skillTrainingSpeedMult\": 10}}";
 
         fs::write(&path, text).unwrap();
 
         let config: ServerConfig = load(&path).unwrap();
 
-        assert_eq!(config.address, IpAddr::from([0, 0, 0, 0]));
-        assert!(!config.auto_create_accounts);
-        assert!(config.check_passwords);
-        assert!(config.alpha_clones);
-        assert_eq!(config.starting_isk, 5000);
-        assert_eq!(config.proxy_port, 26102);
-        assert_eq!(config.image_port, 26101);
-        assert_eq!(config.feature_flags_port, 26443);
-        assert_eq!(config.gateway_port, 26103);
-        assert_eq!(config.certificates_folder, PathBuf::from("C:/certs"));
-        assert!(config.log_replies);
+        let expected = ServerConfig {
+            general: General {
+                address: IpAddr::from([0, 0, 0, 0]),
+                port: 26100,
+                proxy_port: 26102,
+                image_port: 26101,
+                feature_flags_port: 26443,
+                gateway_port: 26103,
+                certificates_folder: PathBuf::from("C:/certs"),
+                log_replies: true,
+            },
+            account: Account {
+                auto_create_accounts: false,
+                check_passwords: true,
+                alpha_clones: true,
+                starting_isk: 5000,
+            },
+            skills: Skills {
+                mct_enabled_for_alpha: true,
+                mct_enabled_for_omega: false,
+                skill_training_speed_mult: 10.0,
+            },
+        };
+
+        assert_eq!(config, expected);
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
-    }
-
-    #[test]
-    fn certificates_are_with_the_settings_unless_set() {
-        let folder = Path::new("config");
-        let mut config = ServerConfig::default();
-
-        assert_eq!(config.certificates_in(folder), folder.join("certificates"));
-
-        config.certificates_folder = PathBuf::from("C:/certs");
-        assert_eq!(config.certificates_in(folder), PathBuf::from("C:/certs"));
     }
 
     #[test]
@@ -618,22 +638,46 @@ mod tests {
     fn a_byte_order_mark_is_skipped() {
         let path = test_file("byte_order_mark");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "\u{feff}{\"address\": \"0.0.0.0\", \"port\": 26100}").unwrap();
+        fs::write(&path, "\u{feff}{\"general\": {\"port\": 26100}}").unwrap();
 
         let config: ServerConfig = load(&path).unwrap();
 
-        assert_eq!(config.port, 26100);
+        assert_eq!(config.general.port, 26100);
     }
 
     #[test]
     fn mistakes_are_reported_and_the_file_left_alone() {
         let mistakes = [
             ("typo", "{\n  \"prot\": 26100\n}", "unknown field `prot`"),
-            ("too_big", "{\n  \"port\": 70000\n}", "line 2 column"),
+            (
+                "typo_in_a_section",
+                "{\n  \"general\": {\n    \"prot\": 26100\n  }\n}",
+                "unknown field `prot`",
+            ),
+            (
+                "too_big",
+                "{\n  \"general\": {\n    \"port\": 70000\n  }\n}",
+                "line 3 column",
+            ),
             (
                 "not_an_address",
-                "{\n  \"address\": \"localhost\"\n}",
-                "line 2 column",
+                "{\n  \"general\": {\n    \"address\": \"localhost\"\n  }\n}",
+                "line 3 column",
+            ),
+            (
+                "not_an_address_outside",
+                "{\n  \"port\": 26100,\n  \"address\": \"localhost\"\n}",
+                "address: invalid IP address",
+            ),
+            (
+                "typo_outside",
+                "{\n  \"port\": 26100,\n  \"adress\": \"0.0.0.0\"\n}",
+                "unknown field `adress`",
+            ),
+            (
+                "inside_and_outside",
+                "{\n  \"port\": 26100,\n  \"general\": { \"port\": 26200 }\n}",
+                "unknown field `port`",
             ),
             (
                 "no_comma",
@@ -660,18 +704,17 @@ mod tests {
 
     #[test]
     fn arguments_win_over_the_file() {
-        let mut config = ServerConfig {
-            address: IpAddr::from([10, 0, 0, 1]),
-            ..ServerConfig::default()
-        };
+        let mut config = ServerConfig::default();
+        config.general.address = IpAddr::from([10, 0, 0, 1]);
 
         let args = strings(&["--port", "26100", "--certificates", "/certificates"]);
 
         parse_arguments(&args).unwrap().apply(&mut config);
 
-        assert_eq!(config.port, 26100);
-        assert_eq!(config.certificates_folder, PathBuf::from("/certificates"));
-        assert_eq!(config.address, IpAddr::from([10, 0, 0, 1]));
+        let general = config.general;
+        assert_eq!(general.port, 26100);
+        assert_eq!(general.certificates_folder, PathBuf::from("/certificates"));
+        assert_eq!(general.address, IpAddr::from([10, 0, 0, 1]));
     }
 
     #[test]

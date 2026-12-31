@@ -93,7 +93,7 @@ pub fn launch(
 
     let settings = setup::load_settings(client::config_folder()?)?;
     let address = settings.start.server_address;
-    let proxy = SocketAddr::new(address, settings.server.proxy_port);
+    let proxy = SocketAddr::new(address, settings.server.general.proxy_port);
 
     match server::health(proxy) {
         Health::Up => {}
@@ -111,8 +111,8 @@ pub fn launch(
 
     let server = start::Server {
         address,
-        game_port: settings.server.port,
-        proxy_port: settings.server.proxy_port,
+        game_port: settings.server.general.port,
+        proxy_port: settings.server.general.proxy_port,
     };
 
     let mut command = start::command(&client.folder, &server)?;

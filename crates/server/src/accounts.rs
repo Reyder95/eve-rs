@@ -130,7 +130,7 @@ pub fn log_in(
 
     match found {
         Some(account) => {
-            if config.check_passwords && account.password_hash != password_hash {
+            if config.account.check_passwords && account.password_hash != password_hash {
                 return Err(Refused::WrongPassword(account.name));
             }
 
@@ -140,11 +140,11 @@ pub fn log_in(
             })
         }
         None => {
-            if !config.auto_create_accounts {
+            if !config.account.auto_create_accounts {
                 return Err(Refused::UnknownAccount(name.to_string()));
             }
 
-            let omega = !config.alpha_clones;
+            let omega = !config.account.alpha_clones;
 
             match create(database, name, password_hash, omega) {
                 Ok(account) => Ok(LoggedIn {
@@ -234,10 +234,8 @@ mod tests {
         let database = new_database();
         let omega = ServerConfig::default();
 
-        let alpha = ServerConfig {
-            alpha_clones: true,
-            ..ServerConfig::default()
-        };
+        let mut alpha = ServerConfig::default();
+        alpha.account.alpha_clones = true;
 
         log_in(&database, "Scarlet", b"hash", &omega).unwrap();
         log_in(&database, "Crimson", b"hash", &alpha).unwrap();
@@ -254,10 +252,8 @@ mod tests {
     fn the_first_password_is_the_one_that_counts() {
         let database = new_database();
 
-        let config = ServerConfig {
-            check_passwords: true,
-            ..ServerConfig::default()
-        };
+        let mut config = ServerConfig::default();
+        config.account.check_passwords = true;
 
         log_in(&database, "Scarlet", b"first", &config).unwrap();
 
@@ -282,10 +278,8 @@ mod tests {
     fn unknown_names_are_refused_when_accounts_are_not_made_automatically() {
         let database = new_database();
 
-        let config = ServerConfig {
-            auto_create_accounts: false,
-            ..ServerConfig::default()
-        };
+        let mut config = ServerConfig::default();
+        config.account.auto_create_accounts = false;
 
         assert_eq!(
             refused(log_in(&database, "Scarlet", b"hash", &config)),

@@ -10,7 +10,7 @@ use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
 use crate::services::character_details::selection_details;
-use crate::services::subscription::subscription_end;
+use crate::services::subscription::{subscription_end, training_slots};
 use crate::services::values::{argument, integer_at, integer_named, key_val, text, text_at};
 use crate::services::{Answer, Caller};
 
@@ -98,7 +98,7 @@ fn create_character(call: &Call, caller: &Caller, server: &Server) -> Answer {
         &server.lock_database(),
         &server.game_data,
         caller.account_id,
-        server.config.starting_isk,
+        server.config.account.starting_isk,
         &choices,
     );
 
@@ -160,10 +160,16 @@ fn selection_data(caller: &Caller, server: &Server) -> Answer {
         }
     };
 
-    // Training slots and wars don't exist yet
+    let mut slots = Vec::new();
+
+    for (_, end) in training_slots(caller, &server.config) {
+        slots.push(key_val(vec![("trainingEnds", PyValue::PyInteger(end))]));
+    }
+
+    // Wars don't exist yet
     Answer::Result(PyValue::PyTuple(vec![
         PyValue::PyList(vec![account_details(caller)]),
-        PyValue::PyTuple(vec![]),
+        PyValue::PyTuple(slots),
         PyValue::PyList(characters),
         PyValue::PyList(vec![]),
     ]))
@@ -223,9 +229,12 @@ mod tests {
             ("maxCharacterSlots", PyValue::PyInteger(3)),
         ]);
 
+        let end = PyValue::PyInteger(157_469_184_000_000_000);
+        let slot = key_val(vec![("trainingEnds", end)]);
+
         let expected = PyValue::PyTuple(vec![
             PyValue::PyList(vec![account]),
-            PyValue::PyTuple(vec![]),
+            PyValue::PyTuple(vec![slot.clone(), slot]),
             PyValue::PyList(vec![]),
             PyValue::PyList(vec![]),
         ]);

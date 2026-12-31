@@ -227,7 +227,8 @@ pub fn proxy_address() -> Result<SocketAddr, String> {
         Err(error) => return Err(error.to_string()),
     };
 
-    Ok(SocketAddr::new(start.server_address, server.proxy_port))
+    let port = server.general.proxy_port;
+    Ok(SocketAddr::new(start.server_address, port))
 }
 
 /// Reads until the process closes `output`.

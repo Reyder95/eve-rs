@@ -141,8 +141,8 @@ fn handle(path: &str, asked: &Asked, server: &Server) -> Result<Value, Failed> {
 fn describe(server: &Server) -> Value {
     json!({
         "id": server.id,
-        "checkPasswords": server.config.check_passwords,
-        "autoCreateAccounts": server.config.auto_create_accounts,
+        "checkPasswords": server.config.account.check_passwords,
+        "autoCreateAccounts": server.config.account.auto_create_accounts,
     })
 }
 
@@ -172,7 +172,7 @@ fn sign_in(asked: &Asked, server: &Server) -> Result<Value, Failed> {
     };
 
     // Without one, nobody could log in to the account once checkPasswords is on
-    if !found && server.config.auto_create_accounts && password_hash.is_empty() {
+    if !found && server.config.account.auto_create_accounts && password_hash.is_empty() {
         let message = "a new account needs a password";
         return Err(failed(StatusCode::BAD_REQUEST, "noPassword", message));
     }
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn the_password_counts_when_the_server_checks_it() {
         let mut server = server();
-        server.config.check_passwords = true;
+        server.config.account.check_passwords = true;
 
         // The first time creates the account
         let right = json!({ "account": "Crimson", "passwordHash": HASH });
@@ -469,7 +469,7 @@ mod tests {
         ask(&server, path, crimson.clone()).unwrap();
         assert!(exists(&server, "Crimson"));
 
-        server.config.auto_create_accounts = false;
+        server.config.account.auto_create_accounts = false;
 
         // An account that exists can still be signed in to
         assert!(ask(&server, path, crimson).is_ok());
