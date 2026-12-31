@@ -5,10 +5,11 @@ use wire::{DbType, PyValue};
 use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
-use crate::services::Answer;
 use crate::services::character::asked_about;
 use crate::services::character::decorations::medals;
+use crate::services::corporation_details;
 use crate::services::values::{empty_table, rowset, set, text};
+use crate::services::{Answer, Caller};
 
 const OFFICE_COLUMNS: &[(&str, DbType)] = &[
     ("leaseID", DbType::I8),
@@ -30,10 +31,15 @@ const SHARE_COLUMNS: &[&str] = &["corporationID", "shares"];
 /// How many titles a corporation can give its members.
 const TITLES: i64 = 16;
 
-/// Answers for `corpRegistry`, `corporationSvc`, `officeManager`, `warRegistry` and
-/// `itemLocking`.
-pub fn call(call: &Call, server: &Server) -> Answer {
+/// Answers for `corpRegistry`, `corporationSvc`, `corpmgr`, `officeManager`, `warRegistry`,
+/// `warsInfoMgr` and `itemLocking`.
+pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
+        "GetPublicInfo" => corporation_details::public_info(call, server),
+        "GetCorporations" => corporation_details::corporation_row(call, server),
+        "GetCorporation" => corporation_details::own_corporation_row(caller, server),
+        // What an NPC corporation buys and sells on the market. Nothing yet
+        "GetCorpInfo" => Answer::Result(PyValue::PyList(vec![])),
         "GetInfoWindowDataForChar" => membership(call, server),
         "GetEmployementRecordAndCharacterTransfers" => employment(call, server),
         // Corporations award medals
@@ -44,6 +50,7 @@ pub fn call(call: &Call, server: &Server) -> Answer {
         "GetAggressionSettings" => Answer::Result(aggression_settings()),
         "GetMyCorporationsOffices" => Answer::Result(empty_table(OFFICE_COLUMNS)),
         "GetWars" => Answer::Result(PyValue::PyDict(vec![])),
+        "GetWarsByOwnerID" => Answer::Result(PyValue::PyList(vec![])),
         // Nobody owns shares yet
         "GetSharesByShareholder" => Answer::Result(rowset(SHARE_COLUMNS, vec![])),
         // To join other corporations
@@ -127,7 +134,7 @@ mod tests {
     use crate::services::tests::{answer_in_game, bob_in_game, call_to};
 
     fn ask_about_bob(service: &str, method: &str) -> String {
-        let (server, _) = bob_in_game();
+        let (server, caller) = bob_in_game();
 
         server
             .lock_database()
@@ -137,7 +144,7 @@ mod tests {
         let mut call = call_to(service, method);
         call.args = PyValue::PyTuple(vec![PyValue::PyInteger(90_000_001)]);
 
-        match super::call(&call, &server) {
+        match super::call(&call, &caller, &server) {
             Answer::Result(answer) => answer.to_string(),
             other => panic!("expected a result, got {other:?}"),
         }
@@ -209,5 +216,7 @@ mod tests {
         );
 
         assert_eq!(answer_in_game("warRegistry", "GetWars"), "{}");
+        assert_eq!(answer_in_game("warsInfoMgr", "GetWarsByOwnerID"), "[]");
+        assert_eq!(answer_in_game("corporationSvc", "GetCorpInfo"), "[]");
     }
 }

@@ -7,6 +7,7 @@ use crate::client::Server;
 use crate::packet::Call;
 use crate::services::Answer;
 use crate::services::character_details::{owner_columns, owner_row};
+use crate::services::corporation_details::station_systems;
 use crate::services::inventory::naming::location_values;
 use crate::services::values::{set, text};
 
@@ -17,6 +18,7 @@ pub fn call(call: &Call, server: &Server) -> Answer {
         // Planets the client won't offer for planetary production. None until static data
         "GetBlackListedPlanets" => Answer::Result(set(vec![])),
         "GetOldStationData" => Answer::Result(PyValue::PyList(vec![])),
+        "GetStationSolarSystemsByOwner" => station_systems(call, server),
         // Prices by item type. The client shows no estimate for a type that isn't here, and
         // there are none until static data brings each type's base price
         "GetAverageMarketPrices" => Answer::Result(PyValue::PyDict(vec![])),

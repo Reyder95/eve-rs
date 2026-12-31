@@ -10,6 +10,7 @@ pub mod character_details;
 mod configuration;
 mod contracts;
 mod corporation;
+mod corporation_details;
 mod dogma;
 mod insurance;
 pub mod inventory;
@@ -133,11 +134,13 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "jumpTimers" => character::crimewatch::call(call),
         "bountyProxy" => character::crimewatch::call(call),
         "facWarMgr" => character::decorations::call(call),
-        "corpRegistry" => corporation::call(call, server),
-        "corporationSvc" => corporation::call(call, server),
-        "officeManager" => corporation::call(call, server),
-        "warRegistry" => corporation::call(call, server),
-        "itemLocking" => corporation::call(call, server),
+        "corpRegistry" => corporation::call(call, caller, server),
+        "corporationSvc" => corporation::call(call, caller, server),
+        "corpmgr" => corporation::call(call, caller, server),
+        "officeManager" => corporation::call(call, caller, server),
+        "warRegistry" => corporation::call(call, caller, server),
+        "warsInfoMgr" => corporation::call(call, caller, server),
+        "itemLocking" => corporation::call(call, caller, server),
         "agentMgr" => agents::call(call),
         "station" => station::call(call, caller, server),
         "stationSvc" => station::call(call, caller, server),
@@ -313,8 +316,13 @@ pub mod tests {
         let corporation = Corporation {
             id: 5,
             name: "Boat Club".to_string(),
+            ticker: "BOAT".to_string(),
             faction_id: Some(50),
             headquarters_id: Some(2001),
+            ceo_id: None,
+            shares: 1000,
+            tax_rate: 0.25,
+            closed: false,
         };
 
         let mut races = HashMap::new();

@@ -27,7 +27,7 @@ pub use crate::origins::{Bloodline, Race, School};
 pub const STATIC_FILE: &str = "static.db";
 
 /// Goes up whenever any table changes. A file with another version has to be made again.
-const VERSION: u32 = 6;
+const VERSION: u32 = 7;
 
 const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
@@ -285,8 +285,13 @@ mod tests {
         let corporation = Corporation {
             id: 5,
             name: "Boat Club".to_string(),
+            ticker: "BOAT".to_string(),
             faction_id: Some(50),
             headquarters_id: Some(2999),
+            ceo_id: Some(3000),
+            shares: 1000,
+            tax_rate: 0.25,
+            closed: true,
         };
 
         let race = Race {

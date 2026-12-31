@@ -50,6 +50,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
             PyValue::PyBool(false),
         ])),
         "GetLocalOccupationState" => occupation(caller, server),
+        // The incursions happening now. The Agency window can't open without it
+        "GetIncursionGlobalReport" => Answer::Result(PyValue::PyList(vec![])),
         _ => Answer::Unhandled,
     }
 }
@@ -134,6 +136,11 @@ mod tests {
 
         assert_eq!(occupation, "(200, None)");
         assert_eq!(structures, "[]");
+    }
+
+    #[test]
+    fn there_are_no_incursions() {
+        assert_eq!(answer_in_game("map", "GetIncursionGlobalReport"), "[]");
     }
 
     #[test]
