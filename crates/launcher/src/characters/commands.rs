@@ -2,7 +2,7 @@
 
 use config::ExternalServer;
 use tauri::async_runtime;
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager};
 
 use crate::characters::view::{self, SetView};
 use crate::characters::{self, Characters, EXTERNAL, InUse, Login};
@@ -17,7 +17,10 @@ pub async fn server_sets(app: AppHandle) -> Result<Vec<SetView>, String> {
         app.state::<Characters>().with(|sets| {
             let in_use = InUse::ask()?;
             characters::refresh(sets, &in_use);
-            Ok(view::all(sets, &in_use))
+
+            let mut views = view::all(sets, &in_use);
+            view::show_starting(&mut views, &app.state::<Clients>());
+            Ok(views)
         })
     };
 
@@ -33,13 +36,11 @@ pub async fn sign_in(
     set: String,
     account: String,
     password: String,
-    create: bool,
 ) -> Result<(), String> {
     let work = move || {
         let login = Login {
             account: &account,
             password: &password,
-            create,
         };
 
         app.state::<Characters>()
@@ -79,11 +80,11 @@ pub async fn confirm_address(app: AppHandle, set: String, address: String) -> Re
 }
 
 /// Starts the client logged in to the account. Without a character, it opens on the account's
-/// character selection, which is where one is created.
+/// character selection, which is where one is created. The launcher isn't minimized, so another
+/// character can be started.
 #[tauri::command]
 pub async fn play_character(
     app: AppHandle,
-    window: WebviewWindow,
     set: String,
     account: String,
     character: Option<i64>,
@@ -96,19 +97,21 @@ pub async fn play_character(
                 characters::login_code(sets, &in_use, &set, &account, character)
             })?;
 
-            Ok(Some(CodeLogin { code, character }))
+            Ok(Some(CodeLogin {
+                code,
+                character,
+                set: set.clone(),
+                account: account.clone(),
+            }))
         };
 
         game::launch(&app.state::<Clients>(), log_in)
     };
 
     match async_runtime::spawn_blocking(work).await {
-        Ok(result) => result?,
-        Err(error) => return Err(error.to_string()),
+        Ok(result) => result,
+        Err(error) => Err(error.to_string()),
     }
-
-    game::minimize_launcher(&window);
-    Ok(())
 }
 
 /// Sets the launcher to another server. Switching to an external one stops the server if it was

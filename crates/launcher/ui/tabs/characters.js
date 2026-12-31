@@ -30,6 +30,14 @@ let sets = null;
 // The set being shown, or null for the one in use
 let shownId = null;
 
+// The key of the account Play was pressed for, until the client's window opens. From then on the
+// server sets say whether it's starting
+let pressed = null;
+
+// The character last started for each account, which shows the loading circle. It's null for
+// creating one
+const lastStarted = new Map();
+
 // Counts the refreshes, so an answer that arrives after a newer one started is discarded
 let lastRefresh = 0;
 
@@ -133,10 +141,6 @@ function showBar(set) {
 }
 
 function messageFor(set) {
-  if (!set.inUse) {
-    return "Switch to this server to play its characters";
-  }
-
   if (set.problem !== null) {
     return capitalized(set.problem);
   }
@@ -152,10 +156,7 @@ function showMoved(set) {
   moved.hidden = set.newAddress === null;
 
   if (set.newAddress !== null) {
-    movedText.textContent =
-      `This server was last at ${set.name} and now answers at ${set.newAddress}. ` +
-      "Another server could be using its ID. Your sign-ins aren't sent until you confirm the " +
-      "new address";
+    movedText.textContent = `${set.name} → ${set.newAddress}`;
   }
 }
 
@@ -188,7 +189,7 @@ function cantPlay(set) {
 
 function showAccounts(set) {
   const reason = cantPlay(set);
-  const data = JSON.stringify([set, reason]);
+  const data = JSON.stringify([set, reason, pressed]);
 
   if (data === built) {
     return;
@@ -212,6 +213,12 @@ function accountCard(set, account, reason) {
   const card = element("div", "card account");
   const head = element("div", "account-head");
   head.append(element("h3", "", account.name));
+
+  if (isStarting(set, account)) {
+    head.append(element("span", "badge", "Starting"));
+  } else if (account.loggedIn && account.inGame === null) {
+    head.append(element("span", "badge good", "Selecting Character"));
+  }
 
   if (!account.signedIn) {
     head.append(element("span", "badge bad", "Signed Out"));
@@ -244,6 +251,11 @@ function characterRow(set, account, character, reason) {
   const where = [character.ship, character.station].filter((text) => text !== null);
 
   about.append(element("b", "", character.name));
+
+  if (account.inGame === character.id) {
+    about.append(element("span", "badge good", "In Game"));
+  }
+
   about.append(element("p", "note", where.join(" · ")));
 
   row.append(about);
@@ -253,12 +265,55 @@ function characterRow(set, account, character, reason) {
 
 function playButton(text, set, account, character, reason) {
   const play = button(text, "primary", () => {
-    playGame("play_character", { set: set.id, account: account.name, character }).then(refresh);
+    startCharacter(set, account, character);
   });
 
-  play.disabled = reason !== "" || !account.signedIn;
-  play.title = account.signedIn ? reason : "Sign in to the account first";
+  play.title = accountReason(set, account) || reason;
+  play.disabled = play.title !== "";
+
+  const isLastStarted = lastStarted.get(accountKey(set, account)) === character;
+  play.classList.toggle("loading", isLastStarted && isStarting(set, account));
   return play;
+}
+
+function accountKey(set, account) {
+  return JSON.stringify([set.id, account.name]);
+}
+
+async function startCharacter(set, account, character) {
+  pressed = accountKey(set, account);
+  lastStarted.set(pressed, character);
+
+  await playGame("play_character", { set: set.id, account: account.name, character });
+  await refresh();
+
+  pressed = null;
+  show();
+}
+
+function isStarting(set, account) {
+  if (account.loggedIn) {
+    return false;
+  }
+
+  return account.starting || pressed === accountKey(set, account);
+}
+
+// Why the account can't be played, or "" if it can. An account can only be logged in once
+function accountReason(set, account) {
+  if (!account.signedIn) {
+    return "Sign in to the account first";
+  }
+
+  if (isStarting(set, account)) {
+    return "A client is starting for this account";
+  }
+
+  if (account.loggedIn) {
+    return "This account is already logged in";
+  }
+
+  return "";
 }
 
 function element(tag, className, text = "") {

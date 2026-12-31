@@ -14,6 +14,7 @@ use crate::clock;
 use crate::connection::Connection;
 use crate::handshake::{self, Handshake, Outcome, Session};
 use crate::launcher::codes::{self, LoginCodes};
+use crate::players::{Login, Players};
 use crate::services::Caller;
 use crate::text;
 
@@ -26,6 +27,10 @@ const PLAYERS_ONLINE: i64 = 0;
 /// CCP's client IDs count connections in steps of this, plus the node ID.
 const CLIENT_ID_STEP: i64 = 10_000_000_000;
 
+/// The client's code for a connection the server closed. It has no code for an account that
+/// logged in again.
+const DISCONNECTED: &str = "CLIENTDISCONNECTED";
+
 /// What every connection shares.
 pub struct Server {
     pub config: ServerConfig,
@@ -37,6 +42,7 @@ pub struct Server {
     /// What launchers recognise this server by.
     pub id: String,
     pub login_codes: LoginCodes,
+    pub players: Players,
 }
 
 impl Server {
@@ -64,15 +70,43 @@ pub async fn run(mut connection: Connection, number: usize, peer: SocketAddr, se
         caller.account_name
     );
 
-    let mut client = Client::new(number, session, caller);
+    let login = server.players.log_in(caller.account_id, number);
+    let client = Client::new(number, session, caller);
 
+    play(connection, number, client, &login, &server).await;
+}
+
+/// Answers the client until it leaves or its account logs in again.
+async fn play(
+    mut connection: Connection,
+    number: usize,
+    mut client: Client,
+    login: &Login<'_>,
+    server: &Server,
+) {
     loop {
-        let value = match receive(&mut connection, number).await {
+        let received = tokio::select! {
+            biased;
+
+            () = login.replaced() => {
+                println!("Connection {number} disconnected: its account logged in again");
+
+                let closed = handshake::transport_closed(DISCONNECTED);
+                send(&mut connection, number, &closed).await;
+                return;
+            }
+            received = receive(&mut connection, number) => received,
+        };
+
+        let value = match received {
             Some(value) => value,
             None => return,
         };
 
-        for message in &client.answer(&value, &server) {
+        let messages = client.answer(&value, server);
+        login.set_character(client.character_id());
+
+        for message in &messages {
             if !send(&mut connection, number, message).await {
                 return;
             }
@@ -271,7 +305,62 @@ pub fn shown(value: &PyValue) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{ACCOUNT_ID, server};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    use crate::packet::tests::call_to_service;
+    use crate::services::tests::{ACCOUNT_ID, caller, create_character, server};
+    use crate::session::tests::session;
+
+    #[tokio::test]
+    async fn logging_in_again_disconnects_the_client_that_was_playing() {
+        let server = server();
+        let bob = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut socket = TcpStream::connect(address).await.unwrap();
+        let (accepted, _) = listener.accept().await.unwrap();
+        let connection = Connection::new(accepted).unwrap();
+
+        let login = server.players.log_in(ACCOUNT_ID, 1);
+        let client = Client::new(1, session(), caller());
+        let playing = play(connection, 1, client, &login, &server);
+
+        let log_in_again = async {
+            let args = vec![
+                PyValue::PyInteger(bob),
+                PyValue::PyNone,
+                PyValue::PyBool(false),
+            ];
+
+            let select = call_to_service("charUnboundMgr", "SelectCharacterID", args);
+            let message = wire::frame(&wire::encode(&select)).unwrap();
+            socket.write_all(&message).await.unwrap();
+
+            // The replies arrive once the character is in the game
+            socket.readable().await.unwrap();
+            let online = server.players.find(ACCOUNT_ID).unwrap();
+            assert_eq!(online.character_id, Some(bob));
+
+            server.players.log_in(ACCOUNT_ID, 2)
+        };
+
+        let ((), second) = tokio::join!(playing, log_in_again);
+
+        let mut received = Vec::new();
+        socket.read_to_end(&mut received).await.unwrap();
+
+        let closed = handshake::transport_closed(DISCONNECTED);
+        assert!(received.ends_with(&wire::frame(&wire::encode(&closed)).unwrap()));
+
+        // The new login stays after the old one ends
+        drop(login);
+        assert!(server.players.find(ACCOUNT_ID).is_some());
+
+        drop(second);
+        assert!(server.players.find(ACCOUNT_ID).is_none());
+    }
 
     #[test]
     fn a_login_code_logs_in_without_the_password() {

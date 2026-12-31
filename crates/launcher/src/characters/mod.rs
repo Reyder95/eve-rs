@@ -186,6 +186,8 @@ fn has_moved(sets: &ServerSets, in_use: &InUse) -> bool {
 
 /// Updates the characters of every account signed in to the server in use.
 fn refresh(sets: &mut ServerSets, in_use: &InUse) {
+    sets.clear_logins();
+
     let (address, server) = match (in_use.address, &in_use.server) {
         (Some(address), Some(server)) => (address, server),
         _ => return,
@@ -210,7 +212,11 @@ fn refresh(sets: &mut ServerSets, in_use: &InUse) {
         }
 
         match requests::characters(address, &account.key) {
-            Ok(characters) => account.characters = characters,
+            Ok(list) => {
+                account.characters = list.characters;
+                account.logged_in = list.logged_in;
+                account.in_game = list.in_game;
+            }
             Err(Failed::NotSignedIn) => account.key.clear(),
             // The last known characters stay until the server answers again
             Err(_) => return,
@@ -221,9 +227,8 @@ fn refresh(sets: &mut ServerSets, in_use: &InUse) {
 /// What was typed to sign in.
 struct Login<'a> {
     account: &'a str,
-    /// Empty if the server doesn't check passwords.
+    /// Empty if the server doesn't need one.
     password: &'a str,
-    create: bool,
 }
 
 fn sign_in(
@@ -242,20 +247,22 @@ fn sign_in(
 
     let account = login.account.trim();
 
-    let signed_in = match requests::sign_in(ready.address, account, &hash, login.create) {
+    let signed_in = match requests::sign_in(ready.address, account, &hash) {
         Ok(signed_in) => signed_in,
         Err(failed) => return Err(failed.to_string()),
     };
 
-    let characters = match requests::characters(ready.address, &signed_in.key) {
-        Ok(characters) => characters,
+    let list = match requests::characters(ready.address, &signed_in.key) {
+        Ok(list) => list,
         Err(failed) => return Err(failed.to_string()),
     };
 
     let account = Account {
         name: signed_in.account,
         key: signed_in.key,
-        characters,
+        characters: list.characters,
+        logged_in: list.logged_in,
+        in_game: list.in_game,
     };
 
     if !ready.external {

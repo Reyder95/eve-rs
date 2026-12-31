@@ -20,18 +20,49 @@ const WINDOW_WAIT: Duration = Duration::from_secs(60);
 /// The gap between one look for the window and the next.
 const BETWEEN_LOOKS: Duration = Duration::from_millis(500);
 
+/// How long a client is taken to be logging in. Its login code doesn't work after this.
+const LOGIN_WAIT: Duration = Duration::from_secs(120);
+
 /// The clients started here.
 #[derive(Default)]
-pub struct Clients(Mutex<Vec<Child>>);
+pub struct Clients(Mutex<Vec<Started>>);
+
+struct Started {
+    client: Child,
+    at: Instant,
+    /// The server set and account it was started for. None for the normal login screen.
+    account: Option<(String, String)>,
+}
 
 impl Clients {
     pub fn any_running(&self) -> bool {
-        let mut clients = self.lock();
-        clients.retain_mut(|client| !matches!(client.try_wait(), Ok(Some(_))));
-        !clients.is_empty()
+        !self.running().is_empty()
     }
 
-    fn lock(&self) -> MutexGuard<'_, Vec<Child>> {
+    /// Whether a client was started for the account so recently that it may still be logging in.
+    pub fn starting(&self, set: &str, account: &str) -> bool {
+        for started in self.running().iter() {
+            let (its_set, its_account) = match &started.account {
+                Some(account) => account,
+                None => continue,
+            };
+
+            if its_set == set && its_account == account && started.at.elapsed() < LOGIN_WAIT {
+                return true;
+            }
+        }
+
+        false
+    }
+
+    /// The clients that haven't closed.
+    fn running(&self) -> MutexGuard<'_, Vec<Started>> {
+        let mut clients = self.lock();
+        clients.retain_mut(|started| !matches!(started.client.try_wait(), Ok(Some(_))));
+        clients
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Started>> {
         match self.0.lock() {
             Ok(clients) => clients,
             Err(poisoned) => poisoned.into_inner(),
@@ -44,6 +75,9 @@ pub struct CodeLogin {
     pub code: String,
     /// None opens the account's character selection.
     pub character: Option<i64>,
+    /// What the page calls the server set the account is in.
+    pub set: String,
+    pub account: String,
 }
 
 /// Starts a client and waits for its window to open. `log_in` is called right before it starts,
@@ -84,14 +118,23 @@ pub fn launch(
     let mut command = start::command(&client.folder, &server)?;
     start::hide_console(&mut command);
 
+    let mut account = None;
+
     if let Some(login) = log_in()? {
         start::log_in(&mut command, &login.code, login.character);
+        account = Some((login.set, login.account));
     }
 
+    let at = Instant::now();
     let mut client = start::start(command)?;
     let result = wait_for_window(&mut client);
 
-    clients.lock().push(client);
+    clients.lock().push(Started {
+        client,
+        at,
+        account,
+    });
+
     result
 }
 
@@ -128,7 +171,7 @@ fn wait_for_window(client: &mut Child) -> Result<(), String> {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
     #[test]
     fn a_client_that_closes_first_is_an_error() {
@@ -138,7 +181,40 @@ mod tests {
         assert!(error.contains("exit code 3"), "{error}");
 
         let clients = Clients::default();
-        clients.lock().push(client);
+        clients.lock().push(started(client, "Scarlet"));
         assert!(!clients.any_running());
+        assert!(!clients.starting("local", "Scarlet"));
+    }
+
+    #[test]
+    fn an_account_is_starting_until_its_client_closes() {
+        let clients = Clients::default();
+
+        // Waits for input that never comes
+        let mut command = Command::new("cmd");
+        command.args(["/c", "set /p wait="]).stdin(Stdio::piped());
+
+        let client = command.stdout(Stdio::null()).spawn().unwrap();
+        clients.lock().push(started(client, "Scarlet"));
+
+        assert!(clients.starting("local", "Scarlet"));
+        assert!(!clients.starting("local", "Crimson"));
+        assert!(!clients.starting("external:1", "Scarlet"));
+
+        {
+            let mut running = clients.lock();
+            running[0].client.kill().unwrap();
+            running[0].client.wait().unwrap();
+        }
+
+        assert!(!clients.starting("local", "Scarlet"));
+    }
+
+    fn started(client: Child, account: &str) -> Started {
+        Started {
+            client,
+            at: Instant::now(),
+            account: Some(("local".to_string(), account.to_string())),
+        }
     }
 }

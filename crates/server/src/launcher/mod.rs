@@ -39,8 +39,6 @@ struct Asked {
     account: String,
     /// The hash the client would send for the password, as hex.
     password_hash: String,
-    /// Creates the account instead of signing in to one that exists.
-    create: bool,
     key: String,
     character_id: Option<i64>,
 }
@@ -148,7 +146,7 @@ fn describe(server: &Server) -> Value {
     })
 }
 
-/// Signing in only creates an account when asked to, so a mistyped name doesn't make one.
+/// Signs in to the account. If it doesn't exist, it's created when the config allows that.
 fn sign_in(asked: &Asked, server: &Server) -> Result<Value, Failed> {
     let name = asked.account.trim();
 
@@ -173,33 +171,29 @@ fn sign_in(asked: &Asked, server: &Server) -> Result<Value, Failed> {
         Err(error) => return Err(server_error(&error.to_string())),
     };
 
-    if found && asked.create {
-        let message = format!("the account {name} already exists");
-        return Err(failed(StatusCode::CONFLICT, "nameTaken", &message));
-    }
-
-    if !found && !asked.create {
-        let message = format!("the account {name} doesn't exist");
-        return Err(failed(StatusCode::NOT_FOUND, "unknownAccount", &message));
-    }
-
     // Without one, nobody could log in to the account once checkPasswords is on
-    if asked.create && password_hash.is_empty() {
+    if !found && server.config.auto_create_accounts && password_hash.is_empty() {
         let message = "a new account needs a password";
         return Err(failed(StatusCode::BAD_REQUEST, "noPassword", message));
     }
 
-    let account = match accounts::log_in(&database, name, &password_hash, &server.config) {
-        Ok(logged_in) => logged_in.account,
+    let logged_in = match accounts::log_in(&database, name, &password_hash, &server.config) {
+        Ok(logged_in) => logged_in,
         Err(refused) => return Err(sign_in_refused(refused)),
     };
+
+    let account = logged_in.account;
 
     let key = match sign_ins::create(&database, account.id) {
         Ok(key) => key,
         Err(reason) => return Err(server_error(&reason)),
     };
 
-    println!("Launcher: signed in to {}", account.name);
+    if logged_in.created {
+        println!("Launcher: created the account {}", account.name);
+    } else {
+        println!("Launcher: signed in to {}", account.name);
+    }
 
     Ok(json!({ "account": account.name, "key": key }))
 }
@@ -217,16 +211,20 @@ fn sign_in_refused(refused: Refused) -> Failed {
             let message = "wrong password";
             failed(StatusCode::UNAUTHORIZED, "wrongPassword", message)
         }
-        Refused::UnknownAccount(_) => {
-            let message = "this server doesn't allow new accounts";
-            failed(StatusCode::FORBIDDEN, "noNewAccounts", message)
+        Refused::UnknownAccount(name) => {
+            let message = format!(
+                "the account {name} doesn't exist, and this server doesn't allow new accounts"
+            );
+
+            failed(StatusCode::FORBIDDEN, "noNewAccounts", &message)
         }
         Refused::BadCode => server_error("a login code was used to sign in"),
         Refused::Database(error) => server_error(&error.to_string()),
     }
 }
 
-/// The account's characters, with what the launcher shows about each.
+/// The account's characters, with what the launcher shows about each. `inGame` is the ID of the
+/// one being played.
 fn characters(asked: &Asked, server: &Server) -> Result<Value, Failed> {
     let (account, characters) = signed_in(asked, server)?;
     let mut list = Vec::new();
@@ -240,7 +238,20 @@ fn characters(asked: &Asked, server: &Server) -> Result<Value, Failed> {
         }));
     }
 
-    Ok(json!({ "account": account.name, "characters": list }))
+    let online = server.players.find(account.id);
+    let logged_in = online.is_some();
+
+    let in_game = match online {
+        Some(online) => online.character_id,
+        None => None,
+    };
+
+    Ok(json!({
+        "account": account.name,
+        "characters": list,
+        "loggedIn": logged_in,
+        "inGame": in_game,
+    }))
 }
 
 /// A code that logs the client in to the account. The client is told which character to select
@@ -367,6 +378,25 @@ mod tests {
     }
 
     #[test]
+    fn a_launcher_is_told_which_character_is_in_the_game() {
+        let server = server();
+        let key = scarlets_key(&server);
+
+        let logins = || {
+            let list = ask(&server, "/launcher/characters", json!({ "key": key })).unwrap();
+            (list["loggedIn"].clone(), list["inGame"].clone())
+        };
+
+        assert_eq!(logins(), (json!(false), json!(null)));
+
+        let login = server.players.log_in(ACCOUNT_ID, 1);
+        assert_eq!(logins(), (json!(true), json!(null)));
+
+        login.set_character(Some(5));
+        assert_eq!(logins(), (json!(true), json!(5)));
+    }
+
+    #[test]
     fn an_account_without_characters_gets_a_code_to_create_one() {
         let server = server();
         let key = scarlets_key(&server);
@@ -408,11 +438,12 @@ mod tests {
         let mut server = server();
         server.config.check_passwords = true;
 
-        let new = json!({ "account": "Crimson", "passwordHash": HASH, "create": true });
-        ask(&server, "/launcher/sign-in", new).unwrap();
-
+        // The first time creates the account
         let right = json!({ "account": "Crimson", "passwordHash": HASH });
-        assert!(ask(&server, "/launcher/sign-in", right).is_ok());
+
+        for _ in 0..2 {
+            assert!(ask(&server, "/launcher/sign-in", right.clone()).is_ok());
+        }
 
         let wrong = json!({ "account": "Crimson", "passwordHash": HASH.replace('1', "2") });
         assert_eq!(error(&server, "/launcher/sign-in", wrong), "wrongPassword");
@@ -422,26 +453,35 @@ mod tests {
     }
 
     #[test]
-    fn accounts_are_only_created_when_asked_for() {
+    fn a_new_account_is_created_if_the_server_allows_it() {
         let mut server = server();
         let path = "/launcher/sign-in";
+        let exists = |server: &Server, name| {
+            let found = accounts::find(&server.lock_database(), name).unwrap();
+            found.is_some()
+        };
 
-        let mistyped = json!({ "account": "Scarlett", "passwordHash": HASH });
-        assert_eq!(error(&server, path, mistyped), "unknownAccount");
-
-        let found = accounts::find(&server.lock_database(), "Scarlett").unwrap();
-        assert_eq!(found, None);
-
-        let taken = json!({ "account": "Scarlet", "passwordHash": HASH, "create": true });
-        assert_eq!(error(&server, path, taken), "nameTaken");
-
-        let no_password = json!({ "account": "Crimson", "create": true });
+        let no_password = json!({ "account": "Crimson" });
         assert_eq!(error(&server, path, no_password), "noPassword");
+        assert!(!exists(&server, "Crimson"));
+
+        let crimson = json!({ "account": "Crimson", "passwordHash": HASH });
+        ask(&server, path, crimson.clone()).unwrap();
+        assert!(exists(&server, "Crimson"));
 
         server.config.auto_create_accounts = false;
 
-        let new = json!({ "account": "Crimson", "passwordHash": HASH, "create": true });
-        assert_eq!(error(&server, path, new), "noNewAccounts");
+        // An account that exists can still be signed in to
+        assert!(ask(&server, path, crimson).is_ok());
+
+        for asked in [
+            json!({ "account": "Violet", "passwordHash": HASH }),
+            json!({ "account": "Violet" }),
+        ] {
+            assert_eq!(error(&server, path, asked), "noNewAccounts");
+        }
+
+        assert!(!exists(&server, "Violet"));
     }
 
     #[test]

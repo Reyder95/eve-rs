@@ -31,6 +31,12 @@ impl Client {
         }
     }
 
+    /// None while no character is selected.
+    pub fn character_id(&self) -> Option<i64> {
+        let character = self.caller.character.as_ref()?;
+        Some(character.id)
+    }
+
     /// What to send back for a message, in order: any notifications, then the reply. Some
     /// messages don't get a reply.
     pub fn answer(&mut self, message: &PyValue, server: &Server) -> Vec<PyValue> {

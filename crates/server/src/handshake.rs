@@ -332,7 +332,7 @@ pub fn refuse(code: &str) -> Vec<PyValue> {
 }
 
 /// The client turns this into a GPSTransportClosed exception and reads the code from it.
-fn transport_closed(code: &str) -> PyValue {
+pub fn transport_closed(code: &str) -> PyValue {
     let name = "carbon.common.script.net.GPSExceptions.GPSTransportClosed";
 
     let arguments = PyValue::PyTuple(vec![

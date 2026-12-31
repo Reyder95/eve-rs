@@ -62,8 +62,12 @@ pub struct SignedIn {
 }
 
 #[derive(Deserialize)]
-struct CharacterList {
-    characters: Vec<Character>,
+#[serde(rename_all = "camelCase")]
+pub struct CharacterList {
+    pub characters: Vec<Character>,
+    pub logged_in: bool,
+    /// The ID of the character being played.
+    pub in_game: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -82,25 +86,19 @@ pub fn describe(server: SocketAddr) -> Result<Description, Failed> {
     ask(server, "server", &json!({}))
 }
 
-/// An empty `password_hash` is for servers that don't check passwords.
-pub fn sign_in(
-    server: SocketAddr,
-    account: &str,
-    password_hash: &str,
-    create: bool,
-) -> Result<SignedIn, Failed> {
+/// The server creates the account if it doesn't exist and new ones are allowed. An empty
+/// `password_hash` is for servers that don't check passwords or allow new accounts.
+pub fn sign_in(server: SocketAddr, account: &str, password_hash: &str) -> Result<SignedIn, Failed> {
     let asked = json!({
         "account": account,
         "passwordHash": password_hash,
-        "create": create,
     });
 
     ask(server, "sign-in", &asked)
 }
 
-pub fn characters(server: SocketAddr, key: &str) -> Result<Vec<Character>, Failed> {
-    let list: CharacterList = ask(server, "characters", &json!({ "key": key }))?;
-    Ok(list.characters)
+pub fn characters(server: SocketAddr, key: &str) -> Result<CharacterList, Failed> {
+    ask(server, "characters", &json!({ "key": key }))
 }
 
 /// A one-time login code for the account. `character` is None for creating a character.

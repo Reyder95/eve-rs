@@ -666,6 +666,16 @@ h3 {
   white-space: nowrap;
 }
 
+.character .loading:disabled {
+  position: relative;
+  color: transparent;
+}
+
+.character .loading::after {
+  width: 18px;
+  height: 18px;
+}
+
 /* Signing in */
 
 #sign-in-form {
@@ -677,12 +687,6 @@ h3 {
   margin-bottom: 16px;
   color: var(--muted);
   font-size: 13px;
-}
-
-#sign-in-form .checkbox {
-  display: flex;
-  color: var(--text);
-  font-size: 15px;
 }
 
 #sign-in-form .actions {

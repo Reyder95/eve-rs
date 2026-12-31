@@ -34,6 +34,13 @@ pub struct Account {
     /// Empty once the server stops accepting it.
     pub key: String,
     pub characters: Vec<Character>,
+    /// Whether a client is logged in to it. Like `in_game`, it's only known while the server
+    /// answers, so it isn't saved.
+    #[serde(skip)]
+    pub logged_in: bool,
+    /// The ID of the character being played.
+    #[serde(skip)]
+    pub in_game: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,6 +77,16 @@ impl ServerSets {
         found
     }
 
+    /// Clears which accounts are logged in.
+    pub fn clear_logins(&mut self) {
+        for set in &mut self.sets {
+            for account in &mut set.accounts {
+                account.logged_in = false;
+                account.in_game = None;
+            }
+        }
+    }
+
     /// What goes in the file. A server is only saved once an account on it has a character.
     pub fn to_save(&self) -> ServerSets {
         let mut kept = ServerSets::default();
@@ -90,6 +107,7 @@ impl ServerSets {
             kept.sets.push(set);
         }
 
+        kept.clear_logins();
         kept
     }
 }
@@ -135,6 +153,8 @@ mod tests {
             name: name.to_string(),
             key: "key".to_string(),
             characters,
+            logged_in: false,
+            in_game: None,
         }
     }
 

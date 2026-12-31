@@ -124,6 +124,7 @@ pub mod tests {
     use crate::characters::saved;
     use crate::database;
     use crate::launcher::codes::LoginCodes;
+    use crate::players::Players;
 
     pub const ACCOUNT_ID: i64 = 1;
 
@@ -278,6 +279,7 @@ pub mod tests {
             first_session_id: 1,
             id: "test server".to_string(),
             login_codes: LoginCodes::default(),
+            players: Players::default(),
         }
     }
 

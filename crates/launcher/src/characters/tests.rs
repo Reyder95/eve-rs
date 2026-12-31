@@ -8,7 +8,8 @@ use std::thread;
 use super::*;
 use crate::characters::view::SetView;
 
-/// A server where every account has one character, and `accepts` is the key that works.
+/// A server where every account has one character, which is in the game. `accepts` is the key
+/// that works.
 struct StandIn {
     address: SocketAddr,
     accepts: Arc<Mutex<String>>,
@@ -68,7 +69,8 @@ fn answer(request: &str, accepts: &str) -> String {
 
     if request.starts_with("POST /launcher/characters ") {
         let bob = "{\"id\":1,\"name\":\"Bob\",\"ship\":\"Dinghy\",\"station\":null}";
-        return format!("HTTP/1.1 200 OK\r\n\r\n{{\"characters\":[{bob}]}}");
+        let logins = "\"loggedIn\":true,\"inGame\":1";
+        return format!("HTTP/1.1 200 OK\r\n\r\n{{\"characters\":[{bob}],{logins}}}");
     }
 
     if request.starts_with("POST /launcher/code ") {
@@ -100,7 +102,6 @@ impl StandIn {
 const SCARLET: Login = Login {
     account: "scarlet",
     password: "",
-    create: false,
 };
 
 fn view_in_use(sets: &ServerSets, in_use: &InUse) -> SetView {
@@ -125,7 +126,14 @@ fn signing_in_makes_the_server_set() {
     assert_eq!(view.name, "Local");
     assert_eq!(view.accounts[0].name, "Scarlet");
     assert_eq!(view.accounts[0].characters[0].name, "Bob");
-    assert_eq!(sets.to_save(), sets);
+    assert!(view.accounts[0].logged_in);
+    assert_eq!(view.accounts[0].in_game, Some(1));
+
+    // Everything is saved except who's logged in
+    let saved = sets.to_save();
+    assert_eq!(saved.sets[0].accounts[0].in_game, None);
+    sets.clear_logins();
+    assert_eq!(saved, sets);
 
     // Signing in again replaces the account
     sign_in(&mut sets, &in_use, LOCAL, &SCARLET).unwrap();
@@ -211,6 +219,8 @@ fn an_offline_server_shows_what_was_saved() {
 
     let view = view_in_use(&sets, &in_use);
     assert!(!view.online);
+    assert!(!view.accounts[0].logged_in);
+    assert_eq!(view.accounts[0].in_game, None);
     assert_eq!(view.id, set);
     assert_eq!(view.accounts[0].characters.len(), 1);
 }

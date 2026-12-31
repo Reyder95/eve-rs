@@ -13,6 +13,7 @@ mod handshake;
 mod items;
 mod launcher;
 mod packet;
+mod players;
 mod random;
 mod services;
 mod session;
@@ -36,6 +37,7 @@ use crate::client::Server;
 use crate::connection::Connection;
 use crate::launcher::codes::LoginCodes;
 use crate::launcher::server_id;
+use crate::players::Players;
 use crate::side_servers::{flags, gateway, images, proxy, tls};
 
 const USAGE: &str = "Usage: server [--config <folder>] [--data <folder>] [--certificates <folder>]
@@ -198,6 +200,7 @@ async fn main() {
         first_session_id: first_session_id(),
         id,
         login_codes: LoginCodes::default(),
+        players: Players::default(),
     });
 
     // Every port is open now. This is the only place it's set, so it can't fail
