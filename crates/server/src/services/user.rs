@@ -29,6 +29,7 @@ pub fn call(call: &Call) -> Answer {
         "GetRedeemTokens" => Answer::Result(empty_table(REDEEM_TOKEN_COLUMNS)),
         // The extra characters the account can train at once, and until when
         "GetMultiCharactersTrainingSlots" => Answer::Result(PyValue::PyDict(vec![])),
+        "UserLogOffCharacter" => Answer::Left,
         _ => Answer::Unhandled,
     }
 }

@@ -40,6 +40,8 @@ pub enum Answer {
     Result(PyValue),
     /// The player picked this character, which enters the game.
     Entered(Character),
+    /// The player logged the character off, and goes back to picking one.
+    Left,
     /// A bound object for the items in one place. This is the place's ID.
     Inventory(i64),
     /// The player's items changed. The client has to know what changed before it gets the result.
@@ -51,6 +53,10 @@ pub enum Answer {
     /// before it gets the result.
     Boarded {
         character: Character,
+        /// The new ship, if it was just made. The client has to have it before it's boarded.
+        created: Vec<Change>,
+        /// The old ship, if it was destroyed. The client can only lose it after it's left.
+        removed: Vec<Change>,
         result: PyValue,
     },
     /// The player can't do this. The client shows them the text.

@@ -172,6 +172,17 @@ impl Client {
 
                 Ok(PyValue::PyNone)
             }
+            Answer::Left => {
+                if let Some(character) = self.caller.character.take() {
+                    println!(
+                        "Connection {number} left the game as {} ({})",
+                        character.name, character.id
+                    );
+                }
+
+                // The client stays in the game without a yes. It clears its session by itself
+                Ok(PyValue::PyBool(true))
+            }
             Answer::Changed { result, changes } => {
                 println!(
                     "Connection {number} called {}.{}, {} item changes",
@@ -186,7 +197,12 @@ impl Client {
 
                 Ok(result)
             }
-            Answer::Boarded { character, result } => {
+            Answer::Boarded {
+                character,
+                created,
+                removed,
+                result,
+            } => {
                 let old_ship_id = match &self.caller.character {
                     Some(before) => before.ship_id,
                     None => None,
@@ -197,10 +213,18 @@ impl Client {
                     call.service, call.method, character.name
                 );
 
+                for notice in change_notices(&created, &server.game_data) {
+                    self.notify("OnItemsChanged", notice);
+                }
+
                 let change = session::change_ship(&self.session, old_ship_id, character.ship_id);
 
                 self.notifications.push(change);
                 self.caller.character = Some(character);
+
+                for notice in change_notices(&removed, &server.game_data) {
+                    self.notify("OnItemsChanged", notice);
+                }
 
                 Ok(result)
             }
@@ -294,6 +318,28 @@ mod tests {
         // Picking again is an error, and nothing changes
         assert_eq!(second.len(), 1);
         assert_eq!(fields(&second[0])[0], number(15));
+    }
+
+    #[test]
+    fn another_character_can_be_picked_after_logging_off() {
+        let server = server();
+        let bob = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let ann = create_character(&server.lock_database(), ACCOUNT_ID, "Ann");
+        let mut client = Client::new(1, session(), caller());
+
+        let pick_bob = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(bob)]);
+        let pick_ann = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(ann)]);
+        let log_off = call_to_service("userSvc", "UserLogOffCharacter", vec![]);
+
+        client.answer(&pick_bob, &server);
+        assert_eq!(client.character_id(), Some(bob));
+
+        let (payload, _) = answer(&mut client, &log_off, &server);
+        assert_eq!(payload.to_string(), "(SubStream(True),)");
+        assert_eq!(client.character_id(), None);
+
+        assert_eq!(client.answer(&pick_ann, &server).len(), 2);
+        assert_eq!(client.character_id(), Some(ann));
     }
 
     #[test]
@@ -452,6 +498,42 @@ mod tests {
 
         // The next call comes from someone in the new ship
         assert_eq!(client.caller.character.unwrap().ship_id, Some(new));
+    }
+
+    #[test]
+    fn a_capsule_appears_before_it_is_boarded_and_goes_after_it_is_left() {
+        let server = server();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let ship = 1_000_000_000_001;
+        let capsule = ship + 1;
+        let mut client = Client::new(1, session(), caller());
+
+        let select = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(id)]);
+        client.answer(&select, &server);
+
+        let leave = call_to_service("ship", "LeaveShip", vec![number(ship)]);
+        let board = call_to_service("ship", "Board", vec![number(ship), number(capsule)]);
+
+        // An item change is 12, a session change is 16 and the reply is 7
+        let cases = [
+            (leave, [12, 16, 7], format!("({ship}, {capsule})")),
+            (board, [16, 12, 7], format!("({capsule}, {ship})")),
+        ];
+
+        for (call, order, ships) in cases {
+            let messages = client.answer(&call, &server);
+            assert_eq!(messages.len(), 3);
+
+            for (message, kind) in messages.iter().zip(order) {
+                let fields = fields(message);
+                assert_eq!(fields[0], number(kind));
+
+                if kind == 16 {
+                    let change = fields[4].to_string();
+                    assert!(change.contains(&ships), "{change}");
+                }
+            }
+        }
     }
 
     #[test]

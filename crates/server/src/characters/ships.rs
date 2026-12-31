@@ -6,6 +6,9 @@ use static_data::StaticData;
 use crate::characters::saved;
 use crate::items;
 
+/// The type of the capsule a character is in when they have no ship.
+pub const CAPSULE: i64 = 670;
+
 /// Puts a new ship in the station's hangar, with the character in it.
 pub fn give(
     database: &Connection,

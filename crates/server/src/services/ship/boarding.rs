@@ -6,7 +6,7 @@ use static_data::StaticData;
 use crate::characters::saved::Character;
 use crate::characters::{ships, skills};
 use crate::client::Server;
-use crate::items::{HANGAR_FLAG, Item};
+use crate::items::{self, Change, HANGAR_FLAG, Item};
 use crate::packet::Call;
 use crate::services::inventory::places::{Problem, find_item, is_ship, refusal, refused, type_of};
 use crate::services::values::integer_at;
@@ -20,10 +20,10 @@ pub fn board_ship(call: &Call, character: &Character, server: &Server) -> Answer
         None => return Answer::Unhandled,
     };
 
-    let database = server.lock_database();
+    let mut database = server.lock_database();
 
-    let ship = match board(&database, &server.game_data, character, ship_id) {
-        Ok(ship) => ship,
+    let (ship, removed) = match board(&mut database, &server.game_data, character, ship_id) {
+        Ok(boarded) => boarded,
         Err(problem) => return refusal(problem),
     };
 
@@ -35,15 +35,21 @@ pub fn board_ship(call: &Call, character: &Character, server: &Server) -> Answer
 
     let result = dogma::state(&character, &Some(ship), &server.game_data);
 
-    Answer::Boarded { character, result }
+    Answer::Boarded {
+        character,
+        created: Vec::new(),
+        removed,
+        result,
+    }
 }
 
+/// Returns the ship, and what was removed: a capsule only exists while the character is in it.
 fn board(
-    database: &Connection,
+    database: &mut Connection,
     game_data: &StaticData,
     character: &Character,
     ship_id: i64,
-) -> Result<Item, Problem> {
+) -> Result<(Item, Vec<Change>), Problem> {
     let ship = find_item(database, character, ship_id)?;
     let ship_type = type_of(&ship, game_data)?;
 
@@ -63,15 +69,51 @@ fn board(
         return Err(refused("You don't have the skills to fly this ship."));
     }
 
-    ships::board(database, character.id, ship.id)?;
-    Ok(ship)
+    let transaction = database.transaction()?;
+    let mut removed = Vec::new();
+
+    ships::board(&transaction, character.id, ship.id)?;
+
+    if let Some(capsule) = capsule_left(&transaction, character, ship.id)? {
+        removed.push(items::remove(&transaction, &capsule)?);
+    }
+
+    transaction.commit()?;
+    Ok((ship, removed))
+}
+
+/// The capsule the character was in before. None if it was a ship, or if it's the one they
+/// boarded.
+fn capsule_left(
+    database: &Connection,
+    character: &Character,
+    new_ship_id: i64,
+) -> rusqlite::Result<Option<Item>> {
+    let old_ship_id = match character.ship_id {
+        Some(old_ship_id) => old_ship_id,
+        None => return Ok(None),
+    };
+
+    if old_ship_id == new_ship_id {
+        return Ok(None);
+    }
+
+    let old_ship = match items::find(database, old_ship_id)? {
+        Some(old_ship) => old_ship,
+        None => return Ok(None),
+    };
+
+    if old_ship.type_id == ships::CAPSULE {
+        Ok(Some(old_ship))
+    } else {
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::characters::saved;
-    use crate::items;
     use crate::services::tests::{bob_in_game, call_to};
     use wire::PyValue;
 
@@ -101,10 +143,18 @@ mod tests {
 
         let answer = crate::services::call(&board_call(ship_id), &caller, &server);
 
-        let (character, result) = match answer {
-            Answer::Boarded { character, result } => (character, result),
+        let (character, removed, result) = match answer {
+            Answer::Boarded {
+                character,
+                removed,
+                result,
+                ..
+            } => (character, removed, result),
             other => panic!("expected a new ship, got {other:?}"),
         };
+
+        // The old ship stays in the hangar
+        assert_eq!(removed, vec![]);
 
         let saved = saved::find(&server.lock_database(), bob.id).unwrap();
 

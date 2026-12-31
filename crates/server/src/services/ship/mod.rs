@@ -1,7 +1,8 @@
-//! The character's ships: assembling them, boarding them, and what they look like.
+//! The character's ships: assembling them, boarding and leaving them, and what they look like.
 
 mod assembling;
 mod boarding;
+mod leaving;
 
 use wire::PyValue;
 
@@ -21,6 +22,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "AssembleShip" => assembling::assemble_ships(call, character, server),
         "Board" => boarding::board_ship(call, character, server),
         "ActivateShip" => boarding::board_ship(call, character, server),
+        "LeaveShip" => leaving::leave_ship(call, character, server),
         // When the ship was last cleaned. The client draws more dirt the longer ago it was, and
         // no ship at all without a time. Ships don't get dirty yet
         "GetDirtTimestamp" => Answer::Result(PyValue::PyInteger(clock::now())),
