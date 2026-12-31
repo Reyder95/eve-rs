@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use static_data::{Attributes, Effect, Owner, StaticData, Target};
 
 use crate::ALWAYS;
-use crate::calculate::{self, Amount, Change, MULTIPLY, MULTIPLY_FIRST};
+use crate::calculate::{self, Amount, Change, MULTIPLY, MULTIPLY_FIRST, Stat};
 
 const SKILL_CATEGORY: i64 = 16;
 const SKILL_LEVEL: i64 = 280;
@@ -122,6 +122,11 @@ fn skill_bonuses(skill_id: i64, level: i64, game_data: &StaticData) -> Vec<Bonus
 
 /// The type's effects that always apply.
 pub fn always_on(type_id: i64, game_data: &StaticData) -> Vec<&Effect> {
+    effects_in(type_id, ALWAYS, game_data)
+}
+
+/// The type's effects in one category.
+pub fn effects_in(type_id: i64, category_id: i64, game_data: &StaticData) -> Vec<&Effect> {
     let effect_ids = match game_data.type_effects.get(&type_id) {
         Some(effect_ids) => effect_ids,
         None => return Vec::new(),
@@ -135,7 +140,7 @@ pub fn always_on(type_id: i64, game_data: &StaticData) -> Vec<&Effect> {
             None => continue,
         };
 
-        if effect.category_id == ALWAYS && effect.id != LEVEL_FROM_POINTS {
+        if effect.category_id == category_id && effect.id != LEVEL_FROM_POINTS {
             effects.push(effect);
         }
     }
@@ -164,13 +169,20 @@ fn skill_attributes(
         for modifier in &effect.modifiers {
             if modifier.owner == Owner::Item && modifier.target == Target::Itself {
                 changes.push(Change {
-                    attribute_id: modifier.attribute_id,
+                    stat: Stat {
+                        item: 0,
+                        attribute_id: modifier.attribute_id,
+                    },
                     operation: modifier.operation,
-                    amount: Amount::Attribute(modifier.source_id),
+                    amount: Amount::Stat(Stat {
+                        item: 0,
+                        attribute_id: modifier.source_id,
+                    }),
+                    in_full: true,
                 });
             }
         }
     }
 
-    calculate::apply(&base, changes)
+    calculate::apply(&[base], changes, &game_data.attribute_rules).remove(0)
 }

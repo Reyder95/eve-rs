@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 
-pub use crate::attributes::Attributes;
+pub use crate::attributes::{AttributeRule, Attributes};
 pub use crate::corporations::Corporation;
 pub use crate::effects::{Effect, Modifier, Owner, Target};
 pub use crate::items::{Category, Group, ItemType};
@@ -29,7 +29,7 @@ pub use crate::origins::{Bloodline, Race, School};
 pub const STATIC_FILE: &str = "static.db";
 
 /// Goes up whenever any table changes. A file with another version has to be made again.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 
 const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
@@ -43,6 +43,8 @@ pub struct StaticData {
     pub types: HashMap<i64, ItemType>,
     /// By type ID. Types without any stats aren't in it.
     pub attributes: HashMap<i64, Attributes>,
+    /// By attribute ID.
+    pub attribute_rules: HashMap<i64, AttributeRule>,
     pub effects: HashMap<i64, Effect>,
     /// The IDs of each type's effects, in order. Types without any aren't in it.
     pub type_effects: HashMap<i64, Vec<i64>>,
@@ -183,6 +185,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
     let groups = items::read_groups(database)?;
     let types = items::read_types(database)?;
     let attributes = attributes::read(database)?;
+    let attribute_rules = attributes::read_rules(database)?;
     let effects = effects::read(database)?;
     let type_effects = effects::read_types(database)?;
     let regions = map::read_regions(database)?;
@@ -200,6 +203,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
         groups,
         types,
         attributes,
+        attribute_rules,
         effects,
         type_effects,
         regions,
@@ -286,6 +290,20 @@ mod tests {
             modifiers,
         };
 
+        let shield = AttributeRule {
+            default: 0.5,
+            stacks: true,
+            highest_id: None,
+            lowest_id: Some(8),
+        };
+
+        let speed = AttributeRule {
+            default: 0.0,
+            stacks: false,
+            highest_id: Some(71),
+            lowest_id: None,
+        };
+
         let region = Region {
             id: 2,
             name: "The Lakes".to_string(),
@@ -358,6 +376,7 @@ mod tests {
             groups: HashMap::from([(10, group)]),
             types: HashMap::from([(100, item)]),
             attributes: HashMap::from([(100, Attributes::from([(9, 150.0), (70, 4.35)]))]),
+            attribute_rules: HashMap::from([(9, shield), (70, speed)]),
             effects: HashMap::from([(11, effect)]),
             type_effects: HashMap::from([(100, vec![11])]),
             regions: HashMap::from([(2, region)]),

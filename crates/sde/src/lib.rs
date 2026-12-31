@@ -119,6 +119,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
     let groups = read_groups(archive)?;
     let types = read_types(archive)?;
     let stats = attributes::read(archive)?;
+    let attribute_rules = attributes::read_rules(archive)?;
     let effects = effects::read(archive)?;
     let regions = map::read_regions(archive)?;
     let constellations = map::read_constellations(archive)?;
@@ -135,6 +136,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
         groups,
         types,
         attributes: stats.attributes,
+        attribute_rules,
         effects,
         type_effects: stats.effects,
         regions,
@@ -297,6 +299,7 @@ mod tests {
             ("groups.jsonl", one_line(GROUP)),
             ("types.jsonl", types.to_string()),
             ("typeDogma.jsonl", String::new()),
+            ("dogmaAttributes.jsonl", String::new()),
             ("dogmaEffects.jsonl", String::new()),
             ("mapRegions.jsonl", String::new()),
             ("mapConstellations.jsonl", String::new()),

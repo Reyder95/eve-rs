@@ -3,7 +3,7 @@
 //! It isn't an item there, but a part of the ship. Its ID is (ship, flag of the slot, type), and
 //! how much there is of it is an attribute.
 
-use static_data::StaticData;
+use static_data::{Attributes, StaticData};
 use wire::{DbType, PyValue};
 
 use crate::clock;
@@ -45,13 +45,13 @@ pub fn quantity_row(ammo: &Item) -> PyValue {
 }
 
 /// Its stats, shaped like those of a module.
-pub fn info(ammo: &Item, game_data: &StaticData) -> PyValue {
+pub fn info(ammo: &Item, attributes: &Attributes) -> PyValue {
     let now = PyValue::PyInteger(clock::now());
     let mut values = Vec::new();
 
-    for (id, value) in type_attributes(ammo.type_id, game_data) {
-        if id != QUANTITY {
-            values.push((PyValue::PyInteger(id), PyValue::PyFloat(value)));
+    for (id, value) in attributes {
+        if *id != QUANTITY {
+            values.push((PyValue::PyInteger(*id), PyValue::PyFloat(*value)));
         }
     }
 
@@ -159,10 +159,12 @@ pub fn loaded_notices(
             continue;
         }
 
-        // The client has to know its stats before its quantity can change
+        // The client has to know its stats before its quantity can change. It works out what the
+        // ship and skills change about them by itself
         if old_quantity == 0 {
             let ship = PyValue::PyInteger(after.location_id);
-            let args = PyValue::PyTuple(vec![ship, info(after, game_data)]);
+            let attributes = type_attributes(after.type_id, game_data);
+            let args = PyValue::PyTuple(vec![ship, info(after, &attributes)]);
 
             notices.push(("OnGodmaPrimeItem", args));
         }

@@ -1,8 +1,9 @@
 //! The stats of the character and their ship. EVE calls this dogma.
 //!
-//! Skills are included. What modules change about the stats isn't worked out yet.
+//! Skills and modules are included, but not what modules do while they're active.
 
-use dogma::Levels;
+use dogma::{Levels, Stats};
+use rusqlite::Connection;
 use static_data::{Attributes, StaticData};
 use wire::{DbType, PyValue};
 
@@ -90,20 +91,13 @@ fn all_info(call: &Call, character: &Character, server: &Server) -> Answer {
     };
 
     let mut ship_info = Vec::new();
+    let mut ship_state = state(character, None, &modules);
 
     if let Some(ship) = &ship {
-        let attributes = ship_attributes(ship, &levels, game_data);
-        let info = item_info(ship, &attributes, Vec::new(), game_data);
-        ship_info.push((PyValue::PyInteger(ship.id), info));
-    }
+        let stats = undamaged(ship, &modules, &levels, game_data);
 
-    for module in &modules {
-        let id = PyValue::PyInteger(module.item.id);
-        ship_info.push((id, module_info(module, game_data)));
-
-        if let Some(ammo) = &module.ammo {
-            ship_info.push((ammo_info::key(ammo), ammo_info::info(ammo, game_data)));
-        }
+        ship_info = ship_and_modules(ship, &modules, &stats, game_data);
+        ship_state = state(character, Some((ship, &stats)), &modules);
     }
 
     Answer::Result(key_val(vec![
@@ -113,16 +107,36 @@ fn all_info(call: &Call, character: &Character, server: &Server) -> Answer {
         ("locationInfo", nothing),
         ("shipInfo", PyValue::PyDict(ship_info)),
         ("activeShipID", integer_or_none(character.ship_id)),
-        (
-            "shipState",
-            state(character, &ship, &modules, &levels, game_data),
-        ),
+        ("shipState", ship_state),
         ("charInfo", character_info),
     ]))
 }
 
+/// The ship, each module and their ammo, with their stats.
+fn ship_and_modules(
+    ship: &Item,
+    modules: &[Module],
+    stats: &Stats,
+    game_data: &StaticData,
+) -> Vec<(PyValue, PyValue)> {
+    let info = item_info(ship, &stats.ship, Vec::new(), game_data);
+    let mut infos = vec![(PyValue::PyInteger(ship.id), info)];
+
+    for (module, module_stats) in modules.iter().zip(&stats.modules) {
+        let id = PyValue::PyInteger(module.item.id);
+        let info = module_info(module, module_stats.module.clone(), game_data);
+        infos.push((id, info));
+
+        if let (Some(ammo), Some(attributes)) = (&module.ammo, &module_stats.ammo) {
+            infos.push((ammo_info::key(ammo), ammo_info::info(ammo, attributes)));
+        }
+    }
+
+    infos
+}
+
 /// The ship the character is in, its modules, and the levels of the character's skills.
-fn ship_and_levels(
+pub fn ship_and_levels(
     character: &Character,
     server: &Server,
 ) -> rusqlite::Result<(Option<Item>, Vec<Module>, Levels)> {
@@ -150,40 +164,72 @@ fn one_item(call: &Call, character: &Character, server: &Server) -> Answer {
         None => return Answer::Unhandled,
     };
 
-    let database = server.lock_database();
+    let found = find_module(
+        &server.lock_database(),
+        &server.game_data,
+        character,
+        item_id,
+    );
 
-    let item = match find_item(&database, character, item_id) {
-        Ok(item) => item,
-        Err(problem) => return refusal(problem),
-    };
+    match found {
+        Ok((module, attributes)) => {
+            Answer::Result(module_info(&module, attributes, &server.game_data))
+        }
+        Err(problem) => refusal(problem),
+    }
+}
 
-    let online = match items::online_in(&database, item.location_id) {
-        Ok(online) => online.contains(&item.id),
-        Err(error) => return refusal(Problem::Database(error)),
-    };
+/// The module and its stats. An item that isn't fitted has the stats of its type.
+fn find_module(
+    database: &Connection,
+    game_data: &StaticData,
+    character: &Character,
+    item_id: i64,
+) -> Result<(Module, Attributes), Problem> {
+    let item = find_item(database, character, item_id)?;
+
+    if let Some(ship) = items::find(database, item.location_id)? {
+        let modules = fitting::modules(database, &ship)?;
+        let levels = skills::levels(database, character.id)?;
+        let stats = fitting::stats::stats(&ship, &modules, &levels, game_data);
+
+        for (module, module_stats) in modules.into_iter().zip(stats.modules) {
+            if module.item.id == item_id {
+                return Ok((module, module_stats.module));
+            }
+        }
+    }
+
+    let attributes = type_attributes(item.type_id, game_data);
 
     let module = Module {
         item,
-        online,
+        online: false,
         ammo: None,
     };
 
-    Answer::Result(module_info(&module, &server.game_data))
+    Ok((module, attributes))
 }
 
-/// The ship's stats with the character's skills. Ships are always undamaged for now, with a full
-/// shield and capacitor.
-fn ship_attributes(ship: &Item, levels: &Levels, game_data: &StaticData) -> Attributes {
-    let mut attributes = dogma::ship_attributes(ship.type_id, levels, game_data);
+/// The stats of the ship and its modules. Ships are always undamaged for now, with a full shield
+/// and capacitor.
+pub fn undamaged(
+    ship: &Item,
+    modules: &[Module],
+    levels: &Levels,
+    game_data: &StaticData,
+) -> Stats {
+    let mut stats = fitting::stats::stats(ship, modules, levels, game_data);
+    let attributes = &mut stats.ship;
 
-    let shield = value(&attributes, SHIELD_CAPACITY);
-    let capacitor = value(&attributes, CAPACITOR_CAPACITY);
+    let shield = value(attributes, SHIELD_CAPACITY);
+    let capacitor = value(attributes, CAPACITOR_CAPACITY);
 
     attributes.insert(SHIELD_CHARGE, shield);
     attributes.insert(CAPACITOR_CHARGE, capacitor);
     attributes.insert(ARMOR_DAMAGE, 0.0);
 
-    attributes
+    stats
 }
 
 pub fn type_attributes(type_id: i64, game_data: &StaticData) -> Attributes {
@@ -227,9 +273,9 @@ fn character_info(character: &Character, levels: &Levels, game_data: &StaticData
     PyValue::PyTuple(vec![by_id(character.id, info), bonuses])
 }
 
-fn module_info(module: &Module, game_data: &StaticData) -> PyValue {
+fn module_info(module: &Module, attributes: Attributes, game_data: &StaticData) -> PyValue {
     let item = &module.item;
-    let mut attributes = type_attributes(item.type_id, game_data);
+    let mut attributes = attributes;
     let mut effects = Vec::new();
 
     attributes.insert(IS_ONLINE, f64::from(module.online));
@@ -282,13 +328,7 @@ fn item_info(
 
 /// The damage and charge of the ship, its modules and the character, the ammunition in the
 /// modules, a dict that's empty in the recording, and the heat of the ship's slots.
-pub fn state(
-    character: &Character,
-    ship: &Option<Item>,
-    modules: &[Module],
-    levels: &Levels,
-    game_data: &StaticData,
-) -> PyValue {
+pub fn state(character: &Character, ship: Option<(&Item, &Stats)>, modules: &[Module]) -> PyValue {
     let mut states = vec![(
         PyValue::PyInteger(character.id),
         state_row(character.id, false, 0.0, 0.0),
@@ -310,10 +350,9 @@ pub fn state(
     let mut ammunition = PyValue::PyDict(vec![]);
     let mut heat = PyValue::PyDict(vec![]);
 
-    if let Some(ship) = ship {
-        let attributes = ship_attributes(ship, levels, game_data);
-        let capacitor = value(&attributes, CAPACITOR_CHARGE);
-        let shield = value(&attributes, SHIELD_CHARGE);
+    if let Some((ship, stats)) = ship {
+        let capacitor = value(&stats.ship, CAPACITOR_CHARGE);
+        let shield = value(&stats.ship, SHIELD_CHARGE);
 
         states.push((
             PyValue::PyInteger(ship.id),
@@ -321,7 +360,7 @@ pub fn state(
         ));
 
         ammunition = by_id(ship.id, PyValue::PyDict(loaded));
-        heat = slot_heat(&attributes);
+        heat = slot_heat(&stats.ship);
     }
 
     PyValue::PyTuple(vec![

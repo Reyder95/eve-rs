@@ -115,6 +115,7 @@ mod tests {
             groups: HashMap::new(),
             types: HashMap::new(),
             attributes: HashMap::new(),
+            attribute_rules: HashMap::new(),
             effects: HashMap::new(),
             type_effects: HashMap::new(),
             regions: HashMap::new(),

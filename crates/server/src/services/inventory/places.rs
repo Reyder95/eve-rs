@@ -8,8 +8,8 @@ use wire::PyValue;
 use crate::characters::saved::Character;
 use crate::characters::skills;
 use crate::items::{self, Change, Item};
-use crate::services::Answer;
 use crate::services::values::argument;
+use crate::services::{Answer, fitting};
 
 const SHIP_CATEGORY: i64 = 6;
 
@@ -140,7 +140,8 @@ pub fn find_place(
     }
 }
 
-/// Skills only count for the ship the character is in. The client shows the others without them.
+/// Skills and modules only count for the ship the character is in. The client shows the others
+/// without them.
 fn cargo_capacity(
     database: &Connection,
     game_data: &StaticData,
@@ -153,9 +154,10 @@ fn cargo_capacity(
     }
 
     let levels = skills::levels(database, character.id)?;
-    let attributes = dogma::ship_attributes(ship.type_id, &levels, game_data);
+    let modules = fitting::modules(database, ship)?;
+    let stats = fitting::stats::stats(ship, &modules, &levels, game_data);
 
-    match attributes.get(&CARGO_CAPACITY) {
+    match stats.ship.get(&CARGO_CAPACITY) {
         Some(capacity) => Ok(*capacity),
         None => Ok(ship_type.capacity),
     }

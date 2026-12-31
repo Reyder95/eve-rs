@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek};
 
 use serde::Deserialize;
-use static_data::Attributes;
+use static_data::{AttributeRule, Attributes};
 use zip::ZipArchive;
 
 use crate::read_lines;
@@ -30,6 +30,20 @@ struct AttributeValue {
 struct EffectId {
     #[serde(rename = "effectID")]
     id: i64,
+}
+
+#[derive(Deserialize)]
+struct RuleLine {
+    #[serde(rename = "_key")]
+    id: i64,
+    #[serde(rename = "defaultValue")]
+    default: f64,
+    #[serde(rename = "stackable")]
+    stacks: bool,
+    #[serde(rename = "maxAttributeID")]
+    highest_id: Option<i64>,
+    #[serde(rename = "minAttributeID")]
+    lowest_id: Option<i64>,
 }
 
 /// Both by type ID. Types without any stats or effects are left out.
@@ -73,6 +87,26 @@ pub fn read<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<TypeStats, St
     Ok(stats)
 }
 
+pub fn read_rules<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Result<HashMap<i64, AttributeRule>, String> {
+    let lines: Vec<RuleLine> = read_lines(archive, "dogmaAttributes.jsonl")?;
+    let mut rules = HashMap::new();
+
+    for line in lines {
+        let rule = AttributeRule {
+            default: line.default,
+            stacks: line.stacks,
+            highest_id: line.highest_id,
+            lowest_id: line.lowest_id,
+        };
+
+        rules.insert(line.id, rule);
+    }
+
+    Ok(rules)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +127,30 @@ mod tests {
 
         assert_eq!(stats.attributes, HashMap::from([(100, dinghy)]));
         assert_eq!(stats.effects, effects);
+    }
+
+    #[test]
+    fn each_attribute_has_its_rule() {
+        let lines = r#"{"_key": 9, "dataType": 4, "defaultValue": 0.5, "name": "hp", "stackable": true}
+{"_key": 37, "dataType": 5, "defaultValue": 0.0, "name": "speed", "stackable": false, "maxAttributeID": 2033, "minAttributeID": 8}"#;
+
+        let mut sde = archive(&[("dogmaAttributes.jsonl", lines.to_string())]);
+
+        let hp = AttributeRule {
+            default: 0.5,
+            stacks: true,
+            highest_id: None,
+            lowest_id: None,
+        };
+
+        let speed = AttributeRule {
+            default: 0.0,
+            stacks: false,
+            highest_id: Some(2033),
+            lowest_id: Some(8),
+        };
+
+        let expected = HashMap::from([(9, hp), (37, speed)]);
+        assert_eq!(read_rules(&mut sde).unwrap(), expected);
     }
 }

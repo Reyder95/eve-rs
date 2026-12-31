@@ -7,6 +7,8 @@ pub mod online;
 mod rules;
 pub mod saved;
 pub mod slots;
+pub mod stat_changes;
+pub mod stats;
 
 use rusqlite::Connection;
 use static_data::{ItemType, StaticData};
@@ -321,4 +323,4 @@ fn destroy(
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

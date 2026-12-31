@@ -13,11 +13,11 @@ use crate::items::{self, Change};
 use crate::packet::Call;
 use crate::services::inventory::places::{self, Problem};
 use crate::services::values::{text, text_at};
-use crate::services::{Answer, Caller};
+use crate::services::{Answer, Caller, dogma, fitting};
 
 /// `createitem` is what the client's own `/createitem` sends, after finding the item by part of
 /// its name.
-const COMMANDS: [&str; 4] = ["create", "createitem", "giveisk", "load"];
+const COMMANDS: [&str; 5] = ["create", "createitem", "giveisk", "load", "stats"];
 
 /// The balance of a character's own wallet, in the client's notification.
 const CASH: &str = "cash";
@@ -76,6 +76,7 @@ fn run(command: &str, character: &Character, server: &Server) -> Result<Answer, 
         "/createitem" => create(rest, character, server),
         "/load" => load(rest, character, server),
         "/giveisk" => give_isk(rest, character, server),
+        "/stats" => stats(character, server),
         _ => Err(format!("{name} isn't a valid command")),
     }
 }
@@ -133,7 +134,7 @@ fn create_in(
         }),
         Err(Problem::Refused(reason)) => Err(reason),
         Err(Problem::NoSpace { available, volume }) => Err(format!(
-            "{volume} m3 doesn't fit in the {available} m3 that's left"
+            "{volume:.2} m3 doesn't fit in the {available:.2} m3 that's left"
         )),
         Err(Problem::Database(error)) => Err(format!("couldn't save the items: {error}")),
     }
@@ -211,6 +212,26 @@ fn give_isk(rest: &str, character: &Character, server: &Server) -> Result<Answer
     })
 }
 
+/// `/stats`: the stats of the character's ship. They're also printed, to compare them with the
+/// client's fitting window.
+fn stats(character: &Character, server: &Server) -> Result<Answer, String> {
+    let (ship, modules, levels) = match dogma::ship_and_levels(character, server) {
+        Ok(found) => found,
+        Err(error) => return Err(format!("couldn't load the ship: {error}")),
+    };
+
+    let ship = match ship {
+        Some(ship) => ship,
+        None => return Err("the character isn't in a ship".to_string()),
+    };
+
+    let stats = fitting::stats::stats(&ship, &modules, &levels, &server.game_data);
+    let summary = fitting::stats::summary(&stats, &modules);
+
+    println!("{summary}");
+    Ok(Answer::Result(text(&summary)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,7 +305,7 @@ mod tests {
         let (server, bob) = gm_in_game();
 
         // The ship has room for 1.5 m³, and a rope takes up 0.5
-        let reason = "2 m3 doesn't fit in the 1.5 m3 that's left";
+        let reason = "2.00 m3 doesn't fit in the 1.50 m3 that's left";
         let failed = Answer::CommandFailed(reason.to_string());
 
         assert_eq!(command("/load me 101 4", &bob, &server), failed);
@@ -320,6 +341,20 @@ mod tests {
 
         let balance = wallet::find_balance(&server.lock_database(), bob_id).unwrap();
         assert_eq!(balance, 110_000_000);
+    }
+
+    #[test]
+    fn stats_are_for_the_ship_the_character_is_in() {
+        let (server, bob) = gm_in_game();
+
+        let summary = match command("/stats", &bob, &server) {
+            Answer::Result(summary) => summary.to_string(),
+            other => panic!("expected a result, got {other:?}"),
+        };
+
+        assert!(summary.contains("capacitor: 125.0 GJ"), "{summary}");
+        assert!(summary.contains("shield: 175.0 HP"), "{summary}");
+        assert!(summary.contains("cargo: 1.5 m3"), "{summary}");
     }
 
     #[test]
@@ -368,7 +403,7 @@ mod tests {
         let (server, bob) = gm_in_game();
 
         // The client runs what's after the colon as Python, which has to be a list
-        let list = "Commands: [\"create\", \"createitem\", \"giveisk\", \"load\"]";
+        let list = "Commands: [\"create\", \"createitem\", \"giveisk\", \"load\", \"stats\"]";
         let expected = Answer::CommandFailed(list.to_string());
 
         assert_eq!(command("/", &bob, &server), expected);

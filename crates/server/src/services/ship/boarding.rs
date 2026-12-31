@@ -43,8 +43,8 @@ pub fn board_ship(call: &Call, character: &Character, server: &Server) -> Answer
         Err(error) => return refusal(Problem::Database(error)),
     };
 
-    let ship = Some(ship);
-    let result = dogma::state(&character, &ship, &modules, &levels, &server.game_data);
+    let stats = dogma::undamaged(&ship, &modules, &levels, &server.game_data);
+    let result = dogma::state(&character, Some((&ship, &stats)), &modules);
 
     Answer::Boarded {
         character,

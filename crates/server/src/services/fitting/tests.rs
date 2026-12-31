@@ -1,9 +1,11 @@
 use super::*;
-use static_data::{Attributes, Group};
+use static_data::{Attributes, Effect, Group, Modifier, Owner, Target};
 use wire::PyValue;
 
 use crate::items::CARGO_FLAG;
 use crate::services::Caller;
+use crate::services::dogma::ship_and_levels;
+use crate::services::inventory::places::find_place;
 use crate::services::tests::{answer_in_game, bob_in_game, call_to};
 use crate::services::values::text;
 
@@ -372,6 +374,160 @@ fn the_client_is_told_about_fitted_modules() {
         ),
         Answer::Result(PyValue::PyInteger(1))
     );
+}
+
+fn set_online(server: &Server, caller: &Caller, id: i64) -> Answer {
+    ask(server, caller, "dogmaIM", "SetModuleOnline", &[SHIP_ID, id])
+}
+
+/// The ship has 50 CPU and 20 power.
+fn with_cpu_and_power(server: &mut Server) {
+    let data = &mut server.game_data;
+    let dinghy = data.attributes.get_mut(&DINGHY).unwrap();
+
+    dinghy.extend([(48, 50.0), (11, 20.0)]);
+}
+
+#[test]
+fn online_modules_need_cpu_and_power() {
+    let done = || Answer::StatsChanged(PyValue::PyNone);
+
+    let no_cpu = "This ship doesn't have enough CPU. This module needs 30.00 tf, and 20.00 tf is \
+        left.";
+
+    let no_power = "This ship doesn't have enough power. This module needs 12.00 MW, and 8.00 MW \
+        is left.";
+
+    // The CPU and power each cannon needs, and the answer for the second one
+    let cases = [
+        (25.0, 10.0, done()),
+        (30.0, 10.0, refused_with(no_cpu)),
+        (25.0, 12.0, refused_with(no_power)),
+    ];
+
+    for (cpu, power, expected) in cases {
+        let (mut server, caller) = bob_at_the_shipyard();
+        with_cpu_and_power(&mut server);
+
+        let cannon = Attributes::from([(50, cpu), (30, power)]);
+        server.game_data.attributes.insert(CANNON, cannon);
+
+        let first = give(&server, &caller, CANNON, 1);
+        let second = give(&server, &caller, CANNON, 1);
+
+        move_to(&server, &caller, first.id, SHIP_ID, FIRST_HIGH);
+        move_to(&server, &caller, second.id, SHIP_ID, SECOND_HIGH);
+
+        assert_eq!(set_online(&server, &caller, first.id), done());
+
+        // Again, while it's already online
+        assert_eq!(set_online(&server, &caller, first.id), done());
+        assert_eq!(set_online(&server, &caller, second.id), expected);
+
+        let online = items::online_in(&server.lock_database(), SHIP_ID).unwrap();
+        assert_eq!(online.contains(&second.id), expected == done());
+    }
+}
+
+#[test]
+fn the_ship_has_what_its_modules_use() {
+    let (mut server, caller) = bob_at_the_shipyard();
+    with_cpu_and_power(&mut server);
+
+    let cannon = Attributes::from([(50, 25.5), (30, 10.0)]);
+    server.game_data.attributes.insert(CANNON, cannon);
+
+    let used = || {
+        let character = caller.character.as_ref().unwrap();
+        let (ship, modules, levels) = ship_and_levels(character, &server).unwrap();
+        let stats = stats::stats(&ship.unwrap(), &modules, &levels, &server.game_data);
+
+        // CPU, power and calibration
+        [49, 15, 1152].map(|id| stats.ship.get(&id).copied())
+    };
+
+    let cannon = give(&server, &caller, CANNON, 1);
+    move_to(&server, &caller, cannon.id, SHIP_ID, FIRST_HIGH);
+    assert_eq!(used(), [None, None, None]);
+
+    set_online(&server, &caller, cannon.id);
+    assert_eq!(used(), [Some(25.5), Some(10.0), None]);
+
+    let sail = give(&server, &caller, SAIL, 1);
+    move_to(&server, &caller, sail.id, SHIP_ID, FIRST_RIG);
+    assert_eq!(used(), [Some(25.5), Some(10.0), Some(60.0)]);
+
+    ask(
+        &server,
+        &caller,
+        "dogmaIM",
+        "TakeModuleOffline",
+        &[SHIP_ID, cannon.id],
+    );
+
+    assert_eq!(used(), [None, None, Some(60.0)]);
+}
+
+/// Cannons add 25 shield and 1 m³ of cargo while they're online. Bob has one fitted, offline.
+pub fn bob_with_a_strong_cannon() -> (Server, Caller, Item) {
+    let (mut server, caller) = bob_at_the_shipyard();
+    let data = &mut server.game_data;
+    let mut modifiers = Vec::new();
+
+    for (attribute_id, source_id) in [(263, 72), (38, 73)] {
+        modifiers.push(Modifier {
+            owner: Owner::Ship,
+            target: Target::Itself,
+            attribute_id,
+            source_id,
+            operation: 2,
+        });
+    }
+
+    let effect = Effect {
+        id: 500,
+        category_id: 4,
+        name: "strongerHull".to_string(),
+        modifiers,
+    };
+
+    data.effects.insert(500, effect);
+    data.type_effects.insert(CANNON, vec![12, 16, 42, 500]);
+
+    let cannon = Attributes::from([(72, 25.0), (73, 1.0)]);
+    data.attributes.insert(CANNON, cannon);
+
+    let cannon = give(&server, &caller, CANNON, 1);
+    move_to(&server, &caller, cannon.id, SHIP_ID, FIRST_HIGH);
+
+    (server, caller, cannon)
+}
+
+#[test]
+fn an_online_module_changes_the_ship() {
+    let (server, caller, cannon) = bob_with_a_strong_cannon();
+
+    let capacity = || {
+        let database = server.lock_database();
+        let character = caller.character.as_ref().unwrap();
+
+        find_place(&database, &server.game_data, character, SHIP_ID, None)
+            .unwrap()
+            .capacity
+    };
+
+    assert_eq!(capacity(), Some(1.5));
+    set_online(&server, &caller, cannon.id);
+    assert_eq!(capacity(), Some(2.5));
+
+    let all = match ask(&server, &caller, "dogmaIM", "GetAllInfo", &[]) {
+        Answer::Result(all) => all.to_string(),
+        other => panic!("expected a result, got {other:?}"),
+    };
+
+    // The shield is full, with what the module adds
+    assert!(all.contains("263: 200.0, 264: 200.0"), "{all}");
+    assert!(all.contains("shieldCharge=200.0"), "{all}");
 }
 
 #[test]

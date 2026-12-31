@@ -71,6 +71,9 @@ pub enum Answer {
         removed: Vec<Change>,
         result: PyValue,
     },
+    /// No items changed, but the stats of the character's ship did. The client has to know the new
+    /// ones before it gets the result.
+    StatsChanged(PyValue),
     /// The client has to know about something else before it gets the result: the notification's
     /// name and arguments.
     Notified {
@@ -393,6 +396,7 @@ pub mod tests {
             groups: HashMap::from([(10, group), (11, rope_group), (12, skill_group)]),
             types: HashMap::from([(100, ship), (101, rope), (102, rowing), (103, sailing)]),
             attributes: HashMap::from([(100, ship_attributes), (102, rowing_attributes)]),
+            attribute_rules: HashMap::new(),
             effects: HashMap::new(),
             type_effects: HashMap::new(),
             regions: HashMap::new(),

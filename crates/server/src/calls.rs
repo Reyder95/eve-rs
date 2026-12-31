@@ -8,6 +8,7 @@ use crate::handshake::{NODE_ID, Session};
 use crate::items::Change;
 use crate::packet::{self, Call, Packet};
 use crate::services::fitting::ammo_info;
+use crate::services::fitting::stat_changes::{self, KnownStats};
 use crate::services::inventory::naming::name_notice;
 use crate::services::inventory::rows::change_notices;
 use crate::services::{self, Answer, Caller};
@@ -20,6 +21,7 @@ pub struct Client {
     session: Session,
     caller: Caller,
     objects: BoundObjects,
+    ship_stats: KnownStats,
     /// What the client has to know before it gets the next reply.
     notifications: Vec<PyValue>,
     /// How many notifications about events it's had. A session change isn't one of them.
@@ -33,6 +35,7 @@ impl Client {
             session,
             caller,
             objects: BoundObjects::new(),
+            ship_stats: KnownStats::default(),
             notifications: Vec::new(),
             events_sent: 0,
         }
@@ -164,6 +167,36 @@ impl Client {
         for (name, args) in ammo_info::loaded_notices(changes, ship_id, &server.game_data) {
             self.notify(name, args);
         }
+
+        if stat_changes::is_refit(changes, ship_id) {
+            self.update_ship_stats(server);
+        }
+    }
+
+    /// Tells the client which stats of its ship are different now. After a change of ships there's
+    /// nothing to tell, since the client asks for all of them.
+    fn update_ship_stats(&mut self, server: &Server) {
+        let character = match &self.caller.character {
+            Some(character) => character,
+            None => return,
+        };
+
+        let stats = match stat_changes::current(character, server) {
+            Ok(stats) => stats,
+            Err(error) => {
+                println!("Couldn't load the ship of {}: {error}", character.id);
+                return;
+            }
+        };
+
+        let notice =
+            stat_changes::notice(&self.ship_stats, &stats, character.id, &server.game_data);
+
+        if let Some((name, args)) = notice {
+            self.notify(name, args);
+        }
+
+        self.ship_stats = stats;
     }
 
     /// The result, or the error to show the player when they can't do this. Answering None to the
@@ -195,6 +228,8 @@ impl Client {
 
                 self.notifications.push(change);
                 self.caller.character = Some(character);
+                self.ship_stats = KnownStats::default();
+                self.update_ship_stats(server);
 
                 Ok(PyValue::PyNone)
             }
@@ -264,6 +299,16 @@ impl Client {
                 self.caller.character = Some(character);
 
                 self.notify_changes(&removed, server);
+                self.update_ship_stats(server);
+                Ok(result)
+            }
+            Answer::StatsChanged(result) => {
+                println!(
+                    "Connection {number} called {}.{}",
+                    call.service, call.method
+                );
+
+                self.update_ship_stats(server);
                 Ok(result)
             }
             Answer::Notified { result, name, args } => {
@@ -330,6 +375,7 @@ mod tests {
     use super::*;
     use crate::items;
     use crate::packet::tests::{call_to_object, call_to_service, fields, packet};
+    use crate::services::fitting::tests::bob_with_a_strong_cannon;
     use crate::services::tests::{ACCOUNT_ID, caller, create_character, server};
     use crate::services::values::text;
     use crate::session::tests::session;
@@ -526,6 +572,72 @@ mod tests {
         assert_eq!(fields(&moved[0])[0], number(12));
         assert_eq!(fields(&moved[0])[5].to_string(), "{b\"sn\": 0}");
         assert_eq!(fields(&moved[1])[0], number(7));
+    }
+
+    /// What a notification says, which is encoded inside its payload.
+    fn notified(message: &PyValue) -> String {
+        let payload = match &fields(message)[4] {
+            PyValue::PyTuple(payload) => payload[0].clone(),
+            other => panic!("expected a payload, got {other}"),
+        };
+
+        match &payload {
+            PyValue::PyTuple(parts) => match &parts[1] {
+                PyValue::PyBuffer(body) => wire::decode(body).unwrap().to_string(),
+                other => panic!("expected a buffer, got {other}"),
+            },
+            other => panic!("expected a tuple, got {other}"),
+        }
+    }
+
+    #[test]
+    fn the_client_is_told_when_a_module_changes_the_ship() {
+        let (server, bob, cannon) = bob_with_a_strong_cannon();
+        let id = cannon.owner_id;
+        let ship = 1_000_000_000_001;
+
+        let nobody = Caller {
+            character: None,
+            ..bob
+        };
+
+        let mut client = Client::new(1, session(), nobody);
+        let select = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(id)]);
+        client.answer(&select, &server);
+
+        let first_call = PyValue::PyTuple(vec![
+            text("GetInventoryFromId"),
+            PyValue::PyTuple(vec![number(ship), PyValue::PyNone]),
+            PyValue::PyDict(vec![]),
+        ]);
+
+        let bind = call_to_service("invbroker", "MachoBindObject", vec![part(), first_call]);
+        answer(&mut client, &bind, &server);
+
+        let module = vec![number(ship), number(cannon.id)];
+        let online = call_to_service("dogmaIM", "SetModuleOnline", module.clone());
+        let offline = call_to_service("dogmaIM", "TakeModuleOffline", module);
+        let strip = call_to_object("N=65450:2", "StripFitting", vec![]);
+
+        // Each call with how many messages there are, and the new and old size of the cargo hold.
+        // Stripping also has an item change, which comes first
+        let cases = [
+            (&online, 2, "2.5", "1.5"),
+            (&offline, 2, "1.5", "2.5"),
+            (&online, 2, "2.5", "1.5"),
+            (&strip, 3, "1.5", "2.5"),
+        ];
+
+        for (call, count, new, old) in cases {
+            let messages = client.answer(call, &server);
+            assert_eq!(messages.len(), count);
+
+            let notice = notified(&messages[count - 2]);
+            let change = format!("b\"OnModuleAttributeChange\", {id}, {ship}, 38, ");
+
+            assert!(notice.contains(&change), "{notice}");
+            assert!(notice.contains(&format!("{new}, {old}, None)")), "{notice}");
+        }
     }
 
     #[test]
