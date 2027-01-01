@@ -1,9 +1,10 @@
 //! The station a character wakes up in after losing its capsule. It can't be changed yet, so it's
-//! the station the character started in.
+//! the station new characters start in.
 
 use static_data::Station;
 use wire::PyValue;
 
+use crate::characters::creation::starting_station;
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::values::key_val;
@@ -22,7 +23,7 @@ fn find_home<'a>(caller: &Caller, server: &'a Server) -> Option<&'a Station> {
 
     // The station the character is in, if the school no longer has one
     let station_id = match server.game_data.schools.get(&character.school_id) {
-        Some(school) => school.station_id.unwrap_or(character.station_id),
+        Some(school) => starting_station(&server.game_data, school).unwrap_or(character.station_id),
         None => character.station_id,
     };
 

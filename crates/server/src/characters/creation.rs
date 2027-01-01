@@ -3,7 +3,7 @@
 use std::fmt;
 
 use rusqlite::Connection;
-use static_data::StaticData;
+use static_data::{School, StaticData};
 
 use crate::characters::names::{self, NameCheck};
 use crate::characters::{ships, skills, wallet};
@@ -11,6 +11,10 @@ use crate::clock;
 
 /// The most characters an account can have.
 pub const SLOTS: i64 = 3;
+
+/// Manifest V - AIR Laboratories Trade Center, in the middle of Exordium. Everyone starts here, so
+/// the few players on a server start together.
+const STARTING_STATION: i64 = 60_015_249;
 
 /// What the player chose.
 #[derive(Debug, Clone, PartialEq)]
@@ -109,12 +113,24 @@ struct Start {
     isk_cents: i64,
 }
 
+/// Where characters of a school start, which is also their home. It's the school's own station if
+/// the game data doesn't have the starting station. None if the school can't be played.
+pub fn starting_station(game_data: &StaticData, school: &School) -> Option<i64> {
+    let school_station = school.station_id?;
+
+    if game_data.stations.contains_key(&STARTING_STATION) {
+        return Some(STARTING_STATION);
+    }
+
+    Some(school_station)
+}
+
 /// None if the race can't be played, or the bloodline or school isn't one of its own.
 fn find_start(game_data: &StaticData, starting_isk: u64, choices: &Choices) -> Option<Start> {
     let race = game_data.races.get(&choices.race_id)?;
     let bloodline = game_data.bloodlines.get(&choices.bloodline_id)?;
     let school = game_data.schools.get(&choices.school_id)?;
-    let station_id = school.station_id?;
+    let station_id = starting_station(game_data, school)?;
     let ship_type_id = race.ship_type_id?;
 
     if bloodline.race_id != race.id || school.race_id != race.id {
@@ -213,6 +229,23 @@ mod tests {
         assert_eq!(id, 90_000_001);
         assert_eq!(saved, expected);
         assert_eq!(wallet::find_balance(&database, id).unwrap(), 50_000);
+    }
+
+    #[test]
+    fn everyone_starts_at_the_starting_station() {
+        let mut game_data = game_data();
+        let mut station = game_data.stations[&2000].clone();
+
+        station.id = STARTING_STATION;
+        game_data.stations.insert(station.id, station);
+
+        let start = find_start(&game_data, STARTING_ISK, &choices("Bob")).unwrap();
+
+        assert_eq!(start.station_id, STARTING_STATION);
+        assert_eq!(start.corporation_id, 5);
+
+        // This school can't be played
+        assert_eq!(starting_station(&game_data, &game_data.schools[&31]), None);
     }
 
     #[test]
