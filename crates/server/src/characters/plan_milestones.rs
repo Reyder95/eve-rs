@@ -10,21 +10,14 @@ pub struct Milestone {
     pub level: Option<i64>,
 }
 
-/// The ID of each milestone in the plan, and the milestone, oldest first. Empty if the character
-/// doesn't have the plan.
-pub fn all(
-    database: &Connection,
-    character_id: i64,
-    plan_id: &[u8],
-) -> rusqlite::Result<Vec<(Vec<u8>, Milestone)>> {
-    let query = "SELECT milestone.id, milestone.type_id, milestone.level
-        FROM skill_plan_milestones AS milestone
-        JOIN skill_plans AS plan ON plan.id = milestone.plan_id
-        WHERE plan.id = ?1 AND plan.character_id = ?2
-        ORDER BY milestone.rowid";
+/// The ID of each milestone in the plan, and the milestone, oldest first. Whoever has the plan's ID
+/// can see them, because plans can be shared.
+pub fn all(database: &Connection, plan_id: &[u8]) -> rusqlite::Result<Vec<(Vec<u8>, Milestone)>> {
+    let query = "SELECT id, type_id, level FROM skill_plan_milestones
+        WHERE plan_id = ?1 ORDER BY rowid";
 
     let mut query = database.prepare(query)?;
-    let mut rows = query.query((plan_id, character_id))?;
+    let mut rows = query.query([plan_id])?;
     let mut milestones = Vec::new();
 
     while let Some(row) = rows.next()? {
@@ -117,23 +110,22 @@ mod tests {
         assert!(create(&database, bob, &PLAN, &SECOND, BOAT).unwrap());
 
         let both = [(FIRST.to_vec(), ROWING), (SECOND.to_vec(), BOAT)];
-        assert_eq!(all(&database, bob, &PLAN).unwrap(), both);
+        assert_eq!(all(&database, &PLAN).unwrap(), both);
 
         assert!(delete(&database, bob, &FIRST).unwrap());
         assert!(!delete(&database, bob, &FIRST).unwrap());
-        assert_eq!(all(&database, bob, &PLAN).unwrap(), both[1..]);
+        assert_eq!(all(&database, &PLAN).unwrap(), both[1..]);
     }
 
     #[test]
-    fn someone_elses_milestones_cannot_be_seen_or_changed() {
+    fn someone_elses_milestones_cannot_be_changed() {
         let (database, bob, ann) = bob_and_ann();
         create(&database, bob, &PLAN, &FIRST, ROWING).unwrap();
 
-        assert_eq!(all(&database, ann, &PLAN).unwrap(), []);
         assert!(!create(&database, ann, &PLAN, &SECOND, BOAT).unwrap());
         assert!(!delete(&database, ann, &FIRST).unwrap());
 
-        let found = all(&database, bob, &PLAN).unwrap();
+        let found = all(&database, &PLAN).unwrap();
         assert_eq!(found, [(FIRST.to_vec(), ROWING)]);
     }
 

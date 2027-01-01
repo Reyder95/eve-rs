@@ -9,9 +9,9 @@ use crate::client::Server;
 /// The client has the same limit.
 const MOST_MILESTONES: usize = 5;
 
-pub fn get_all(body: &Fields, character_id: i64, server: &Server) -> rusqlite::Result<Answer> {
+pub fn get_all(body: &Fields, server: &Server) -> rusqlite::Result<Answer> {
     let plan_id = read_id(body);
-    let found = plan_milestones::all(&server.lock_database(), character_id, &plan_id)?;
+    let found = plan_milestones::all(&server.lock_database(), &plan_id)?;
     let mut milestones = Message::new();
 
     for (id, milestone) in found {
@@ -47,7 +47,7 @@ pub fn create(body: &Fields, character_id: i64, server: &Server) -> rusqlite::Re
 
     let database = server.lock_database();
 
-    if plan_milestones::all(&database, character_id, &plan_id)?.len() >= MOST_MILESTONES {
+    if plan_milestones::all(&database, &plan_id)?.len() >= MOST_MILESTONES {
         return Ok(Answer::Failed(INVALID_DATA));
     }
 
@@ -115,6 +115,8 @@ fn write_milestone(plan_id: &[u8], milestone: Milestone) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::tests::{ACCOUNT_ID, create_character};
+    use crate::side_servers::skill_plans::read_plan;
     use crate::side_servers::skill_plans::tests::{ask, bob, create_plan, done, play, rower};
 
     const ROWING: Milestone = Milestone {
@@ -169,6 +171,29 @@ mod tests {
 
         let gone = ask(&server, bob, "milestone.DeleteRequest", &delete);
         assert_eq!(gone, Answer::Failed(NOT_FOUND));
+    }
+
+    #[test]
+    fn a_shared_plan_can_be_seen_but_not_changed() {
+        let (server, bob) = bob();
+        let ann = create_character(&server.lock_database(), ACCOUNT_ID, "Ann");
+
+        let login = play(&server, bob);
+        let plan = read_id(&done(create_plan(&server, bob, &rower())));
+        done(add(&server, bob, &plan, ROWING));
+        drop(login);
+
+        let _login = play(&server, ann);
+        let shared = done(ask(&server, ann, "GetSharedRequest", &write_id(&plan)));
+        assert_eq!(read_plan(&shared).unwrap(), rower());
+        assert_eq!(load(&server, ann, &plan).len(), 1);
+
+        let refused = ask(&server, ann, "SetNameRequest", &write_id(&plan));
+        assert_eq!(refused, Answer::Failed(NOT_FOUND));
+        assert_eq!(add(&server, ann, &plan, BOAT), Answer::Failed(NOT_FOUND));
+
+        let missing = ask(&server, ann, "GetSharedRequest", &write_id(&[9; 16]));
+        assert_eq!(missing, Answer::Done(Vec::new()));
     }
 
     #[test]

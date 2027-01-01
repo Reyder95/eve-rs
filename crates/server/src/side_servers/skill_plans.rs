@@ -44,12 +44,13 @@ pub fn answer(wanted: &str, request: &Request, server: &Server) -> Answer {
         "SetActiveRequest" => set_active(&body, character_id, server),
         "GetAllRequest" => get_all(character_id, server),
         "GetRequest" => get(&body, character_id, server),
+        "GetSharedRequest" => get_shared(&body, server),
         "CreateRequest" => create(&body, character_id, server),
         "DeleteRequest" => delete(&body, character_id, server),
         "SetNameRequest" => set_name(&body, character_id, server),
         "SetDescriptionRequest" => set_description(&body, character_id, server),
         "SetSkillRequirementsRequest" => set_skills(&body, character_id, server),
-        "milestone.GetAllRequest" => plan_milestones::get_all(&body, character_id, server),
+        "milestone.GetAllRequest" => plan_milestones::get_all(&body, server),
         "milestone.CreateRequest" => plan_milestones::create(&body, character_id, server),
         "milestone.DeleteRequest" => plan_milestones::delete(&body, character_id, server),
         _ => Ok(Answer::Unhandled),
@@ -114,6 +115,20 @@ fn get(body: &Fields, character_id: i64, server: &Server) -> rusqlite::Result<An
             Ok(Answer::Done(Message::new().bytes(1, &plan).finish()))
         }
         None => Ok(Answer::Failed(NOT_FOUND)),
+    }
+}
+
+/// Another character's plan, opened from a link. The client reads an empty answer as no such plan.
+fn get_shared(body: &Fields, server: &Server) -> rusqlite::Result<Answer> {
+    let id = read_id(body);
+    let found = skill_plans::shared(&server.lock_database(), &id)?;
+
+    match found {
+        Some(plan) => {
+            let plan = write_plan(&plan);
+            Ok(Answer::Done(Message::new().bytes(1, &plan).finish()))
+        }
+        None => Ok(Answer::Done(Vec::new())),
     }
 }
 
@@ -250,7 +265,7 @@ pub fn write_id(id: &[u8]) -> Vec<u8> {
     Message::new().bytes(1, &identifier).finish()
 }
 
-fn read_plan(body: &Fields) -> Option<Plan> {
+pub fn read_plan(body: &Fields) -> Option<Plan> {
     let plan = body.message(1)?;
     let skills = read_skills(&plan)?;
 

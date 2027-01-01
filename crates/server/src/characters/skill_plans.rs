@@ -27,9 +27,20 @@ pub fn ids(database: &Connection, character_id: i64) -> rusqlite::Result<Vec<Vec
 
 /// None if the character doesn't have it.
 pub fn find(database: &Connection, character_id: i64, id: &[u8]) -> rusqlite::Result<Option<Plan>> {
-    let query = "SELECT name, description FROM skill_plans WHERE id = ?1 AND character_id = ?2";
+    let own = ids(database, character_id)?;
 
-    let found = database.query_row(query, (id, character_id), |row| {
+    if !own.iter().any(|own| own == id) {
+        return Ok(None);
+    }
+
+    shared(database, id)
+}
+
+/// Whoever has the plan. Its ID can't be guessed, so only someone with a link to it can ask.
+pub fn shared(database: &Connection, id: &[u8]) -> rusqlite::Result<Option<Plan>> {
+    let query = "SELECT name, description FROM skill_plans WHERE id = ?1";
+
+    let found = database.query_row(query, [id], |row| {
         Ok(Plan {
             name: row.get(0)?,
             description: row.get(1)?,
