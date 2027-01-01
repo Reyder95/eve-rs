@@ -16,6 +16,8 @@ pub const SERVER_ERROR: u64 = 500;
 /// Comes before the name of each message, as the client sends it.
 const TYPE_PREFIX: &str = "type.evetech.net/";
 
+const INSURGENCY_STAGES: u64 = 5;
+
 /// A request, taken out of its envelope.
 #[derive(Debug, PartialEq)]
 pub struct Request {
@@ -89,6 +91,25 @@ impl Request {
             "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest" => {
                 nothing()
             }
+            // The system's name on the left of the screen waits for the first of these
+            "eve_public.pirate.corruption.api.GetSystemInfoRequest" => {
+                Answer::Done(no_insurgency([1, 2, 3]))
+            }
+            "eve_public.pirate.suppression.api.GetSystemInfoRequest" => {
+                Answer::Done(no_insurgency([1, 3, 4]))
+            }
+            "eve_public.pirate.corruption.api.GetStageThresholdsRequest" => {
+                Answer::Done(insurgency_stages())
+            }
+            "eve_public.pirate.suppression.api.GetStageThresholdsRequest" => {
+                Answer::Done(insurgency_stages())
+            }
+            // Asked while entering the game. An empty answer means none
+            "eve_public.sovereignty.mercenaryden.activity.api.GetAllRequest" => nothing(),
+            "eve_public.stargate.lock.api.GetRestrictedSystemsRequest" => nothing(),
+            "eve_public.achievement.reward.api.GetUnclaimedRequest" => nothing(),
+            "eve_public.corporationgoal.api.GetMineWithRewardsRequest" => nothing(),
+            "eve_public.dailygoal.api.GetAllWithRewardsRequest" => nothing(),
             _ => Answer::Unhandled,
         }
     }
@@ -136,6 +157,37 @@ fn plex_balance() -> Vec<u8> {
     let balance = Message::new().number(1, 0).finish();
 
     Message::new().bytes(1, &balance).finish()
+}
+
+/// How far a pirate insurgency is in a solar system, which is nowhere yet. `fields` are the numbers
+/// of the total and the two parts of it. The stage is left out, which means 0.
+fn no_insurgency(fields: [u64; 3]) -> Vec<u8> {
+    let mut progress = Message::new();
+
+    for field in fields {
+        progress = progress.bytes(field, &fraction(0, 1));
+    }
+
+    progress.finish()
+}
+
+/// How far an insurgency has to be for each of its stages. The client compares the system's stage
+/// with how many there are, and without any, every system would be taken over by pirates.
+fn insurgency_stages() -> Vec<u8> {
+    let mut stages = Message::new();
+
+    for stage in 1..=INSURGENCY_STAGES {
+        stages = stages.bytes(1, &fraction(stage, INSURGENCY_STAGES));
+    }
+
+    stages.finish()
+}
+
+fn fraction(numerator: u64, denominator: u64) -> Vec<u8> {
+    Message::new()
+        .number(1, numerator)
+        .number(2, denominator)
+        .finish()
 }
 
 fn nothing() -> Answer {
@@ -204,6 +256,35 @@ pub mod tests {
     }
 
     #[test]
+    fn no_system_has_an_insurgency() {
+        // The fields with the progress, and the field with the stage
+        let cases = [("corruption", [1, 2, 3], 4), ("suppression", [1, 3, 4], 2)];
+
+        for (kind, fields, stage) in cases {
+            let name = format!("eve_public.pirate.{kind}.api.GetSystemInfoRequest");
+            let request = Request::read(&envelope(&name, b"")).unwrap();
+            let answer = Fields::read(&request.answer(&server()).unwrap()).unwrap();
+            let body = answer.message(5).unwrap().message(2).unwrap();
+
+            assert_eq!(answer.number(3), 200);
+            assert_eq!(body.number(stage), 0);
+
+            for field in fields {
+                let progress = body.message(field).unwrap();
+                assert_eq!((progress.number(1), progress.number(2)), (0, 1));
+            }
+        }
+
+        assert_eq!(
+            insurgency_stages(),
+            [
+                10, 4, 8, 1, 16, 5, 10, 4, 8, 2, 16, 5, 10, 4, 8, 3, 16, 5, 10, 4, 8, 4, 16, 5, 10,
+                4, 8, 5, 16, 5
+            ]
+        );
+    }
+
+    #[test]
     fn a_failed_request_is_answered_with_its_status() {
         // Nobody is in the game
         let request = envelope("eve_public.character.skill.plan.GetAllRequest", b"");
@@ -227,6 +308,11 @@ pub mod tests {
             "eve_public.corporation.skill.plan.GetAll",
             "eve_public.entitlement.character.GetAll",
             "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooks",
+            "eve_public.sovereignty.mercenaryden.activity.api.GetAll",
+            "eve_public.stargate.lock.api.GetRestrictedSystems",
+            "eve_public.achievement.reward.api.GetUnclaimed",
+            "eve_public.corporationgoal.api.GetMineWithRewards",
+            "eve_public.dailygoal.api.GetAllWithRewards",
         ];
 
         for name in names {
