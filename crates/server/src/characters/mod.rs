@@ -6,6 +6,7 @@ pub mod fittings;
 pub mod names;
 pub mod notes;
 pub mod plan_milestones;
+pub mod portraits;
 pub mod saved;
 pub mod ships;
 pub mod skill_plans;

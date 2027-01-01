@@ -115,7 +115,7 @@ async fn answer(
     let decision = decide(method, uri, image_port);
 
     let (status, text) = match decision {
-        Decision::Picture => return Ok(images::picture(uri.path())),
+        Decision::Picture => return Ok(images::picture(uri.path(), server)),
         Decision::Launcher => return Ok(launcher::answer(request, server).await),
         Decision::CrashReport => {
             let path = uri.path();

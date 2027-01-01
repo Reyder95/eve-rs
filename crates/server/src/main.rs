@@ -11,6 +11,7 @@ mod database;
 mod game_data;
 mod game_masters;
 mod giving;
+mod guests;
 mod handshake;
 mod items;
 mod launcher;
@@ -40,6 +41,7 @@ use crate::characters::training::recalculate;
 use crate::characters::{ships, skills};
 use crate::client::Server;
 use crate::connection::Connection;
+use crate::guests::Guests;
 use crate::launcher::codes::LoginCodes;
 use crate::launcher::server_id;
 use crate::players::Players;
@@ -256,6 +258,7 @@ async fn main() {
         id,
         login_codes: LoginCodes::default(),
         players: Players::default(),
+        guests: Guests::default(),
     });
 
     let general = &server.config.general;
@@ -267,7 +270,7 @@ async fn main() {
     let image_setting = "imagePort in config/server.json";
     let image_listener = listen(image_address, "pictures", image_setting).await;
 
-    tokio::spawn(images::run(image_listener));
+    tokio::spawn(images::run(image_listener, server.clone()));
 
     // Without the certificates the client's HTTPS requests fail on this computer, so it's
     // still kept in, just with more errors in its own log

@@ -170,6 +170,11 @@ pub const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX skill_history_by_time ON skill_history (character_id, happened_at);
     ALTER TABLE characters ADD COLUMN left_at INTEGER;",
+    // 19. The picture of each character, as a JPEG.
+    "CREATE TABLE portraits (
+        character_id INTEGER PRIMARY KEY REFERENCES characters (id),
+        picture BLOB NOT NULL
+    );",
 ];
 
 #[derive(Debug)]

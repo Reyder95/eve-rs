@@ -25,7 +25,7 @@ mod raffle;
 mod ship;
 mod skill_bonuses;
 mod slash;
-mod station;
+pub mod station;
 mod subscription;
 mod tutorial;
 mod user;
@@ -163,6 +163,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "home_station" => character::home_station::call(call, caller, server),
         "jumpCloneSvc" => character::jump_clones::call(call),
         "paperDollServer" => character::appearance::call(call, server),
+        "photoUploadSvc" => character::portrait_upload::call(call, caller, server),
         "skillMgr2" => character::skills::call(call, caller, server),
         "expertSystemMgr" => character::skills::call(call, caller, server),
         "standingMgr" => character::standings::call(call),
@@ -215,6 +216,7 @@ pub mod tests {
     use crate::characters::creation::{self, Choices};
     use crate::characters::saved;
     use crate::database;
+    use crate::guests::Guests;
     use crate::launcher::codes::LoginCodes;
     use crate::players::Players;
 
@@ -430,6 +432,7 @@ pub mod tests {
             id: "test server".to_string(),
             login_codes: LoginCodes::default(),
             players: Players::default(),
+            guests: Guests::default(),
         }
     }
 

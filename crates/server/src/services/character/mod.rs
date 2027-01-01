@@ -12,6 +12,7 @@ pub mod home_station;
 pub mod jump_clones;
 pub mod manager;
 pub mod notes;
+pub mod portrait_upload;
 pub mod skill_history;
 pub mod skill_queue;
 pub mod skills;

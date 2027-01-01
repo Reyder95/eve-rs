@@ -1,5 +1,6 @@
 //! Answering what a logged-in client sends.
 
+use tokio::sync::mpsc::UnboundedReceiver;
 use wire::PyValue;
 
 use crate::bound::BoundObjects;
@@ -7,6 +8,7 @@ use crate::characters::training::{self, Training, history};
 use crate::characters::{saved, skills};
 use crate::client::{Server, shown};
 use crate::clock;
+use crate::guests::{Event, Guest};
 use crate::handshake::{NODE_ID, Session};
 use crate::items::Change;
 use crate::packet::{self, Call, Packet};
@@ -16,6 +18,7 @@ use crate::services::fitting::ammo_info;
 use crate::services::fitting::stat_changes::{self, KnownStats};
 use crate::services::inventory::naming::name_notice;
 use crate::services::inventory::rows::change_notices;
+use crate::services::station::guest_notice;
 use crate::services::{self, Answer, Caller};
 use crate::session;
 
@@ -35,6 +38,9 @@ pub struct Client {
     training_ends: Option<i64>,
     /// Whether the client still has to hear which skills finished while the character was away.
     trained_notice_due: bool,
+    /// Who arrives in the character's station and who leaves it. None while no character is
+    /// selected.
+    station_events: Option<UnboundedReceiver<Event>>,
 }
 
 impl Client {
@@ -49,6 +55,7 @@ impl Client {
             events_sent: 0,
             training_ends: None,
             trained_notice_due: false,
+            station_events: None,
         }
     }
 
@@ -85,6 +92,11 @@ impl Client {
         match packet.kind {
             packet::CALL_REQUEST => {
                 let reply = self.answer_call(&packet, server);
+
+                // The client lists a guest twice if it's told about them after a reply that
+                // already has them
+                self.notify_station_events();
+
                 let mut messages = std::mem::take(&mut self.notifications);
 
                 messages.push(reply);
@@ -210,6 +222,64 @@ impl Client {
         self.ship_stats = stats;
     }
 
+    /// Adds the character to the guests of its station.
+    fn enter_station(&mut self, server: &Server) {
+        let character = match &self.caller.character {
+            Some(character) => character,
+            None => return,
+        };
+
+        let guest = Guest {
+            character_id: character.id,
+            corporation_id: character.corporation_id,
+        };
+
+        let station_id = character.station_id;
+        let events = server.guests.enter(station_id, guest, self.number);
+
+        self.station_events = Some(events);
+    }
+
+    /// Waits until someone arrives in the station or leaves it, or forever without a character.
+    pub async fn next_station_event(&mut self) -> Event {
+        let events = match &mut self.station_events {
+            Some(events) => events,
+            None => return std::future::pending().await,
+        };
+
+        match events.recv().await {
+            Some(event) => event,
+            // A newer connection is playing the character
+            None => std::future::pending().await,
+        }
+    }
+
+    /// What to tell the client about the guests of its station.
+    pub fn tell_station_event(&mut self, event: &Event) -> Vec<PyValue> {
+        self.notify_station_event(event);
+        std::mem::take(&mut self.notifications)
+    }
+
+    fn notify_station_event(&mut self, event: &Event) {
+        let (name, args) = guest_notice(event);
+        self.notify(name, args);
+    }
+
+    /// Tells the client everything that's happened in its station so far.
+    fn notify_station_events(&mut self) {
+        let mut waiting = Vec::new();
+
+        if let Some(events) = &mut self.station_events {
+            while let Ok(event) = events.try_recv() {
+                waiting.push(event);
+            }
+        }
+
+        for event in &waiting {
+            self.notify_station_event(event);
+        }
+    }
+
     /// None while nothing is training.
     pub fn training_ends(&self) -> Option<i64> {
         self.training_ends
@@ -315,11 +385,15 @@ impl Client {
     /// Takes the character out of the game, if there is one. Also for a client that disconnected.
     pub fn leave_game(&mut self, server: &Server) {
         self.training_ends = None;
+        self.station_events = None;
 
         let character = match self.caller.character.take() {
             Some(character) => character,
             None => return,
         };
+
+        let station_id = character.station_id;
+        server.guests.leave(station_id, character.id, self.number);
 
         let now = clock::unix_seconds();
         let saved = saved::set_left(&server.lock_database(), character.id, now);
@@ -373,6 +447,7 @@ impl Client {
                 self.ship_stats = KnownStats::default();
                 self.update_ship_stats(server);
                 self.trained_notice_due = true;
+                self.enter_station(server);
 
                 Ok(PyValue::PyNone)
             }
@@ -833,6 +908,45 @@ mod tests {
             assert!(notice.contains(&change), "{notice}");
             assert!(notice.contains(&format!("{new}, {old}, None)")), "{notice}");
         }
+    }
+
+    #[test]
+    fn players_in_the_same_station_see_each_other() {
+        let server = server();
+        let bob = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let ann = create_character(&server.lock_database(), ACCOUNT_ID, "Ann");
+        let mut bobs_client = Client::new(1, session(), caller());
+        let mut anns_client = Client::new(2, session(), caller());
+
+        let pick_bob = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(bob)]);
+        let pick_ann = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(ann)]);
+        let guests = call_to_service("station", "GetGuests", vec![]);
+
+        bobs_client.answer(&pick_bob, &server);
+        anns_client.answer(&pick_ann, &server);
+
+        // Bob hears about Ann before getting the list with both of them
+        let messages = bobs_client.answer(&guests, &server);
+        assert_eq!(messages.len(), 2);
+
+        let arrived = notified(&messages[0]);
+        assert!(
+            arrived.contains(&format!("([{ann}, 5, None, None],)")),
+            "{arrived}"
+        );
+
+        let list = fields(&messages[1])[4].to_string();
+        let both = format!("[[{bob}, 5, None, None], [{ann}, 5, None, None]]");
+        assert!(list.contains(&both), "{list}");
+
+        anns_client.leave_game(&server);
+
+        let messages = bobs_client.answer(&guests, &server);
+        assert_eq!(messages.len(), 2);
+        assert!(messages[0].to_string().contains("OnCharNoLongerInStation"));
+
+        let list = fields(&messages[1])[4].to_string();
+        assert!(!list.contains(&ann.to_string()), "{list}");
     }
 
     #[test]

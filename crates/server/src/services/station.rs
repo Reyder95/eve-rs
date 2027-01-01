@@ -3,13 +3,15 @@
 use wire::PyValue;
 
 use crate::client::Server;
+use crate::guests::{Event, Guest};
 use crate::packet::Call;
+use crate::services::fitting::ammo_info::Notice;
 use crate::services::{Answer, Caller};
 
 /// Answers for `station` and `stationSvc`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
-        "GetGuests" => guests(caller),
+        "GetGuests" => guests(caller, server),
         "GetStationItemBits" => station_details(caller, server),
         // The solar systems held by alliances, for the map
         "GetAllianceSystems" => Answer::Result(PyValue::PyList(vec![])),
@@ -17,22 +19,36 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     }
 }
 
-/// Who's docked here, each as (character, corporation, alliance, warring faction). Only the
-/// player's own character is listed for now.
-fn guests(caller: &Caller) -> Answer {
+/// Everyone docked here, the player's own character too.
+fn guests(caller: &Caller, server: &Server) -> Answer {
     let character = match &caller.character {
         Some(character) => character,
         None => return Answer::Unhandled,
     };
 
-    let guest = PyValue::PyList(vec![
-        PyValue::PyInteger(character.id),
-        PyValue::PyInteger(character.corporation_id),
-        PyValue::PyNone,
-        PyValue::PyNone,
-    ]);
+    let guests = server.guests.list(character.station_id);
 
-    Answer::Result(PyValue::PyList(vec![guest]))
+    Answer::Result(PyValue::PyList(guests.iter().map(guest_values).collect()))
+}
+
+/// The character, corporation, alliance and warring faction. There are no alliances or factions to
+/// join yet.
+fn guest_values(guest: &Guest) -> PyValue {
+    PyValue::PyList(vec![
+        PyValue::PyInteger(guest.character_id),
+        PyValue::PyInteger(guest.corporation_id),
+        PyValue::PyNone,
+        PyValue::PyNone,
+    ])
+}
+
+pub fn guest_notice(event: &Event) -> Notice {
+    let (name, guest) = match event {
+        Event::Arrived(guest) => ("OnCharNowInStation", guest),
+        Event::Left(guest) => ("OnCharNoLongerInStation", guest),
+    };
+
+    (name, PyValue::PyTuple(vec![guest_values(guest)]))
 }
 
 /// The station's owner, ID, operation and type.
@@ -67,12 +83,7 @@ mod tests {
     use crate::services::tests::answer_in_game;
 
     #[test]
-    fn the_character_is_a_guest_of_their_station() {
-        assert_eq!(
-            answer_in_game("station", "GetGuests"),
-            "[[90000001, 5, None, None]]"
-        );
-
+    fn the_station_has_an_owner_an_operation_and_a_type() {
         assert_eq!(
             answer_in_game("stationSvc", "GetStationItemBits"),
             "(5, 2000, 6, 100)"

@@ -12,6 +12,7 @@ use crate::accounts::{self, LoggedIn, Refused};
 use crate::calls::Client;
 use crate::clock;
 use crate::connection::Connection;
+use crate::guests::{Event, Guests};
 use crate::handshake::{self, Handshake, Outcome, Session};
 use crate::launcher::codes::{self, LoginCodes};
 use crate::players::{Login, Players};
@@ -43,6 +44,7 @@ pub struct Server {
     pub id: String,
     pub login_codes: LoginCodes,
     pub players: Players,
+    pub guests: Guests,
 }
 
 impl Server {
@@ -62,6 +64,7 @@ impl Server {
 enum Received {
     Message(PyValue),
     TrainingEnded,
+    StationEvent(Event),
 }
 
 /// Returning from here drops the connection, which closes it.
@@ -103,6 +106,7 @@ async fn play(
                 return;
             }
             () = wait_until(client.training_ends()) => Received::TrainingEnded,
+            event = client.next_station_event() => Received::StationEvent(event),
             received = receive(&mut connection, number) => match received {
                 Some(value) => Received::Message(value),
                 None => return,
@@ -112,6 +116,7 @@ async fn play(
         let messages = match received {
             Received::Message(value) => client.answer(&value, server),
             Received::TrainingEnded => client.finish_training(server),
+            Received::StationEvent(event) => client.tell_station_event(&event),
         };
 
         login.set_character(client.character_id());
