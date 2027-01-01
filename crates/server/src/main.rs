@@ -36,6 +36,7 @@ use config::ServerConfig;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
+use crate::characters::training::recalculate;
 use crate::characters::{ships, skills};
 use crate::client::Server;
 use crate::connection::Connection;
@@ -234,6 +235,15 @@ async fn main() {
         Ok(count) => println!("Gave starting skills to {count} characters that didn't have any"),
         Err(error) => {
             println!("Couldn't give starting skills to the characters without any: {error}");
+            process::exit(1);
+        }
+    }
+
+    match recalculate::all(&database, &config, clock::unix_seconds(), &game_data) {
+        Ok(0) => {}
+        Ok(count) => println!("Recalculated {count} skill queues for the new training speed"),
+        Err(error) => {
+            println!("Couldn't recalculate the skill queues: {error}");
             process::exit(1);
         }
     }

@@ -4,6 +4,8 @@
 //! trains. Entries that have ended are finished the next time the character is loaded, or by the
 //! character's connection while it's in the game.
 
+pub mod recalculate;
+
 use std::collections::BTreeMap;
 
 use config::ServerConfig;
@@ -359,12 +361,8 @@ fn schedule(
             continue;
         }
 
-        let points = (entry.end_points - entry.start_points) as f64;
-        let points_per_minute = points_per_minute(entry.type_id, game_data) * speed;
-        let seconds = points * 60.0 / points_per_minute;
-
         // At a very low speed the end can be too far away for the number
-        let end = start.saturating_add(seconds.ceil() as i64);
+        let end = start.saturating_add(seconds(entry, speed, game_data));
 
         entry.times = Some(Times { start, end });
         start = end;
@@ -375,6 +373,15 @@ fn schedule(
     }
 
     Ok(())
+}
+
+/// How long an entry trains from its start to its end.
+fn seconds(entry: &Entry, speed: f64, game_data: &StaticData) -> i64 {
+    let points = (entry.end_points - entry.start_points) as f64;
+    let points_per_minute = points_per_minute(entry.type_id, game_data) * speed;
+    let seconds = points * 60.0 / points_per_minute;
+
+    seconds.ceil() as i64
 }
 
 /// How fast a skill trains, from the two attributes of the character that it uses.
