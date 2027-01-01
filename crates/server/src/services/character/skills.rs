@@ -1,23 +1,15 @@
 //! The character's skills.
 
 use static_data::StaticData;
-use wire::{DbType, PyValue};
+use wire::PyValue;
 
 use crate::characters::skills::{self, Skill};
 use crate::characters::training;
 use crate::client::Server;
 use crate::packet::Call;
-use crate::services::character::skill_queue;
-use crate::services::values::{empty_table, key_val, text};
+use crate::services::character::{skill_history, skill_queue};
+use crate::services::values::{key_val, text};
 use crate::services::{Answer, Caller};
-
-const HISTORY_COLUMNS: &[(&str, DbType)] = &[
-    ("logDate", DbType::FileTime),
-    ("eventTypeID", DbType::I2),
-    ("skillTypeID", DbType::I4),
-    ("relativePoints", DbType::I4),
-    ("absolutePoints", DbType::I4),
-];
 
 /// The place a skill is in its character.
 const SKILL_FLAG: i64 = 7;
@@ -43,12 +35,9 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetSkillQueueAndFreePoints" => skill_queue::queue_and_free_points(caller, server),
         "SaveNewQueue" => skill_queue::save(call, caller, server),
         "AbortTraining" => skill_queue::pause(caller, server),
-        "GetSkillHistory" => Answer::Result(empty_table(HISTORY_COLUMNS)),
-        // Skills trained recently, with the points each gained. The Ship Tree marks the ships they
-        // unlocked
-        "GetSkillChangesForISIS" => Answer::Result(PyValue::PyList(vec![])),
-        // Skills that finished training while the player was away
-        "CheckAndSendNotifications" => Answer::Result(PyValue::PyList(vec![])),
+        "GetSkillHistory" => skill_history::rows(call, caller, server),
+        "GetSkillChangesForISIS" => skill_history::recent_gains(caller, server),
+        "CheckAndSendNotifications" => Answer::NotificationsReady,
         _ => Answer::Unhandled,
     }
 }

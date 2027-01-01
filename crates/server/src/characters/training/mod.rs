@@ -4,6 +4,7 @@
 //! trains. Entries that have ended are finished the next time the character is loaded, or by the
 //! character's connection while it's in the game.
 
+pub mod history;
 pub mod recalculate;
 
 use std::collections::BTreeMap;
@@ -13,6 +14,7 @@ use rusqlite::Connection;
 use static_data::StaticData;
 
 use crate::characters::skills::{self, Skill};
+use crate::characters::training::history::{Event, TRAINED};
 use crate::services::dogma::NEW_CHARACTER;
 
 const PRIMARY_ATTRIBUTE: i64 = 180;
@@ -435,6 +437,17 @@ fn finish_ended(
         };
 
         skills::update(database, character_id, &skill)?;
+
+        let event = Event {
+            event: TRAINED,
+            type_id: entry.type_id,
+            level: entry.level,
+            start_points: entry.start_points,
+            end_points: entry.end_points,
+            happened_at: end,
+        };
+
+        history::add(database, character_id, &event)?;
 
         let delete =
             "DELETE FROM skill_queue WHERE character_id = ?1 AND type_id = ?2 AND level = ?3";

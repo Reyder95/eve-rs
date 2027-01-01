@@ -86,6 +86,8 @@ pub enum Answer {
         name: &'static str,
         args: PyValue,
     },
+    /// The client can show notifications now. Before this call it has no place to show them.
+    NotificationsReady,
     /// The player can't do this. The client shows them the text.
     Refused(String),
     /// A GM command didn't work. The client shows the text where the command was typed.

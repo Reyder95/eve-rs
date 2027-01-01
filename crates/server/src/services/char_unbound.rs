@@ -5,7 +5,8 @@ use wire::PyValue;
 
 use crate::characters::creation::{self, Choices, Refused};
 use crate::characters::saved::{self, Character};
-use crate::characters::{ships, training, wallet};
+use crate::characters::training::{self, history};
+use crate::characters::{ships, wallet};
 use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
@@ -188,10 +189,16 @@ fn characters_details(account_id: i64, server: &Server) -> rusqlite::Result<Vec<
         let ship_name = ship_name.unwrap_or_default();
         let balance = wallet::find_balance(&database, character.id)?;
         let queue = training::queue(&database, character.id)?;
-        let game_data = &server.game_data;
-        let details = selection_details(&character, &ship_name, balance, &queue, game_data);
+        let finished = history::trained_since(&database, character.id, character.left_at)?;
 
-        characters.push(details);
+        characters.push(selection_details(
+            &character,
+            &ship_name,
+            balance,
+            &queue,
+            finished.len(),
+            &server.game_data,
+        ));
     }
 
     Ok(characters)
@@ -257,7 +264,7 @@ mod tests {
         };
 
         let saved = saved::for_account(&server.lock_database(), caller().account_id).unwrap();
-        let bob = selection_details(&saved[0], "Boaty", 10_000_000, &[], &server.game_data);
+        let bob = selection_details(&saved[0], "Boaty", 10_000_000, &[], 0, &server.game_data);
 
         assert_eq!(saved[0].name, "Bob");
         assert_eq!(data[2], PyValue::PyList(vec![bob]));

@@ -156,6 +156,20 @@ pub const MIGRATIONS: &[&str] = &[
         level INTEGER CHECK (level BETWEEN 1 AND 5)
     );
     CREATE INDEX skill_plan_milestones_by_plan ON skill_plan_milestones (plan_id);",
+    // 18. What happened to each character's skills, and when the character last left the game. The
+    // event is the client's number for it. left_at is NULL until the first time.
+    "CREATE TABLE skill_history (
+        id INTEGER PRIMARY KEY,
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        event INTEGER NOT NULL,
+        type_id INTEGER NOT NULL,
+        level INTEGER NOT NULL,
+        start_points INTEGER NOT NULL,
+        end_points INTEGER NOT NULL,
+        happened_at INTEGER NOT NULL
+    );
+    CREATE INDEX skill_history_by_time ON skill_history (character_id, happened_at);
+    ALTER TABLE characters ADD COLUMN left_at INTEGER;",
 ];
 
 #[derive(Debug)]

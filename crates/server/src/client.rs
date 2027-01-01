@@ -77,16 +77,17 @@ pub async fn run(mut connection: Connection, number: usize, peer: SocketAddr, se
     );
 
     let login = server.players.log_in(caller.account_id, number);
-    let client = Client::new(number, session, caller);
+    let mut client = Client::new(number, session, caller);
 
-    play(connection, number, client, &login, &server).await;
+    play(connection, number, &mut client, &login, &server).await;
+    client.leave_game(&server);
 }
 
 /// Answers the client until it leaves or its account logs in again.
 async fn play(
     mut connection: Connection,
     number: usize,
-    mut client: Client,
+    client: &mut Client,
     login: &Login<'_>,
     server: &Server,
 ) {
@@ -356,8 +357,8 @@ mod tests {
         let connection = Connection::new(accepted).unwrap();
 
         let login = server.players.log_in(ACCOUNT_ID, 1);
-        let client = Client::new(1, session(), caller());
-        let playing = play(connection, 1, client, &login, &server);
+        let mut client = Client::new(1, session(), caller());
+        let playing = play(connection, 1, &mut client, &login, &server);
 
         let log_in_again = async {
             let args = vec![

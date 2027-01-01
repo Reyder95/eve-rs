@@ -6,7 +6,8 @@ use rusqlite::{Connection, Row};
 const SELECT: &str =
     "SELECT characters.id, characters.name, race_id, bloodline_id, gender, ancestry_id,
         school_id, corporation_id, station_id, ship_id, items.type_id, created_at,
-        (SELECT coalesce(sum(points), 0) FROM skills WHERE character_id = characters.id)
+        (SELECT coalesce(sum(points), 0) FROM skills WHERE character_id = characters.id),
+        coalesce(left_at, created_at)
     FROM characters LEFT JOIN items ON items.id = ship_id";
 
 /// A character without its appearance and portrait, which are large and rarely needed.
@@ -28,6 +29,8 @@ pub struct Character {
     pub created_at: i64,
     /// The points in all of its skills together.
     pub skill_points: i64,
+    /// When it last left the game, or was created if it never has. In seconds since 1970.
+    pub left_at: i64,
 }
 
 /// The account's characters, oldest first.
@@ -92,7 +95,16 @@ fn read_character(row: &Row) -> rusqlite::Result<Character> {
         ship_type_id: row.get(10)?,
         created_at: row.get(11)?,
         skill_points: row.get(12)?,
+        left_at: row.get(13)?,
     })
+}
+
+/// Saves when the character left the game, in seconds since 1970.
+pub fn set_left(database: &Connection, id: i64, time: i64) -> rusqlite::Result<()> {
+    let query = "UPDATE characters SET left_at = ?2 WHERE id = ?1";
+    database.execute(query, (id, time))?;
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -141,5 +153,17 @@ mod tests {
 
         assert_eq!(find_by_name(&database, "bob").unwrap(), Some(bob));
         assert_eq!(find_by_name(&database, "Bobby").unwrap(), None);
+    }
+
+    #[test]
+    fn the_time_a_character_left_is_saved() {
+        let database = database();
+        let id = create_character(&database, ACCOUNT_ID, "Bob");
+        let bob = find(&database, id).unwrap().unwrap();
+
+        assert_eq!(bob.left_at, bob.created_at);
+
+        set_left(&database, id, 5000).unwrap();
+        assert_eq!(find(&database, id).unwrap().unwrap().left_at, 5000);
     }
 }

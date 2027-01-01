@@ -3,13 +3,14 @@
 use wire::PyValue;
 
 use crate::bound::BoundObjects;
-use crate::characters::skills;
-use crate::characters::training::{self, Training};
+use crate::characters::training::{self, Training, history};
+use crate::characters::{saved, skills};
 use crate::client::{Server, shown};
 use crate::clock;
 use crate::handshake::{NODE_ID, Session};
 use crate::items::Change;
 use crate::packet::{self, Call, Packet};
+use crate::services::character::skill_history::trained_while_away;
 use crate::services::character::skill_queue::notices;
 use crate::services::fitting::ammo_info;
 use crate::services::fitting::stat_changes::{self, KnownStats};
@@ -32,6 +33,8 @@ pub struct Client {
     events_sent: i64,
     /// When the skill that's training is done, in seconds since 1970.
     training_ends: Option<i64>,
+    /// Whether the client still has to hear which skills finished while the character was away.
+    trained_notice_due: bool,
 }
 
 impl Client {
@@ -45,6 +48,7 @@ impl Client {
             notifications: Vec::new(),
             events_sent: 0,
             training_ends: None,
+            trained_notice_due: false,
         }
     }
 
@@ -268,6 +272,68 @@ impl Client {
         };
     }
 
+    /// Tells the client which skills finished since the character was last played, once each time
+    /// the character enters the game.
+    fn notify_trained_while_away(&mut self, server: &Server) {
+        if !self.trained_notice_due {
+            return;
+        }
+
+        self.trained_notice_due = false;
+
+        let character = match &self.caller.character {
+            Some(character) => character,
+            None => return,
+        };
+
+        let trained =
+            history::trained_since(&server.lock_database(), character.id, character.left_at);
+
+        let events = match trained {
+            Ok(events) => events,
+            Err(error) => {
+                println!(
+                    "Couldn't load the skill history of {}: {error}",
+                    character.id
+                );
+
+                return;
+            }
+        };
+
+        if let Some((name, args)) = trained_while_away(&events, &server.game_data) {
+            println!(
+                "Connection {} is told about {} skill levels trained while away",
+                self.number,
+                events.len()
+            );
+
+            self.notify(name, args);
+        }
+    }
+
+    /// Takes the character out of the game, if there is one. Also for a client that disconnected.
+    pub fn leave_game(&mut self, server: &Server) {
+        self.training_ends = None;
+
+        let character = match self.caller.character.take() {
+            Some(character) => character,
+            None => return,
+        };
+
+        let now = clock::unix_seconds();
+        let saved = saved::set_left(&server.lock_database(), character.id, now);
+
+        if let Err(error) = saved {
+            println!("Couldn't save when {} left: {error}", character.id);
+        }
+
+        println!(
+            "Connection {} left the game as {} ({})",
+            self.number, character.name, character.id
+        );
+    }
+
     /// The result, or the error to show the player when they can't do this. Answering None to the
     /// calls the server can't do yet keeps the client going: an error would stop whatever it was
     /// loading.
@@ -306,18 +372,21 @@ impl Client {
                 self.caller.character = Some(character);
                 self.ship_stats = KnownStats::default();
                 self.update_ship_stats(server);
+                self.trained_notice_due = true;
 
                 Ok(PyValue::PyNone)
             }
-            Answer::Left => {
-                self.training_ends = None;
+            Answer::NotificationsReady => {
+                println!(
+                    "Connection {number} called {}.{}",
+                    call.service, call.method
+                );
 
-                if let Some(character) = self.caller.character.take() {
-                    println!(
-                        "Connection {number} left the game as {} ({})",
-                        character.name, character.id
-                    );
-                }
+                self.notify_trained_while_away(server);
+                Ok(PyValue::PyNone)
+            }
+            Answer::Left => {
+                self.leave_game(server);
 
                 // The client stays in the game without a yes. It clears its session by itself
                 Ok(PyValue::PyBool(true))
@@ -530,6 +599,43 @@ mod tests {
 
         assert_eq!(client.answer(&pick_ann, &server).len(), 2);
         assert_eq!(client.character_id(), Some(ann));
+    }
+
+    #[test]
+    fn skills_that_finished_while_away_are_announced_once() {
+        let server = server();
+        let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+
+        {
+            let database = server.lock_database();
+            let game_data = &server.game_data;
+
+            saved::set_left(&database, id, 1000).unwrap();
+            training::save(&database, id, &[(103, 1)], true, 1.0, 1000, game_data).unwrap();
+        }
+
+        let mut client = Client::new(1, session(), caller());
+        let pick = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(id)]);
+
+        let ready = call_to_service("skillMgr2", "CheckAndSendNotifications", vec![]);
+
+        // Entering is too early: only the session change and the response
+        assert_eq!(client.answer(&pick, &server).len(), 2);
+
+        let messages = client.answer(&ready, &server);
+
+        assert_eq!(messages.len(), 2);
+        assert!(messages[0].to_string().contains("OnLogonSkillsTrained"));
+
+        // The client can ask again
+        assert_eq!(client.answer(&ready, &server).len(), 1);
+
+        client.leave_game(&server);
+        assert_eq!(client.character_id(), None);
+
+        // Nothing finished since then
+        client.answer(&pick, &server);
+        assert_eq!(client.answer(&ready, &server).len(), 1);
     }
 
     #[test]

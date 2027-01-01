@@ -17,17 +17,19 @@ pub struct Location {
 }
 
 /// What the character selection screen shows about one character. The fields and their order are
-/// the recording's. The balance is in cents.
+/// the recording's. The balance is in cents, and the finished skills are those since the character
+/// was last played.
 pub fn selection_details(
     character: &Character,
     ship_name: &str,
     balance: i64,
     queue: &[Entry],
+    finished_skills: usize,
     game_data: &StaticData,
 ) -> PyValue {
     let location = find_location(character.station_id, game_data);
     let type_id = character_type(character.bloodline_id);
-    let created = clock::from_unix_seconds(character.created_at);
+    let left = clock::from_unix_seconds(character.left_at);
 
     let mut fields = vec![
         ("characterID", PyValue::PyInteger(character.id)),
@@ -67,12 +69,13 @@ pub fn selection_details(
         // 0 is a finished appearance. Other values send the player to change it
         ("paperdollState", PyValue::PyInteger(0)),
         ("lockTypeID", PyValue::PyNone),
-        // Nobody can enter the game yet, so the last time is when the character was made
-        ("logoffDate", PyValue::PyInteger(created)),
+        ("logoffDate", PyValue::PyInteger(left)),
     ];
 
+    let finished = PyValue::PyInteger(finished_skills as i64);
+
     fields.extend(training_details(queue));
-    fields.push(("finishedSkills", PyValue::PyInteger(0)));
+    fields.push(("finishedSkills", finished));
 
     key_val(fields)
 }
@@ -209,6 +212,7 @@ mod tests {
             ship_type_id: Some(100),
             created_at: 0,
             skill_points: 16_000,
+            left_at: 10,
         }
     }
 
@@ -223,11 +227,11 @@ mod tests {
             b\"skillPoints\": 16000, b\"shipTypeID\": 100, b\"shipName\": \"Bob's Dinghy\", \
             b\"securityRating\": 0.0, b\"securityStatus\": 0.0, b\"title\": b\"\", \
             b\"unreadMailCount\": 0, b\"paperdollState\": 0, b\"lockTypeID\": None, \
-            b\"logoffDate\": 116444736000000000, b\"skillTypeID\": None, b\"toLevel\": None, \
+            b\"logoffDate\": 116444736100000000, b\"skillTypeID\": None, b\"toLevel\": None, \
             b\"trainingStartTime\": None, b\"trainingEndTime\": None, b\"queueEndTime\": None, \
-            b\"finishSP\": None, b\"trainedSP\": None, b\"finishedSkills\": 0})";
+            b\"finishSP\": None, b\"trainedSP\": None, b\"finishedSkills\": 2})";
 
-        let details = selection_details(&bob(), "Bob's Dinghy", 123_450, &[], &game_data());
+        let details = selection_details(&bob(), "Bob's Dinghy", 123_450, &[], 2, &game_data());
 
         assert_eq!(details.to_string(), expected);
     }
@@ -248,7 +252,7 @@ mod tests {
             b\"trainingStartTime\": 116444736000000000, b\"trainingEndTime\": 116444741000000000, \
             b\"queueEndTime\": 116444764300000000, b\"finishSP\": 250, b\"trainedSP\": 0, ";
 
-        let details = selection_details(&bob(), "Boaty", 0, &queue, &game_data());
+        let details = selection_details(&bob(), "Boaty", 0, &queue, 0, &game_data());
         assert!(details.to_string().contains(training), "{details}");
 
         for entry in &mut queue {

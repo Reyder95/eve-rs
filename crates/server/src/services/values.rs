@@ -19,9 +19,24 @@ pub fn columns(columns: &[(&str, DbType)]) -> Vec<Column> {
 /// A table with these columns and no rows. The client reads the columns even when it's empty,
 /// so None instead of a table is an error there.
 pub fn empty_table(names_and_types: &[(&str, DbType)]) -> PyValue {
-    let descriptor = descriptor(&columns(names_and_types));
+    table(names_and_types, Vec::new())
+}
 
-    crowset("CRowset", vec![(text("header"), descriptor)])
+/// A table with these columns. Each row has a value for every column, in the same order.
+pub fn table(names_and_types: &[(&str, DbType)], rows: Vec<Vec<PyValue>>) -> PyValue {
+    let columns = columns(names_and_types);
+    let fields = vec![(text("header"), descriptor(&columns))];
+    let mut packed = Vec::new();
+
+    for values in rows {
+        packed.push(PyValue::PyPackedRow {
+            columns: columns.clone(),
+            virtual_columns: Vec::new(),
+            values,
+        });
+    }
+
+    crowset("CRowset", fields, packed)
 }
 
 /// An empty table that the client looks things up in by one of its columns, like a dict.
@@ -33,10 +48,10 @@ pub fn empty_indexed_table(names_and_types: &[(&str, DbType)], key_column: &str)
         (text("columnName"), text(key_column)),
     ];
 
-    crowset("CIndexedRowset", fields)
+    crowset("CIndexedRowset", fields, Vec::new())
 }
 
-fn crowset(class: &str, fields: Vec<(PyValue, PyValue)>) -> PyValue {
+fn crowset(class: &str, fields: Vec<(PyValue, PyValue)>, rows: Vec<PyValue>) -> PyValue {
     let class = PyValue::PyToken(format!("carbon.common.script.sys.crowset.{class}"));
 
     let header = PyValue::PyTuple(vec![PyValue::PyTuple(vec![class]), PyValue::PyDict(fields)]);
@@ -44,7 +59,7 @@ fn crowset(class: &str, fields: Vec<(PyValue, PyValue)>) -> PyValue {
     PyValue::PyObjectEx {
         is_ex2: true,
         header: Box::new(header),
-        list: Vec::new(),
+        list: rows,
         dict: Vec::new(),
     }
 }
