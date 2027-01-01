@@ -458,7 +458,7 @@ impl Client {
                 self.update_ship_stats(server);
                 Ok(result)
             }
-            Answer::Trained(training) => {
+            Answer::Trained { result, training } => {
                 println!(
                     "Connection {number} called {}.{}, {} skills in the queue",
                     call.service,
@@ -467,7 +467,7 @@ impl Client {
                 );
 
                 self.notify_training(&training, server);
-                Ok(PyValue::PyNone)
+                Ok(result)
             }
             Answer::Notified { result, name, args } => {
                 println!(

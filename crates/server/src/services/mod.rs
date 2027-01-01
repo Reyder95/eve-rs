@@ -76,9 +76,12 @@ pub enum Answer {
     /// No items changed, but the stats of the character's ship did. The client has to know the new
     /// ones before it gets the result.
     StatsChanged(PyValue),
-    /// The character's skill queue changed. The client has to know what's different before it gets
-    /// the result, which is None.
-    Trained(Training),
+    /// The character's skills or skill queue changed. The client has to know what's different before
+    /// it gets the result.
+    Trained {
+        result: PyValue,
+        training: Training,
+    },
     /// The client has to know about something else before it gets the result: the notification's
     /// name and arguments.
     Notified {

@@ -5,6 +5,9 @@ use rusqlite::{Connection, Row};
 /// The client's number for a skill that finished training.
 pub const TRAINED: i64 = 37;
 
+/// The client's number for a skill from a GM.
+pub const GIVEN: i64 = 39;
+
 const SELECT: &str = "SELECT event, type_id, level, start_points, end_points, happened_at
     FROM skill_history WHERE character_id = ?1";
 

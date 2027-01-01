@@ -102,7 +102,10 @@ pub fn pause(caller: &Caller, server: &Server) -> Answer {
 
 fn changed(result: Result<Training, Problem>, character: &Character) -> Answer {
     match result {
-        Ok(training) => Answer::Trained(training),
+        Ok(training) => Answer::Trained {
+            result: PyValue::PyNone,
+            training,
+        },
         Err(Problem::Refused(reason)) => Answer::Refused(reason.to_string()),
         Err(Problem::Database(error)) => {
             println!(
@@ -256,7 +259,7 @@ mod tests {
 
     fn trained(answer: Answer) -> Training {
         match answer {
-            Answer::Trained(training) => training,
+            Answer::Trained { training, .. } => training,
             other => panic!("expected the queue, got {other:?}"),
         }
     }

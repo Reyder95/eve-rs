@@ -6,8 +6,10 @@ use static_data::StaticData;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
-use crate::characters::wallet;
+use crate::characters::training::giving::give;
+use crate::characters::{skills, training, wallet};
 use crate::client::Server;
+use crate::clock;
 use crate::giving;
 use crate::items::{self, Change};
 use crate::packet::Call;
@@ -17,7 +19,16 @@ use crate::services::{Answer, Caller, dogma, fitting};
 
 /// `createitem` is what the client's own `/createitem` sends, after finding the item by part of
 /// its name.
-const COMMANDS: [&str; 5] = ["create", "createitem", "giveisk", "load", "stats"];
+const COMMANDS: [&str; 6] = [
+    "create",
+    "createitem",
+    "giveisk",
+    "giveskill",
+    "load",
+    "stats",
+];
+
+const HIGHEST_SKILL_LEVEL: i64 = 5;
 
 /// The balance of a character's own wallet, in the client's notification.
 const CASH: &str = "cash";
@@ -59,13 +70,18 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         character.name, caller.account_name
     );
 
-    match run(&command, character, server) {
+    match run(&command, character, caller.omega, server) {
         Ok(answer) => answer,
         Err(reason) => Answer::CommandFailed(reason),
     }
 }
 
-fn run(command: &str, character: &Character, server: &Server) -> Result<Answer, String> {
+fn run(
+    command: &str,
+    character: &Character,
+    omega: bool,
+    server: &Server,
+) -> Result<Answer, String> {
     let (name, rest) = match command.split_once(' ') {
         Some((name, rest)) => (name, rest),
         None => (command, ""),
@@ -76,6 +92,7 @@ fn run(command: &str, character: &Character, server: &Server) -> Result<Answer, 
         "/createitem" => create(rest, character, server),
         "/load" => load(rest, character, server),
         "/giveisk" => give_isk(rest, character, server),
+        "/giveskill" => give_skill(rest, character, omega, server),
         "/stats" => stats(character, server),
         _ => Err(format!("{name} isn't a valid command")),
     }
@@ -109,7 +126,7 @@ fn create_in(
     character: &Character,
     server: &Server,
 ) -> Result<Answer, String> {
-    let (item, quantity) = split_quantity(wanted);
+    let (item, quantity) = split_number(wanted, 1);
 
     if !(1..=items::LARGEST_STACK).contains(&quantity) {
         let largest = items::LARGEST_STACK;
@@ -172,17 +189,83 @@ fn save(
     })
 }
 
-/// The item, then the quantity if the last word is a number: `Rope 40`. It's 1 without a number.
-fn split_quantity(wanted: &str) -> (&str, i64) {
-    let (item, quantity) = match wanted.rsplit_once(' ') {
-        Some((item, last)) => match last.parse() {
-            Ok(quantity) => (item, quantity),
-            Err(_) => (wanted, 1),
+/// The name, then the number if the last word is one: `Rope 40`. Without one, it's the default.
+fn split_number(wanted: &str, default: i64) -> (&str, i64) {
+    let (name, number) = match wanted.rsplit_once(' ') {
+        Some((name, last)) => match last.parse() {
+            Ok(number) => (name, number),
+            Err(_) => (wanted, default),
         },
-        None => (wanted, 1),
+        None => (wanted, default),
     };
 
-    (item.trim_matches('"'), quantity)
+    (name.trim_matches('"'), number)
+}
+
+/// `/giveskill me <skill> [level]`: a skill at level 5, or at the level given. `all` is every skill
+/// players can get.
+fn give_skill(
+    rest: &str,
+    character: &Character,
+    omega: bool,
+    server: &Server,
+) -> Result<Answer, String> {
+    let wanted = match rest.split_once(' ') {
+        Some(("me", wanted)) => wanted,
+        _ => return Err("usage: /giveskill me <skill or all> [level]".to_string()),
+    };
+
+    let (skill, level) = split_number(wanted, HIGHEST_SKILL_LEVEL);
+
+    if !(0..=HIGHEST_SKILL_LEVEL).contains(&level) {
+        return Err(format!(
+            "the level has to be from 0 to {HIGHEST_SKILL_LEVEL}"
+        ));
+    }
+
+    let game_data = &server.game_data;
+
+    let (name, type_ids) = if skill.to_lowercase() == "all" {
+        ("All skills".to_string(), skills::all_types(game_data))
+    } else {
+        let item_type = giving::find_type(game_data, skill)?;
+
+        if !skills::is_skill(item_type, game_data) {
+            return Err(format!("{} isn't a skill", item_type.name));
+        }
+
+        (item_type.name.clone(), vec![item_type.id])
+    };
+
+    let given = give(
+        &server.lock_database(),
+        character.id,
+        &type_ids,
+        level,
+        training::speed(omega, &server.config),
+        clock::unix_seconds(),
+        game_data,
+    );
+
+    let given = match given {
+        Ok(given) => given,
+        Err(training::Problem::Refused(reason)) => return Err(reason.to_string()),
+        Err(training::Problem::Database(error)) => {
+            return Err(format!("couldn't save the skills: {error}"));
+        }
+    };
+
+    // Not an error, which would stop the client's own buttons for giving several skills
+    let result = match given.count {
+        0 => format!("{name}: already at level {level} or higher"),
+        1 => format!("{name}: now at level {level}"),
+        count => format!("{name}: {count} skills now at level {level}"),
+    };
+
+    Ok(Answer::Trained {
+        result: text(&result),
+        training: given.training,
+    })
 }
 
 /// `/giveisk <amount>`. The amount can have commas in it.
@@ -344,6 +427,38 @@ mod tests {
     }
 
     #[test]
+    fn skills_are_given_by_name_or_id() {
+        let commands = [
+            ("/giveskill me 103 2", "Sailing: now at level 2", 2),
+            ("/giveskill me sailing 4", "Sailing: now at level 4", 4),
+            ("/giveskill me \"Sailing\"", "Sailing: now at level 5", 5),
+            (
+                "/giveskill me Sailing 0",
+                "Sailing: already at level 0 or higher",
+                0,
+            ),
+            (
+                "/giveskill me all 5",
+                "All skills: 2 skills now at level 5",
+                5,
+            ),
+        ];
+
+        for (typed, expected, level) in commands {
+            let (server, bob) = gm_in_game();
+            let bob_id = bob.character.as_ref().unwrap().id;
+
+            match command(typed, &bob, &server) {
+                Answer::Trained { result, .. } => assert_eq!(result, text(expected)),
+                other => panic!("expected skills from {typed}, got {other:?}"),
+            }
+
+            let levels = skills::levels(&server.lock_database(), bob_id).unwrap();
+            assert_eq!(levels.get(&103), Some(&level), "{typed}");
+        }
+    }
+
+    #[test]
     fn stats_are_for_the_ship_the_character_is_in() {
         let (server, bob) = gm_in_game();
 
@@ -362,7 +477,15 @@ mod tests {
         let (server, bob) = bob_in_game();
         let refused = Answer::Refused("Only GMs can use commands.".to_string());
 
-        for typed in ["/", "/create 101 40", "/load me 101", "/giveisk 5"] {
+        let commands = [
+            "/",
+            "/create 101 40",
+            "/load me 101",
+            "/giveisk 5",
+            "/giveskill me all",
+        ];
+
+        for typed in commands {
             assert_eq!(command(typed, &bob, &server), refused);
         }
 
@@ -388,6 +511,12 @@ mod tests {
             ("/load 101 5", "usage: /load me <item> [quantity]"),
             ("/giveisk", "usage: /giveisk <amount>"),
             ("/giveisk -5", "usage: /giveisk <amount>"),
+            (
+                "/giveskill 103 5",
+                "usage: /giveskill me <skill or all> [level]",
+            ),
+            ("/giveskill me 103 6", "the level has to be from 0 to 5"),
+            ("/giveskill me Rope 5", "Rope isn't a skill"),
         ];
 
         for (typed, reason) in mistakes {
@@ -403,7 +532,9 @@ mod tests {
         let (server, bob) = gm_in_game();
 
         // The client runs what's after the colon as Python, which has to be a list
-        let list = "Commands: [\"create\", \"createitem\", \"giveisk\", \"load\", \"stats\"]";
+        let list = "Commands: [\"create\", \"createitem\", \"giveisk\", \"giveskill\", \"load\", \
+                    \"stats\"]";
+
         let expected = Answer::CommandFailed(list.to_string());
 
         assert_eq!(command("/", &bob, &server), expected);

@@ -4,6 +4,7 @@
 //! trains. Entries that have ended are finished the next time the character is loaded, or by the
 //! character's connection while it's in the game.
 
+pub mod giving;
 pub mod history;
 pub mod recalculate;
 

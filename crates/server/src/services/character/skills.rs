@@ -3,7 +3,7 @@
 use static_data::StaticData;
 use wire::PyValue;
 
-use crate::characters::skills::{self, Skill};
+use crate::characters::skills::{self, SKILL_CATEGORY, Skill};
 use crate::characters::training;
 use crate::client::Server;
 use crate::packet::Call;
@@ -13,7 +13,6 @@ use crate::services::{Answer, Caller};
 
 /// The place a skill is in its character.
 const SKILL_FLAG: i64 = 7;
-const SKILL_CATEGORY: i64 = 16;
 
 /// 2100-01-01 on EVE's clock. Attributes can't be remapped yet, and the client offers it without
 /// a date in the future.

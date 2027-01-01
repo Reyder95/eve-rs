@@ -2,7 +2,9 @@
 
 use dogma::Levels;
 use rusqlite::Connection;
-use static_data::StaticData;
+use static_data::{ItemType, StaticData};
+
+pub const SKILL_CATEGORY: i64 = 16;
 
 /// How long a skill takes to train, compared to the quickest ones.
 const RANK_ATTRIBUTE: i64 = 275;
@@ -55,6 +57,27 @@ pub fn levels(database: &Connection, character_id: i64) -> rusqlite::Result<Leve
     }
 
     Ok(levels)
+}
+
+pub fn is_skill(item_type: &ItemType, game_data: &StaticData) -> bool {
+    match game_data.groups.get(&item_type.group_id) {
+        Some(group) => group.category_id == SKILL_CATEGORY,
+        None => false,
+    }
+}
+
+/// The type IDs of every skill players can get.
+pub fn all_types(game_data: &StaticData) -> Vec<i64> {
+    let mut type_ids = Vec::new();
+
+    for item_type in game_data.types.values() {
+        if item_type.published && is_skill(item_type, game_data) {
+            type_ids.push(item_type.id);
+        }
+    }
+
+    type_ids.sort();
+    type_ids
 }
 
 pub fn rank(type_id: i64, game_data: &StaticData) -> i64 {
@@ -113,10 +136,10 @@ pub fn required(type_id: i64, game_data: &StaticData) -> Vec<(i64, i64)> {
     required
 }
 
-/// Saves the new level and points of a skill the character has.
+/// Saves the level and points of a skill. A skill the character doesn't have is added.
 pub fn update(database: &Connection, character_id: i64, skill: &Skill) -> rusqlite::Result<()> {
-    let query =
-        "UPDATE skills SET level = ?3, points = ?4 WHERE character_id = ?1 AND type_id = ?2";
+    let query = "INSERT INTO skills (character_id, type_id, level, points) VALUES (?1, ?2, ?3, ?4)
+        ON CONFLICT (character_id, type_id) DO UPDATE SET level = ?3, points = ?4";
 
     database.execute(
         query,
