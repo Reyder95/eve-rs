@@ -128,6 +128,25 @@ pub const MIGRATIONS: &[&str] = &[
         ends_at INTEGER,
         PRIMARY KEY (character_id, position)
     );",
+    // 15. Skill plans, and the skills in each one, in order. A plan's id is 16 random bytes.
+    "CREATE TABLE skill_plans (
+        id BLOB PRIMARY KEY NOT NULL CHECK (length(id) = 16),
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        name TEXT NOT NULL,
+        description TEXT NOT NULL
+    );
+    CREATE INDEX skill_plans_by_character ON skill_plans (character_id);
+    CREATE TABLE skill_plan_skills (
+        plan_id BLOB NOT NULL REFERENCES skill_plans (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        type_id INTEGER NOT NULL,
+        level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 5),
+        PRIMARY KEY (plan_id, position)
+    );",
+    // 16. The skill plan each character tracks. NULL is none. It can be one of the game's own plans,
+    // which aren't in skill_plans.
+    "ALTER TABLE characters ADD COLUMN tracked_skill_plan BLOB
+        CHECK (length(tracked_skill_plan) = 16);",
 ];
 
 #[derive(Debug)]

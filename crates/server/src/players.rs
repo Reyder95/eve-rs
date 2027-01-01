@@ -62,6 +62,17 @@ impl Players {
         })
     }
 
+    /// Whether the character is in the game.
+    pub fn is_playing(&self, character_id: i64) -> bool {
+        for player in self.lock().values() {
+            if player.character_id == Some(character_id) {
+                return true;
+            }
+        }
+
+        false
+    }
+
     fn lock(&self) -> MutexGuard<'_, HashMap<i64, Player>> {
         match self.0.lock() {
             Ok(players) => players,
@@ -122,9 +133,12 @@ mod tests {
 
         assert_eq!(players.find(1), Some(online));
         assert_eq!(players.find(2), None);
+        assert!(players.is_playing(5));
+        assert!(!players.is_playing(6));
 
         drop(login);
         assert_eq!(players.find(1), None);
+        assert!(!players.is_playing(5));
     }
 
     #[tokio::test]

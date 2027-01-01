@@ -7,6 +7,7 @@ pub mod names;
 pub mod notes;
 pub mod saved;
 pub mod ships;
+pub mod skill_plans;
 pub mod skills;
 pub mod training;
 pub mod wallet;

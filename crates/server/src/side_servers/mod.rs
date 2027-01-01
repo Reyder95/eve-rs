@@ -6,4 +6,5 @@ pub mod images;
 mod protobuf;
 pub mod proxy;
 mod requests;
+mod skill_plans;
 pub mod tls;

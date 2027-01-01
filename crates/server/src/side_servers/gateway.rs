@@ -9,6 +9,7 @@
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use http_body_util::BodyExt;
@@ -23,11 +24,12 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio_rustls::TlsAcceptor;
 
 use super::requests;
+use crate::client::Server;
 
 /// gRPC's answer for a function the server doesn't have.
 const UNIMPLEMENTED: &str = "12";
 
-pub async fn run(listener: TcpListener, acceptor: TlsAcceptor) {
+pub async fn run(listener: TcpListener, acceptor: TlsAcceptor, server: Arc<Server>) {
     loop {
         let (socket, peer) = match listener.accept().await {
             Ok(accepted) => accepted,
@@ -37,11 +39,11 @@ pub async fn run(listener: TcpListener, acceptor: TlsAcceptor) {
             }
         };
 
-        tokio::spawn(serve(socket, peer, acceptor.clone()));
+        tokio::spawn(serve(socket, peer, acceptor.clone(), server.clone()));
     }
 }
 
-async fn serve(socket: TcpStream, peer: SocketAddr, acceptor: TlsAcceptor) {
+async fn serve(socket: TcpStream, peer: SocketAddr, acceptor: TlsAcceptor, server: Arc<Server>) {
     let stream = match acceptor.accept(socket).await {
         Ok(stream) => stream,
         Err(error) => {
@@ -50,7 +52,7 @@ async fn serve(socket: TcpStream, peer: SocketAddr, acceptor: TlsAcceptor) {
         }
     };
 
-    let service = service_fn(answer);
+    let service = service_fn(move |request| answer(request, server.clone()));
     let builder = http2::Builder::new(TokioExecutor::new());
     let connection = builder.serve_connection(TokioIo::new(stream), service);
 
@@ -59,7 +61,10 @@ async fn serve(socket: TcpStream, peer: SocketAddr, acceptor: TlsAcceptor) {
     }
 }
 
-async fn answer(request: Request<Incoming>) -> Result<Response<Reply>, Infallible> {
+async fn answer(
+    request: Request<Incoming>,
+    server: Arc<Server>,
+) -> Result<Response<Reply>, Infallible> {
     let path = request.uri().path().to_string();
     let body = request.into_body();
 
@@ -77,7 +82,7 @@ async fn answer(request: Request<Incoming>) -> Result<Response<Reply>, Infallibl
         Line::Requests => {
             println!("Gateway: {path} opened");
             let (sender, receiver) = mpsc::unbounded_channel();
-            tokio::spawn(read_requests(body, sender));
+            tokio::spawn(read_requests(body, sender, server));
             Ok(kept_open(Reply::Answers(receiver)))
         }
         Line::Unknown => {
@@ -147,7 +152,7 @@ async fn throw_away(mut body: Incoming) {
 }
 
 /// Reads the client's requests until it closes the line. The answers go to `answers`.
-async fn read_requests(mut body: Incoming, answers: UnboundedSender<Bytes>) {
+async fn read_requests(mut body: Incoming, answers: UnboundedSender<Bytes>, server: Arc<Server>) {
     let mut received = Vec::new();
 
     loop {
@@ -167,7 +172,7 @@ async fn read_requests(mut body: Incoming, answers: UnboundedSender<Bytes>) {
         while let Some(length) = message_length(&received) {
             let end = MESSAGE_HEADER + length;
 
-            if let Some(answer) = answer_request(&received[MESSAGE_HEADER..end]) {
+            if let Some(answer) = answer_request(&received[MESSAGE_HEADER..end], &server) {
                 // Sending only fails once the line has closed, when nobody is waiting for it
                 let _ = answers.send(framed(&answer));
             }
@@ -179,7 +184,7 @@ async fn read_requests(mut body: Incoming, answers: UnboundedSender<Bytes>) {
 
 /// A request that isn't handled is logged and not answered, so the client waits until it
 /// gives up.
-fn answer_request(message: &[u8]) -> Option<Vec<u8>> {
+fn answer_request(message: &[u8], server: &Server) -> Option<Vec<u8>> {
     let request = match requests::Request::read(message) {
         Some(request) => request,
         None => {
@@ -191,7 +196,7 @@ fn answer_request(message: &[u8]) -> Option<Vec<u8>> {
         }
     };
 
-    let answer = request.answer();
+    let answer = request.answer(server);
 
     if answer.is_none() {
         println!("Gateway: UNHANDLED request {}, not answered", request.name);
@@ -274,6 +279,7 @@ impl Body for Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::tests::server;
 
     #[test]
     fn unknown_calls_are_answered_unimplemented() {
@@ -326,11 +332,12 @@ mod tests {
 
     #[test]
     fn only_requests_that_are_handled_are_answered() {
+        let server = server();
         let unknown = requests::tests::envelope("eve_public.made.up.GetRequest", b"");
 
-        assert!(answer_request(&requests::tests::skin_request()).is_some());
-        assert_eq!(answer_request(&unknown), None);
-        assert_eq!(answer_request(&[0xff; 11]), None);
+        assert!(answer_request(&requests::tests::skin_request(), &server).is_some());
+        assert_eq!(answer_request(&unknown, &server), None);
+        assert_eq!(answer_request(&[0xff; 11], &server), None);
     }
 
     #[test]

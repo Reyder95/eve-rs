@@ -4,8 +4,14 @@
 //! client waits a few seconds for each answer, and some of what it draws waits with it.
 
 use super::protobuf::{Fields, Message};
+use super::skill_plans;
+use crate::client::Server;
 
 const OK: u64 = 200;
+pub const BAD_REQUEST: u64 = 400;
+pub const NOT_FOUND: u64 = 404;
+pub const INVALID_DATA: u64 = 412;
+pub const SERVER_ERROR: u64 = 500;
 
 /// Comes before the name of each message, as the client sends it.
 const TYPE_PREFIX: &str = "type.evetech.net/";
@@ -14,10 +20,19 @@ const TYPE_PREFIX: &str = "type.evetech.net/";
 #[derive(Debug, PartialEq)]
 pub struct Request {
     id: Vec<u8>,
-    /// The character that's asking, or 0 before one is selected.
-    character_id: u64,
+    /// The character that's asking, or 0 before one is selected. The client fills this in, so it
+    /// isn't proof of who's asking.
+    pub character_id: u64,
     pub name: String,
-    body: Vec<u8>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Answer {
+    Done(Vec<u8>),
+    /// One of the statuses above. Each part of the client has its own messages for them.
+    Failed(u64),
+    Unhandled,
 }
 
 impl Request {
@@ -44,52 +59,53 @@ impl Request {
     }
 
     /// The answer in its envelope, or `None` for a request that isn't handled.
-    pub fn answer(&self) -> Option<Vec<u8>> {
-        match self.name.as_str() {
-            "eve_public.cosmetic.ship.api.GetRequest" => {
-                let body = self.ship_skin()?;
-                Some(self.envelope("eve_public.cosmetic.ship.api.GetResponse", &body))
-            }
-            "eve_public.plex.vault.api.BalanceRequest" => {
-                let name = "eve_public.plex.vault.api.BalanceResponse";
-                Some(self.envelope(name, &plex_balance()))
-            }
-            // The wallet's PLEX tabs. An empty answer means no transactions
-            "eve_public.plex.vault.transaction.api.GetAllLoggedForUserRequest" => {
-                let name = "eve_public.plex.vault.transaction.api.GetAllLoggedForUserResponse";
-                Some(self.envelope(name, b""))
-            }
-            "eve_public.plex.vault.transaction.api.GetStatisticsRequest" => {
-                let name = "eve_public.plex.vault.transaction.api.GetStatisticsResponse";
-                Some(self.envelope(name, b""))
-            }
-            "eve_public.character.skill.plan.GetActiveRequest" => {
-                let name = "eve_public.character.skill.plan.GetActiveResponse";
-                Some(self.envelope(name, &no_active_skill_plan()))
-            }
-            // The logos the character can put on their ships. An empty answer means none
-            "eve_public.entitlement.character.GetAllRequest" => {
-                let name = "eve_public.entitlement.character.GetAllResponse";
-                Some(self.envelope(name, b""))
-            }
-            // One of the map's filters. An empty answer means no solar systems
-            "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest" =>
-            {
-                let name = "eve_public.sovereignty.skyhook.api.\
-                    GetSolarSystemsWithTheftVulnerableSkyhooksResponse";
-                Some(self.envelope(name, b""))
-            }
-            _ => None,
+    pub fn answer(&self, server: &Server) -> Option<Vec<u8>> {
+        match self.decide(server) {
+            Answer::Done(body) => Some(self.envelope(OK, &body)),
+            Answer::Failed(status) => Some(self.envelope(status, b"")),
+            Answer::Unhandled => None,
         }
     }
 
-    fn envelope(&self, name: &str, body: &[u8]) -> Vec<u8> {
+    fn decide(&self, server: &Server) -> Answer {
+        if let Some(wanted) = self.name.strip_prefix(skill_plans::PREFIX) {
+            return skill_plans::answer(wanted, self, server);
+        }
+
+        match self.name.as_str() {
+            "eve_public.cosmetic.ship.api.GetRequest" => match self.ship_skin() {
+                Some(skin) => Answer::Done(skin),
+                None => Answer::Unhandled,
+            },
+            "eve_public.plex.vault.api.BalanceRequest" => Answer::Done(plex_balance()),
+            // The wallet's PLEX tabs. An empty answer means no transactions
+            "eve_public.plex.vault.transaction.api.GetAllLoggedForUserRequest" => nothing(),
+            "eve_public.plex.vault.transaction.api.GetStatisticsRequest" => nothing(),
+            // The corporation's skill plans. An empty answer means none
+            "eve_public.corporation.skill.plan.GetAllRequest" => nothing(),
+            // The logos the character can put on their ships. An empty answer means none
+            "eve_public.entitlement.character.GetAllRequest" => nothing(),
+            // One of the map's filters. An empty answer means no solar systems
+            "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest" => {
+                nothing()
+            }
+            _ => Answer::Unhandled,
+        }
+    }
+
+    /// Every answer has the name of its request, ending in "Response" instead.
+    fn envelope(&self, status: u64, body: &[u8]) -> Vec<u8> {
+        let name = match self.name.strip_suffix("Request") {
+            Some(start) => format!("{start}Response"),
+            None => self.name.clone(),
+        };
+
         let kind = format!("{TYPE_PREFIX}{name}");
         let payload = Message::new().bytes(1, kind.as_bytes()).bytes(2, body);
 
         Message::new()
             .bytes(2, &self.id)
-            .number(3, OK)
+            .number(3, status)
             .bytes(5, &payload.finish())
             .finish()
     }
@@ -122,17 +138,14 @@ fn plex_balance() -> Vec<u8> {
     Message::new().bytes(1, &balance).finish()
 }
 
-/// Skill plans aren't built yet. The client reads an ID of all zeros as no plan. Its Skills button
-/// shows nothing in training until this is answered.
-fn no_active_skill_plan() -> Vec<u8> {
-    let plan = Message::new().bytes(1, &[0; 16]).finish();
-
-    Message::new().bytes(1, &plan).finish()
+fn nothing() -> Answer {
+    Answer::Done(Vec::new())
 }
 
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::services::tests::server;
 
     /// A request as the client sends it, from character 90000001.
     pub fn envelope(name: &str, body: &[u8]) -> Vec<u8> {
@@ -160,7 +173,7 @@ pub mod tests {
     #[test]
     fn a_ship_has_no_skin() {
         let request = Request::read(&skin_request()).unwrap();
-        let answer = Fields::read(&request.answer().unwrap()).unwrap();
+        let answer = Fields::read(&request.answer(&server()).unwrap()).unwrap();
 
         assert_eq!(answer.bytes(2), b"request 1");
         assert_eq!(answer.number(3), 200);
@@ -180,7 +193,7 @@ pub mod tests {
     fn there_is_no_plex() {
         let request = envelope("eve_public.plex.vault.api.BalanceRequest", b"");
         let request = Request::read(&request).unwrap();
-        let answer = Fields::read(&request.answer().unwrap()).unwrap();
+        let answer = Fields::read(&request.answer(&server()).unwrap()).unwrap();
 
         let payload = answer.message(5).unwrap();
         let kind = b"type.evetech.net/eve_public.plex.vault.api.BalanceResponse";
@@ -191,17 +204,19 @@ pub mod tests {
     }
 
     #[test]
-    fn there_is_no_active_skill_plan() {
-        let request = envelope("eve_public.character.skill.plan.GetActiveRequest", b"");
+    fn a_failed_request_is_answered_with_its_status() {
+        // Nobody is in the game
+        let request = envelope("eve_public.character.skill.plan.GetAllRequest", b"");
         let request = Request::read(&request).unwrap();
-        let answer = Fields::read(&request.answer().unwrap()).unwrap();
+        let answer = Fields::read(&request.answer(&server()).unwrap()).unwrap();
 
         let payload = answer.message(5).unwrap();
-        let kind = b"type.evetech.net/eve_public.character.skill.plan.GetActiveResponse";
-        assert_eq!(payload.bytes(1), kind);
+        let kind = b"type.evetech.net/eve_public.character.skill.plan.GetAllResponse";
 
-        let plan = payload.message(2).unwrap().message(1).unwrap();
-        assert_eq!(plan.bytes(1), [0; 16]);
+        assert_eq!(answer.bytes(2), b"request 1");
+        assert_eq!(answer.number(3), BAD_REQUEST);
+        assert_eq!(payload.bytes(1), kind);
+        assert_eq!(payload.bytes(2), b"");
     }
 
     #[test]
@@ -209,13 +224,14 @@ pub mod tests {
         let names = [
             "eve_public.plex.vault.transaction.api.GetAllLoggedForUser",
             "eve_public.plex.vault.transaction.api.GetStatistics",
+            "eve_public.corporation.skill.plan.GetAll",
             "eve_public.entitlement.character.GetAll",
             "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooks",
         ];
 
         for name in names {
             let request = Request::read(&envelope(&format!("{name}Request"), b"")).unwrap();
-            let answer = Fields::read(&request.answer().unwrap()).unwrap();
+            let answer = Fields::read(&request.answer(&server()).unwrap()).unwrap();
 
             let payload = answer.message(5).unwrap();
             let kind = format!("type.evetech.net/{name}Response");
@@ -231,7 +247,7 @@ pub mod tests {
         let request = Request::read(&envelope("eve_public.made.up.GetRequest", b"")).unwrap();
 
         assert_eq!(request.name, "eve_public.made.up.GetRequest");
-        assert_eq!(request.answer(), None);
+        assert_eq!(request.answer(&server()), None);
     }
 
     #[test]

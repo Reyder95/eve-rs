@@ -248,6 +248,17 @@ async fn main() {
         }
     }
 
+    let server = Arc::new(Server {
+        config,
+        database: Mutex::new(database),
+        game_data,
+        first_session_id: first_session_id(),
+        id,
+        login_codes: LoginCodes::default(),
+        players: Players::default(),
+    });
+
+    let general = &server.config.general;
     let address = SocketAddr::new(general.address, general.port);
     let setting = "port in config/server.json or with --port";
     let listener = listen(address, "the game", setting).await;
@@ -260,7 +271,7 @@ async fn main() {
 
     // Without the certificates the client's HTTPS requests fail on this computer, so it's
     // still kept in, just with more errors in its own log
-    match https_certificates(&config.certificates_in(&config_folder)) {
+    match https_certificates(&server.config.certificates_in(&config_folder)) {
         Some(acceptor) => {
             let flags_address = SocketAddr::new(general.address, general.feature_flags_port);
             let flags_setting = "featureFlagsPort in config/server.json";
@@ -273,20 +284,14 @@ async fn main() {
             let gateway_acceptor = tls::speaking(&acceptor, &["h2"]);
 
             tokio::spawn(flags::run(flags_listener, acceptor));
-            tokio::spawn(gateway::run(gateway_listener, gateway_acceptor));
+            tokio::spawn(gateway::run(
+                gateway_listener,
+                gateway_acceptor,
+                server.clone(),
+            ));
         }
         None => println!("The feature flags and gateway servers are off"),
     }
-
-    let server = Arc::new(Server {
-        config,
-        database: Mutex::new(database),
-        game_data,
-        first_session_id: first_session_id(),
-        id,
-        login_codes: LoginCodes::default(),
-        players: Players::default(),
-    });
 
     // Every port is open now. This is the only place it's set, so it can't fail
     let _ = started.set(server.clone());

@@ -77,6 +77,29 @@ impl Fields {
         Fields::read(self.bytes(field))
     }
 
+    /// The text in `field`.
+    pub fn text(&self, field: u64) -> String {
+        String::from_utf8_lossy(self.bytes(field)).into_owned()
+    }
+
+    /// Every message nested in `field`, for a field that holds a list.
+    pub fn messages(&self, field: u64) -> Option<Vec<Fields>> {
+        let mut messages = Vec::new();
+
+        for (number, value) in &self.0 {
+            if *number != field {
+                continue;
+            }
+
+            if let Value::Bytes(bytes) = value {
+                let message = Fields::read(bytes)?;
+                messages.push(message);
+            }
+        }
+
+        Some(messages)
+    }
+
     /// If a field was sent more than once, the last one counts.
     fn find(&self, field: u64) -> Option<&Value> {
         let mut found = None;
@@ -184,11 +207,30 @@ mod tests {
     }
 
     #[test]
+    fn a_list_has_every_message_in_its_field() {
+        let first = Message::new().number(1, 10).finish();
+        let second = Message::new().number(1, 20).finish();
+
+        let message = Message::new()
+            .bytes(2, &first)
+            .bytes(1, b"between")
+            .bytes(2, &second)
+            .finish();
+
+        let messages = Fields::read(&message).unwrap().messages(2).unwrap();
+
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].number(1), 10);
+        assert_eq!(messages[1].number(1), 20);
+    }
+
+    #[test]
     fn a_field_that_was_not_sent_is_empty() {
         let fields = Fields::read(&[]).unwrap();
 
         assert_eq!(fields.number(1), 0);
         assert!(fields.bytes(2).is_empty());
+        assert_eq!(fields.messages(3).unwrap(), []);
     }
 
     #[test]
