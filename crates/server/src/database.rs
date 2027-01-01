@@ -147,6 +147,15 @@ pub const MIGRATIONS: &[&str] = &[
     // which aren't in skill_plans.
     "ALTER TABLE characters ADD COLUMN tracked_skill_plan BLOB
         CHECK (length(tracked_skill_plan) = 16);",
+    // 17. The milestones in each skill plan. With a level, the type is a skill to train that far.
+    // Without one, it's something to be able to use.
+    "CREATE TABLE skill_plan_milestones (
+        id BLOB PRIMARY KEY NOT NULL CHECK (length(id) = 16),
+        plan_id BLOB NOT NULL REFERENCES skill_plans (id) ON DELETE CASCADE,
+        type_id INTEGER NOT NULL,
+        level INTEGER CHECK (level BETWEEN 1 AND 5)
+    );
+    CREATE INDEX skill_plan_milestones_by_plan ON skill_plan_milestones (plan_id);",
 ];
 
 #[derive(Debug)]

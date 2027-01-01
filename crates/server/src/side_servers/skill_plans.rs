@@ -4,6 +4,7 @@
 //! needs before it. It does the same with each plan it loads, and saves the plan again if it had
 //! to change anything. So the skills are saved as they come.
 
+use super::plan_milestones;
 use super::protobuf::{Fields, Message};
 use super::requests::{Answer, BAD_REQUEST, INVALID_DATA, NOT_FOUND, Request, SERVER_ERROR};
 use crate::characters::skill_plans::{self, Plan};
@@ -48,8 +49,9 @@ pub fn answer(wanted: &str, request: &Request, server: &Server) -> Answer {
         "SetNameRequest" => set_name(&body, character_id, server),
         "SetDescriptionRequest" => set_description(&body, character_id, server),
         "SetSkillRequirementsRequest" => set_skills(&body, character_id, server),
-        // Milestones can't be saved yet, so no plan has any
-        "milestone.GetAllRequest" => Ok(Answer::Done(Vec::new())),
+        "milestone.GetAllRequest" => plan_milestones::get_all(&body, character_id, server),
+        "milestone.CreateRequest" => plan_milestones::create(&body, character_id, server),
+        "milestone.DeleteRequest" => plan_milestones::delete(&body, character_id, server),
         _ => Ok(Answer::Unhandled),
     };
 
@@ -67,8 +69,8 @@ fn get_active(character_id: i64, server: &Server) -> rusqlite::Result<Answer> {
     let tracked = skill_plans::tracked(&server.lock_database(), character_id)?;
 
     match tracked {
-        Some(id) => Ok(Answer::Done(plan_id(&id))),
-        None => Ok(Answer::Done(plan_id(&NO_PLAN))),
+        Some(id) => Ok(Answer::Done(write_id(&id))),
+        None => Ok(Answer::Done(write_id(&NO_PLAN))),
     }
 }
 
@@ -125,12 +127,9 @@ fn create(body: &Fields, character_id: i64, server: &Server) -> rusqlite::Result
         return Ok(Answer::Failed(INVALID_DATA));
     }
 
-    let id = match random::bytes(ID_BYTES) {
-        Ok(id) => id,
-        Err(reason) => {
-            println!("Gateway: couldn't make an ID for a skill plan: {reason}");
-            return Ok(Answer::Failed(SERVER_ERROR));
-        }
+    let id = match new_id() {
+        Some(id) => id,
+        None => return Ok(Answer::Failed(SERVER_ERROR)),
     };
 
     let database = server.lock_database();
@@ -141,7 +140,7 @@ fn create(body: &Fields, character_id: i64, server: &Server) -> rusqlite::Result
 
     skill_plans::create(&database, character_id, &id, &plan)?;
 
-    Ok(Answer::Done(plan_id(&id)))
+    Ok(Answer::Done(write_id(&id)))
 }
 
 fn delete(body: &Fields, character_id: i64, server: &Server) -> rusqlite::Result<Answer> {
@@ -195,7 +194,7 @@ fn set_skills(body: &Fields, character_id: i64, server: &Server) -> rusqlite::Re
     Ok(changed(set))
 }
 
-fn changed(changed: bool) -> Answer {
+pub fn changed(changed: bool) -> Answer {
     if changed {
         Answer::Done(Vec::new())
     } else {
@@ -225,18 +224,30 @@ fn are_skills(skills: &[(i64, i64)]) -> bool {
     skills.len() <= MOST_SKILLS
 }
 
-/// The ID of the plan a request is about. Empty if it wasn't sent, which no plan has.
-fn read_id(body: &Fields) -> Vec<u8> {
+/// An ID for a new plan or milestone. None if the system has no random numbers to give.
+pub fn new_id() -> Option<Vec<u8>> {
+    match random::bytes(ID_BYTES) {
+        Ok(id) => Some(id),
+        Err(reason) => {
+            println!("Gateway: couldn't make an ID for a skill plan: {reason}");
+            None
+        }
+    }
+}
+
+/// The ID of the plan or milestone a request is about. Empty if it wasn't sent, which none has.
+pub fn read_id(body: &Fields) -> Vec<u8> {
     match body.message(1) {
-        Some(plan) => plan.bytes(1).to_vec(),
+        Some(identifier) => identifier.bytes(1).to_vec(),
         None => Vec::new(),
     }
 }
 
-fn plan_id(id: &[u8]) -> Vec<u8> {
-    let plan = Message::new().bytes(1, id).finish();
+/// A message that only holds an ID, where `read_id` finds it.
+pub fn write_id(id: &[u8]) -> Vec<u8> {
+    let identifier = Message::new().bytes(1, id).finish();
 
-    Message::new().bytes(1, &plan).finish()
+    Message::new().bytes(1, &identifier).finish()
 }
 
 fn read_plan(body: &Fields) -> Option<Plan> {
@@ -278,25 +289,25 @@ fn write_plan(plan: &Plan) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::players::Login;
     use crate::services::tests::{ACCOUNT_ID, create_character, server};
 
     /// A server with Bob's character, and its ID.
-    fn bob() -> (Server, i64) {
+    pub fn bob() -> (Server, i64) {
         let server = server();
         let id = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
         (server, id)
     }
 
-    fn play(server: &Server, character_id: i64) -> Login<'_> {
+    pub fn play(server: &Server, character_id: i64) -> Login<'_> {
         let login = server.players.log_in(ACCOUNT_ID, 1);
         login.set_character(Some(character_id));
         login
     }
 
-    fn ask(server: &Server, character_id: i64, wanted: &str, body: &[u8]) -> Answer {
+    pub fn ask(server: &Server, character_id: i64, wanted: &str, body: &[u8]) -> Answer {
         let envelope = super::super::requests::tests::envelope(&format!("{PREFIX}{wanted}"), body);
         let mut request = Request::read(&envelope).unwrap();
         request.character_id = character_id as u64;
@@ -304,14 +315,14 @@ mod tests {
         answer(wanted, &request, server)
     }
 
-    fn done(answer: Answer) -> Fields {
+    pub fn done(answer: Answer) -> Fields {
         match answer {
             Answer::Done(body) => Fields::read(&body).unwrap(),
             other => panic!("expected an answer, got {other:?}"),
         }
     }
 
-    fn rower() -> Plan {
+    pub fn rower() -> Plan {
         Plan {
             name: "Rower".to_string(),
             description: "For long trips".to_string(),
@@ -319,13 +330,13 @@ mod tests {
         }
     }
 
-    fn create_plan(server: &Server, character_id: i64, plan: &Plan) -> Answer {
+    pub fn create_plan(server: &Server, character_id: i64, plan: &Plan) -> Answer {
         let body = Message::new().bytes(1, &write_plan(plan)).finish();
         ask(server, character_id, "CreateRequest", &body)
     }
 
     fn load_plan(server: &Server, character_id: i64, id: &[u8]) -> Plan {
-        let found = done(ask(server, character_id, "GetRequest", &plan_id(id)));
+        let found = done(ask(server, character_id, "GetRequest", &write_id(id)));
         read_plan(&found).unwrap()
     }
 
@@ -343,9 +354,6 @@ mod tests {
         assert_eq!(all[0].bytes(1), id);
 
         assert_eq!(load_plan(&server, bob, &id), rower());
-
-        let milestones = ask(&server, bob, "milestone.GetAllRequest", &plan_id(&id));
-        assert_eq!(milestones, Answer::Done(Vec::new()));
     }
 
     #[test]
@@ -359,7 +367,7 @@ mod tests {
         done(ask(&server, bob, "SetNameRequest", &name));
 
         // An empty description isn't sent
-        done(ask(&server, bob, "SetDescriptionRequest", &plan_id(&id)));
+        done(ask(&server, bob, "SetDescriptionRequest", &write_id(&id)));
 
         let sailing = Message::new().number(1, 103).finish();
         let skill = Message::new().bytes(1, &sailing).number(2, 1).finish();
@@ -374,8 +382,8 @@ mod tests {
 
         assert_eq!(load_plan(&server, bob, &id), changed);
 
-        done(ask(&server, bob, "DeleteRequest", &plan_id(&id)));
-        let gone = ask(&server, bob, "GetRequest", &plan_id(&id));
+        done(ask(&server, bob, "DeleteRequest", &write_id(&id)));
+        let gone = ask(&server, bob, "GetRequest", &write_id(&id));
         assert_eq!(gone, Answer::Failed(NOT_FOUND));
     }
 
@@ -416,7 +424,7 @@ mod tests {
         let id = read_id(&done(create_plan(&server, bob, &rower())));
         drop(login);
 
-        let refused = ask(&server, bob, "DeleteRequest", &plan_id(&id));
+        let refused = ask(&server, bob, "DeleteRequest", &write_id(&id));
         assert_eq!(refused, Answer::Failed(BAD_REQUEST));
 
         let _login = play(&server, bob);
@@ -433,7 +441,7 @@ mod tests {
 
         let login = play(&server, bob);
         let id = [7; ID_BYTES];
-        done(ask(&server, bob, "SetActiveRequest", &plan_id(&id)));
+        done(ask(&server, bob, "SetActiveRequest", &write_id(&id)));
         drop(login);
         assert_eq!(active(), id);
 
@@ -442,7 +450,7 @@ mod tests {
         assert_eq!(refused, Answer::Failed(BAD_REQUEST));
         assert_eq!(active(), id);
 
-        done(ask(&server, bob, "SetActiveRequest", &plan_id(&NO_PLAN)));
+        done(ask(&server, bob, "SetActiveRequest", &write_id(&NO_PLAN)));
         assert_eq!(active(), NO_PLAN);
     }
 }

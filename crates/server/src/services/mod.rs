@@ -20,6 +20,7 @@ mod map;
 mod map_filters;
 mod notifications;
 mod population;
+mod project_discovery;
 mod raffle;
 mod ship;
 mod skill_bonuses;
@@ -136,6 +137,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "loginCampaignManager" => campaigns::call(call),
         "seasonalLoginCampaignManager" => campaigns::call(call),
         "air_npe" => tutorial::call(call),
+        "ProjectDiscovery" => project_discovery::call(call),
         "map" => map::call(call, caller, server),
         "securityMgr" => map::call(call, caller, server),
         "structureDirectory" => map::call(call, caller, server),
