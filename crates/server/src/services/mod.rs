@@ -3,6 +3,7 @@
 mod agents;
 mod alert;
 mod blueprint_manager;
+mod browser_lockdown;
 mod calendar;
 mod campaigns;
 mod char_unbound;
@@ -33,6 +34,7 @@ mod tutorial;
 mod user;
 pub mod values;
 mod wallet;
+mod xmpp_chat_mgr;
 
 use wire::PyValue;
 
@@ -199,6 +201,9 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "marketProxy" => wallet::call(call, caller, server),
         "search" => search::call(call, server),
         "slash" => slash::call(call, caller, server),
+        "XmppChatMgr" => xmpp_chat_mgr::call(call, caller, server),
+        "chatAuthenticationService" => xmpp_chat_mgr::call(call, caller, server),
+        "browserLockdownSvc" => browser_lockdown::call(call),
         _ => Answer::Unhandled,
     }
 }
@@ -219,6 +224,7 @@ pub mod tests {
     use crate::accounts;
     use crate::characters::creation::{self, Choices};
     use crate::characters::saved;
+    use crate::chat::Chat;
     use crate::database;
     use crate::guests::Guests;
     use crate::launcher::codes::LoginCodes;
@@ -259,6 +265,7 @@ pub mod tests {
 
     /// Two races with a bloodline each. The first race has a school to start at, and another
     /// one without a station. The school's station is in a solar system of its own.
+    #[expect(clippy::too_many_lines, reason = "test data")]
     pub fn game_data() -> StaticData {
         let group = Group {
             id: 10,
@@ -437,6 +444,7 @@ pub mod tests {
             login_codes: LoginCodes::default(),
             players: Players::default(),
             guests: Guests::default(),
+            chat: Chat::default(),
         }
     }
 

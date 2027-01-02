@@ -4,6 +4,7 @@ mod accounts;
 mod bound;
 mod calls;
 mod characters;
+mod chat;
 mod client;
 mod clock;
 mod connection;
@@ -15,6 +16,7 @@ mod guests;
 mod handshake;
 mod items;
 mod launcher;
+mod listen;
 mod packet;
 mod password_reset;
 mod players;
@@ -26,7 +28,6 @@ mod signed_function;
 mod text;
 
 use std::env;
-use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -34,16 +35,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use config::ServerConfig;
-use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 use crate::characters::training::recalculate;
 use crate::characters::{ships, skills};
+use crate::chat::Chat;
 use crate::client::Server;
 use crate::connection::Connection;
 use crate::guests::Guests;
 use crate::launcher::codes::LoginCodes;
 use crate::launcher::server_id;
+use crate::listen::listen;
 use crate::players::Players;
 use crate::side_servers::{flags, gateway, images, proxy, tls};
 
@@ -57,6 +59,7 @@ doesn't start the server. --give-item puts items in the character's hangar and d
 server either. The item is a name or a type ID, and names with spaces need quotes. --make-gm lets
 an account use GM commands, --remove-gm stops it, and neither one starts the server.";
 
+#[expect(clippy::too_many_lines, reason = "to be split in step 2.11")]
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -195,7 +198,7 @@ async fn main() {
     // The proxy starts first, so it can tell the start tool that the server is still starting.
     // Getting the game data can take minutes the first time
     let proxy_address = SocketAddr::new(general.address, general.proxy_port);
-    let proxy_setting = "proxyPort in config/server.json";
+    let proxy_setting = Some("proxyPort in config/server.json");
     let proxy_listener = listen(proxy_address, "the proxy", proxy_setting).await;
 
     let started = Arc::new(OnceLock::new());
@@ -259,15 +262,16 @@ async fn main() {
         login_codes: LoginCodes::default(),
         players: Players::default(),
         guests: Guests::default(),
+        chat: Chat::default(),
     });
 
     let general = &server.config.general;
     let address = SocketAddr::new(general.address, general.port);
-    let setting = "port in config/server.json or with --port";
+    let setting = Some("port in config/server.json or with --port");
     let listener = listen(address, "the game", setting).await;
 
     let image_address = SocketAddr::new(general.address, general.image_port);
-    let image_setting = "imagePort in config/server.json";
+    let image_setting = Some("imagePort in config/server.json");
     let image_listener = listen(image_address, "pictures", image_setting).await;
 
     tokio::spawn(images::run(image_listener, server.clone()));
@@ -277,14 +281,24 @@ async fn main() {
     match https_certificates(&server.config.certificates_in(&config_folder)) {
         Some(acceptor) => {
             let flags_address = SocketAddr::new(general.address, general.feature_flags_port);
-            let flags_setting = "featureFlagsPort in config/server.json";
+            let flags_setting = Some("featureFlagsPort in config/server.json");
             let flags_listener = listen(flags_address, "feature flags", flags_setting).await;
 
-            let gateway_setting = "gatewayPort in config/server.json";
+            let gateway_setting = Some("gatewayPort in config/server.json");
             let gateway_listener = listen(gateway_address, "the gateway", gateway_setting).await;
+
+            let chat_address = SocketAddr::new(general.address, chat::PORT);
+            let chat_listener = listen(chat_address, "chat", None).await;
 
             // gRPC only runs over HTTP/2
             let gateway_acceptor = tls::speaking(&acceptor, &["h2"]);
+            let chat_acceptor = tls::speaking(&acceptor, &[]);
+
+            tokio::spawn(chat::connection::run(
+                chat_listener,
+                chat_acceptor,
+                server.clone(),
+            ));
 
             tokio::spawn(flags::run(flags_listener, acceptor));
             tokio::spawn(gateway::run(
@@ -293,7 +307,7 @@ async fn main() {
                 server.clone(),
             ));
         }
-        None => println!("The feature flags and gateway servers are off"),
+        None => println!("The feature flags, gateway and chat servers are off"),
     }
 
     // Every port is open now. This is the only place it's set, so it can't fail
@@ -339,29 +353,6 @@ fn https_certificates(folder: &Path) -> Option<TlsAcceptor> {
         Err(error) => {
             println!("Couldn't use the certificates: {error}");
             None
-        }
-    }
-}
-
-/// Stops the server if the port can't be used. `setting` says where to pick another port.
-async fn listen(address: SocketAddr, what: &str, setting: &str) -> TcpListener {
-    match TcpListener::bind(address).await {
-        Ok(listener) => {
-            println!("Listening for {what} on {address}");
-            listener
-        }
-        Err(error) => {
-            if error.kind() == io::ErrorKind::AddrInUse {
-                println!(
-                    "Couldn't listen for {what} on {address}: something else is already using it."
-                );
-
-                println!("Stop the other server, or pick another {setting}.");
-            } else {
-                println!("Couldn't listen for {what} on {address}: {error}");
-            }
-
-            process::exit(1);
         }
     }
 }

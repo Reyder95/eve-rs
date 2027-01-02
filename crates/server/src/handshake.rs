@@ -44,8 +44,9 @@ const BOOT_REGION: &[u8] = b"ccp";
 /// A player's roles: the base roles every session has, with no GM roles on top.
 const PLAYER_ROLE: i64 = 0x6000_0000_8000_0000;
 
-/// A GM's roles on top of those: GML and WORLDMOD. The client shows its GM menus with them.
-const GM_ROLES: i64 = 0x0040_0000_0000_1000;
+/// A GM's roles on top of those: GML and WORLDMOD. The client shows its GM menus with them, and
+/// colors the GM's chat lines.
+pub const GM_ROLES: i64 = 0x0040_0000_0000_1000;
 
 /// 30 is a normal player account. 5 is a game session.
 const USER_TYPE: i64 = 30;

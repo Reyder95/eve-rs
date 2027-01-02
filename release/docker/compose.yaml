@@ -17,6 +17,7 @@ services:
       - "127.0.0.1:26002:26002" # The proxy
       - "127.0.0.1:26003:26003" # The gateway
       - "127.0.0.1:443:443" # Feature flags
+      - "127.0.0.1:5222:5222" # Chat
 
     volumes:
       # The settings, as files to edit. The ports in server.json have to match the ones above

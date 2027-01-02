@@ -10,6 +10,7 @@ use wire::PyValue;
 
 use crate::accounts::{self, LoggedIn, Refused};
 use crate::calls::Client;
+use crate::chat::Chat;
 use crate::clock;
 use crate::connection::Connection;
 use crate::guests::{Event, Guests};
@@ -45,6 +46,7 @@ pub struct Server {
     pub login_codes: LoginCodes,
     pub players: Players,
     pub guests: Guests,
+    pub chat: Chat,
 }
 
 impl Server {

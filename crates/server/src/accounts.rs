@@ -116,6 +116,15 @@ pub fn set_gm(database: &Connection, id: i64, gm: bool) -> rusqlite::Result<()> 
     Ok(())
 }
 
+/// Whether the character belongs to a GM's account.
+pub fn is_gm(database: &Connection, character_id: i64) -> rusqlite::Result<bool> {
+    database.query_row(
+        "SELECT gm FROM accounts WHERE id = (SELECT account_id FROM characters WHERE id = ?1)",
+        [character_id],
+        |row| row.get(0),
+    )
+}
+
 /// Finds the account and checks its password, or makes a new account, as the config says.
 pub fn log_in(
     database: &Connection,

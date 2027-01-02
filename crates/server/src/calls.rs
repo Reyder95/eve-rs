@@ -394,6 +394,7 @@ impl Client {
 
         let station_id = character.station_id;
         server.guests.leave(station_id, character.id, self.number);
+        server.chat.disconnect(character.id);
 
         let now = clock::unix_seconds();
         let saved = saved::set_left(&server.lock_database(), character.id, now);
@@ -411,6 +412,7 @@ impl Client {
     /// The result, or the error to show the player when they can't do this. Answering None to the
     /// calls the server can't do yet keeps the client going: an error would stop whatever it was
     /// loading.
+    #[expect(clippy::too_many_lines, reason = "to be split in step 2.11")]
     fn run_call(&mut self, call: &Call, server: &Server) -> Result<PyValue, PyValue> {
         let number = self.number;
 
