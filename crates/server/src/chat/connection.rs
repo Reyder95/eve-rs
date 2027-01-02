@@ -14,7 +14,7 @@ use tokio_rustls::TlsAcceptor;
 
 use super::outbox::Outbox;
 use super::reader::{Element, Received, StanzaReader};
-use super::{DOMAIN, Speaker, channels, stanzas};
+use super::{DOMAIN, Speaker, channels, private, stanzas};
 use crate::accounts;
 use crate::characters::saved::{self, Character};
 use crate::client::Server;
@@ -189,6 +189,7 @@ impl Session<'_> {
         let answer = match request {
             "bind" => stanzas::bound(id, player.character.id),
             "session" => stanzas::done(id),
+            "query" if let Some(answer) = self.occupants(stanza, player) => answer,
             _ => {
                 let about = stanza
                     .children
@@ -200,6 +201,21 @@ impl Session<'_> {
         };
 
         self.outbox.send(answer);
+    }
+
+    /// The answer about a private conversation the player is in.
+    fn occupants(&self, stanza: &Element, player: &Player) -> Option<String> {
+        let query = stanza.child("query")?;
+
+        if query.attribute("xmlns") != stanzas::DISCO_INFO {
+            return None;
+        }
+
+        let channel = channel_name(stanza.attribute("to"))?;
+        let rooms = &self.server.chat.rooms;
+        let count = rooms.occupants(channel, player.character.id)?;
+
+        Some(stanzas::occupants(channel, stanza.attribute("id"), count))
     }
 
     /// Joining or leaving a channel, or coming online when it isn't sent to one.
@@ -217,14 +233,15 @@ impl Session<'_> {
 
         if stanza.attribute("type") == "unavailable" {
             player.joined.remove(channel);
-            rooms.leave(channel, &player.speaker);
+            rooms.close(channel, &player.speaker);
             return;
         }
 
         let id = stanza.attribute("id");
-        let allowed = channels(&player.character, &self.server.game_data);
+        let always_in = channels(&player.character, &self.server.game_data);
+        let allowed = private::is_private(channel) || always_in.iter().any(|it| it == channel);
 
-        if !allowed.iter().any(|it| it == channel) {
+        if !allowed || !rooms.join(channel, &player.speaker, id) {
             println!("Chat: {} can't join that channel", player.character.name);
 
             let refused = stanzas::can_not_join(channel, player.character.id, id);
@@ -235,27 +252,55 @@ impl Session<'_> {
         if player.joined.insert(channel.to_string()) {
             println!("Chat: {} joined {channel}", player.character.name);
         }
-
-        rooms.join(channel, &player.speaker, id);
     }
 
-    /// Passes a chat line on to everyone in the channel.
+    /// Passes a chat line on to everyone in the channel, or an invite to one player.
     fn pass_on(&self, stanza: &Element) {
         let Some(player) = &self.player else {
             return;
         };
 
         let channel = channel_name(stanza.attribute("to"));
-        let body = stanza.child("body");
 
-        let (Some(channel), Some(body)) = (channel, body) else {
-            println!("Chat: UNHANDLED message from {}", player.character.name);
+        if let Some(channel) = channel
+            && let Some(body) = stanza.child("body")
+        {
+            let id = stanza.attribute("id");
+            let rooms = &self.server.chat.rooms;
+            rooms.speak(channel, &player.speaker, id, &body.text);
             return;
-        };
+        }
 
-        let id = stanza.attribute("id");
-        let rooms = &self.server.chat.rooms;
-        rooms.speak(channel, &player.speaker, id, &body.text);
+        if let Some(channel) = channel
+            && let Some(about) = stanza.child("x")
+            && self.pass_on_invite(channel, about, player.character.id)
+        {
+            return;
+        }
+
+        println!("Chat: UNHANDLED message from {}", player.character.name);
+    }
+
+    /// An invite, or the answer of a player who doesn't accept one. Gives false if it's neither.
+    fn pass_on_invite(&self, channel: &str, about: &Element, from: i64) -> bool {
+        let chat = &self.server.chat;
+
+        if let Some(invite) = about.child("invite")
+            && let Some(to) = character_in(invite.attribute("to"))
+        {
+            chat.invite(channel, from, to);
+            return true;
+        }
+
+        if let Some(decline) = about.child("decline")
+            && let Some(to) = character_in(decline.attribute("to"))
+        {
+            let reason = decline.child("reason").map_or("", |it| it.text.as_str());
+            chat.decline(channel, from, to, reason);
+            return true;
+        }
+
+        false
     }
 
     fn finish(self, result: Result<(), String>) {
@@ -305,6 +350,12 @@ fn channel_name(address: &str) -> Option<&str> {
         Some(DOMAIN) => Some(channel),
         _ => None,
     }
+}
+
+/// The character in an address like `90000001@eve-rs`.
+fn character_in(address: &str) -> Option<i64> {
+    let (character_id, _) = address.split_once('@')?;
+    character_id.parse().ok()
 }
 
 #[cfg(test)]
@@ -392,6 +443,24 @@ mod tests {
             .await;
         }
 
+        async fn say(&mut self, channel: &str, text: &str) {
+            self.send(&format!(
+                "<message to='{channel}@conference.eve-rs' type='groupchat' id='id9'>\
+                <body>{text}</body></message>"
+            ))
+            .await;
+        }
+
+        /// An `invite` or a `decline`.
+        async fn answer(&mut self, kind: &str, channel: &str, to: i64, reason: &str) {
+            self.send(&format!(
+                "<message to='{channel}@conference.eve-rs'>\
+                <x xmlns='http://jabber.org/protocol/muc#user'><{kind} to='{to}@eve-rs'>\
+                <reason>{reason}</reason></{kind}></x></message>"
+            ))
+            .await;
+        }
+
         async fn is_closed(&mut self) -> bool {
             let mut rest = Vec::new();
             let reading = self.stream.read_to_end(&mut rest);
@@ -461,6 +530,67 @@ mod tests {
 
         bob.join("corp_5").await;
         bob.expect("code='110'").await;
+    }
+
+    #[tokio::test]
+    async fn two_players_talk_in_private() {
+        let server = Arc::new(server());
+        let mut bob = Client::sign_in(&server, "Bob").await;
+        let mut ann = Client::sign_in(&server, "Ann").await;
+        let mut carl = Client::sign_in(&server, "Carl").await;
+        let (bob_id, ann_id) = (bob.id, ann.id);
+
+        let channel = server.chat.open_private(bob_id, ann_id).unwrap().unwrap();
+        bob.join(&channel).await;
+        bob.expect("code='110'").await;
+
+        bob.send(&format!(
+            "<iq id='id5' type='get' to='{channel}@conference.eve-rs'>\
+            <query xmlns='http://jabber.org/protocol/disco#info'/></iq>"
+        ))
+        .await;
+        bob.expect("<value>1</value>").await;
+
+        // The client sends both at once, so the line is there before Ann is
+        bob.answer("invite", &channel, ann_id, "Private chat").await;
+        bob.say(&channel, "psst").await;
+        bob.expect("psst").await;
+
+        ann.expect(&format!("<invite from='{bob_id}@eve-rs")).await;
+        ann.join(&channel).await;
+        ann.expect("code='110'").await;
+        ann.expect(&format!("/{bob_id}'")).await;
+        ann.expect("psst").await;
+
+        ann.say(&channel, "hello").await;
+        bob.expect("hello").await;
+
+        // Nobody else can get in, even with the name of the channel
+        carl.join(&channel).await;
+        carl.expect("type='error'").await;
+    }
+
+    #[tokio::test]
+    async fn declined_and_unreachable_invites_are_answered() {
+        let server = Arc::new(server());
+        let mut bob = Client::sign_in(&server, "Bob").await;
+        let mut ann = Client::sign_in(&server, "Ann").await;
+        let (bob_id, ann_id) = (bob.id, ann.id);
+
+        let channel = server.chat.open_private(bob_id, ann_id).unwrap().unwrap();
+        bob.join(&channel).await;
+        bob.answer("invite", &channel, ann_id, "").await;
+        ann.expect("<invite").await;
+        ann.answer("decline", &channel, bob_id, "rejected").await;
+
+        bob.expect(&format!("<decline from='{ann_id}@eve-rs")).await;
+        bob.expect("rejected").await;
+
+        let channel = server.chat.open_private(bob_id, ann_id).unwrap().unwrap();
+        bob.join(&channel).await;
+        server.chat.disconnect(ann_id);
+        bob.answer("invite", &channel, ann_id, "").await;
+        bob.expect("blocked").await;
     }
 
     #[tokio::test]

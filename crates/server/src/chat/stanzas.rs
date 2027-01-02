@@ -17,6 +17,8 @@ pub const DOMAIN: &str = "eve-rs";
 const LONGEST_TEXT: usize = 2048;
 
 const SASL: &str = "urn:ietf:params:xml:ns:xmpp-sasl";
+const MUC_USER: &str = "http://jabber.org/protocol/muc#user";
+pub const DISCO_INFO: &str = "http://jabber.org/protocol/disco#info";
 
 /// The answer to a client that opens the document, with what it can do next.
 pub fn opening(signed_in: bool) -> String {
@@ -118,7 +120,7 @@ fn presence(channel: &str, member: &Member, id: &str, status: &str) -> String {
         "<presence from='{from}'{id}>\
         <eve_user_data info='{info}' corpid='{corporation_id}' role='{role}' warfactionid='0' \
         allianceid='0'/>\
-        <x xmlns='http://jabber.org/protocol/muc#user'>\
+        <x xmlns='{MUC_USER}'>\
         <item affiliation='member' role='participant' jid='{address}'/>{status}</x></presence>"
     )
 }
@@ -189,6 +191,38 @@ pub fn can_not_speak(channel: &str, character_id: i64, message_id: &str) -> Stri
     format!(
         "<message from='{from}' type='error' id='{id}'><error code='403' type='auth'>\
         <forbidden/></error></message>"
+    )
+}
+
+/// Someone invites the player to the channel.
+pub fn invited(channel: &str, from: i64) -> String {
+    let from = player(from);
+
+    format!(
+        "<message from='{channel}@conference.{DOMAIN}'><x xmlns='{MUC_USER}'>\
+        <invite from='{from}'/></x></message>"
+    )
+}
+
+/// Someone doesn't accept the player's invite. The client has a text for each reason it knows.
+pub fn declined(channel: &str, character_id: i64, reason: &str) -> String {
+    let from = player(character_id);
+    let reason = safe(reason);
+
+    format!(
+        "<message from='{channel}@conference.{DOMAIN}'><x xmlns='{MUC_USER}'>\
+        <decline from='{from}'><reason>{reason}</reason></decline></x></message>"
+    )
+}
+
+/// How many players are in a channel. The client asks before it opens a private conversation.
+pub fn occupants(channel: &str, request_id: &str, count: usize) -> String {
+    let id = safe(request_id);
+
+    format!(
+        "<iq type='result' id='{id}' from='{channel}@conference.{DOMAIN}'>\
+        <query xmlns='{DISCO_INFO}'><x xmlns='jabber:x:data' type='result'>\
+        <field var='muc#roominfo_occupants'><value>{count}</value></field></x></query></iq>"
     )
 }
 
@@ -268,6 +302,15 @@ mod tests {
 
         assert_eq!(left("corp_5", 1), in_corporation);
         assert_eq!(left("local_200", 1), in_local);
+    }
+
+    #[test]
+    fn a_decline_says_who_and_why() {
+        let expected = "<message from='private_a@conference.eve-rs'>\
+            <x xmlns='http://jabber.org/protocol/muc#user'><decline from='1@eve-rs/eveclient'>\
+            <reason>&lt;no&gt;</reason></decline></x></message>";
+
+        assert_eq!(declined("private_a", 1, "<no>"), expected);
     }
 
     #[test]

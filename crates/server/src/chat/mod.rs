@@ -5,6 +5,7 @@
 
 pub mod connection;
 mod outbox;
+mod private;
 mod reader;
 mod rooms;
 mod stanzas;
@@ -27,6 +28,11 @@ pub use stanzas::DOMAIN;
 pub const PORT: u16 = 5222;
 
 const CODE_BYTES: usize = 16;
+const CHANNEL_KEY_BYTES: usize = 8;
+
+/// The reason in a declined invite that the client shows as the player being offline or
+/// unreachable.
+const UNREACHABLE: &str = "blocked";
 
 #[derive(Default)]
 pub struct Chat {
@@ -72,6 +78,50 @@ impl Chat {
 
         if let Some(speaker) = lock(&self.speakers).remove(&character_id) {
             speaker.outbox.close();
+        }
+
+        self.rooms.leave_conversations(character_id);
+    }
+
+    pub fn is_online(&self, character_id: i64) -> bool {
+        lock(&self.speakers).contains_key(&character_id)
+    }
+
+    /// Opens a conversation and gives its channel, or None if the character is in too many. The
+    /// other player is invited later, when the client sends the first line.
+    pub fn open_private(
+        &self,
+        character_id: i64,
+        opened_with: i64,
+    ) -> Result<Option<String>, String> {
+        let channel = private::channel(&random::hex(CHANNEL_KEY_BYTES)?);
+
+        let opened = self.rooms.open_private(&channel, character_id, opened_with);
+
+        Ok(opened.then_some(channel))
+    }
+
+    /// Invites a player to a private conversation that `from` is in.
+    pub fn invite(&self, channel: &str, from: i64, to: i64) {
+        let invited = lock(&self.speakers).get(&to).cloned();
+
+        match invited {
+            Some(speaker) if self.rooms.invite(channel, from, to) => {
+                speaker.outbox.send(stanzas::invited(channel, from));
+            }
+            _ => self.decline(channel, to, from, UNREACHABLE),
+        }
+    }
+
+    /// Tells `to` that the character doesn't accept the invite.
+    fn decline(&self, channel: &str, character_id: i64, to: i64, reason: &str) {
+        if !self.rooms.decline(channel, character_id, to) {
+            return;
+        }
+
+        if let Some(speaker) = lock(&self.speakers).get(&to) {
+            let declined = stanzas::declined(channel, character_id, reason);
+            speaker.outbox.send(declined);
         }
     }
 

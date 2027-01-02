@@ -6,7 +6,7 @@ use wire::PyValue;
 use crate::chat;
 use crate::client::Server;
 use crate::packet::Call;
-use crate::services::values::text;
+use crate::services::values::{integer_at, text, text_at};
 use crate::services::{Answer, Caller};
 
 /// Like the pictures, chat only works on this computer until players can join from others.
@@ -18,8 +18,48 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetDeprecatedPrefsFallback" => Answer::Result(text(ADDRESS)),
         "ResyncSystemChannelAccess" => channels(caller, server),
         "GetAuthenticationToken" => create_code(caller, server),
+        "CreatePrivateChannel" => open_private(call, caller, server),
+        "AddCharacterToChannel" => invite(call, caller, server),
         _ => Answer::Unhandled,
     }
+}
+
+/// Opens a conversation: (character). Gives the name of its channel.
+fn open_private(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let (Some(character), Some(other)) = (&caller.character, integer_at(&call.args, 0)) else {
+        return Answer::Unhandled;
+    };
+
+    if !server.chat.is_online(other) {
+        return Answer::Refused("This player is offline or can't be reached.".to_string());
+    }
+
+    match server.chat.open_private(character.id, other) {
+        Ok(Some(channel)) => Answer::Result(text(&channel)),
+        Ok(None) => {
+            let reason = "You have too many conversations open. Close one to start another.";
+            Answer::Refused(reason.to_string())
+        }
+        Err(error) => {
+            println!("Couldn't open a chat for {}: {error}", character.id);
+            Answer::Refused("The conversation couldn't be opened.".to_string())
+        }
+    }
+}
+
+/// Invites a player to an open channel: (channel, character, reason). Only the client of a GM does
+/// it here. Others do it on the chat connection.
+fn invite(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let channel = text_at(&call.args, 0);
+
+    let (Some(character), Some(channel), Some(other)) =
+        (&caller.character, channel, integer_at(&call.args, 1))
+    else {
+        return Answer::Unhandled;
+    };
+
+    server.chat.invite(&channel, character.id, other);
+    Answer::Result(PyValue::PyNone)
 }
 
 /// The client asks again every 5 seconds until it gets at least one.
@@ -51,7 +91,7 @@ fn create_code(caller: &Caller, server: &Server) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{answer_in_game, call_to, caller, server};
+    use crate::services::tests::{answer_in_game, bob_in_game, call_to, caller, server};
 
     #[test]
     fn the_client_is_sent_to_this_server() {
@@ -62,6 +102,21 @@ mod tests {
 
         let channels = answer_in_game("XmppChatMgr", "ResyncSystemChannelAccess");
         assert_eq!(channels, "[b\"local_200\", b\"corp_5\"]");
+    }
+
+    #[test]
+    fn conversations_need_someone_who_is_online() {
+        let (server, caller) = bob_in_game();
+
+        let open = Call {
+            args: PyValue::PyTuple(vec![PyValue::PyInteger(99)]),
+            ..call_to("XmppChatMgr", "CreatePrivateChannel")
+        };
+
+        assert!(matches!(call(&open, &caller, &server), Answer::Refused(_)));
+
+        let without_one = call_to("XmppChatMgr", "CreatePrivateChannel");
+        assert_eq!(call(&without_one, &caller, &server), Answer::Unhandled);
     }
 
     #[test]

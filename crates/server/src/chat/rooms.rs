@@ -3,20 +3,37 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::private::{self, Conversations};
 use super::{Speaker, stanzas};
 
 type Room = BTreeMap<i64, Speaker>;
 
-/// The speakers by channel, and then by character ID. A channel is removed when it's empty.
 #[derive(Default)]
-pub struct Rooms(Mutex<HashMap<String, Room>>);
+pub struct Rooms(Mutex<Channels>);
+
+#[derive(Default)]
+struct Channels {
+    /// The speakers by channel, and then by character ID. A channel is removed when it's empty.
+    rooms: HashMap<String, Room>,
+    conversations: Conversations,
+}
 
 impl Rooms {
-    /// The client can join a channel it's already in. It only gets the answer then.
-    pub fn join(&self, channel: &str, speaker: &Speaker, request_id: &str) {
+    /// The client can join a channel it's already in. It only gets the answer then. Gives false if
+    /// it's a private conversation that the player isn't invited to.
+    pub fn join(&self, channel: &str, speaker: &Speaker, request_id: &str) -> bool {
         let member = &speaker.member;
-        let mut rooms = self.lock();
-        let room = rooms.entry(channel.to_string()).or_default();
+        let mut channels = self.lock();
+        let mut said_before = Vec::new();
+
+        if private::is_private(channel) {
+            match channels.conversations.join(channel, member.character_id) {
+                Some(lines) => said_before = lines,
+                None => return false,
+            }
+        }
+
+        let room = channels.rooms.entry(channel.to_string()).or_default();
 
         let before = room.insert(member.character_id, speaker.clone());
         let was_connected = before.as_ref().map(|before| before.connection);
@@ -42,18 +59,30 @@ impl Rooms {
                 other.outbox.send(arrived.clone());
             }
         }
+
+        for line in said_before {
+            speaker.outbox.send(line);
+        }
+
+        true
     }
 
     pub fn speak(&self, channel: &str, speaker: &Speaker, message_id: &str, text: &str) {
         let character_id = speaker.member.character_id;
-        let rooms = self.lock();
+        let mut channels = self.lock();
 
-        let Some(room) = rooms
+        let Some(room) = channels
+            .rooms
             .get(channel)
             .filter(|room| room.contains_key(&character_id))
         else {
-            let refused = stanzas::can_not_speak(channel, character_id, message_id);
-            speaker.outbox.send(refused);
+            // The client sends its first line right after the invite. If that was declined, the
+            // player has already been told.
+            if !private::is_private(channel) {
+                let refused = stanzas::can_not_speak(channel, character_id, message_id);
+                speaker.outbox.send(refused);
+            }
+
             return;
         };
 
@@ -62,12 +91,61 @@ impl Rooms {
         for listener in room.values() {
             listener.outbox.send(line.clone());
         }
+
+        channels.conversations.add_line(channel, line);
+    }
+
+    /// Gives false if the character is in too many conversations.
+    pub fn open_private(&self, channel: &str, character_id: i64, opened_with: i64) -> bool {
+        self.lock()
+            .conversations
+            .open(channel, character_id, opened_with)
+    }
+
+    pub fn invite(&self, channel: &str, from: i64, to: i64) -> bool {
+        self.lock().conversations.invite(channel, from, to)
+    }
+
+    /// Gives false if there was nothing to decline.
+    pub fn decline(&self, channel: &str, character_id: i64, to: i64) -> bool {
+        let mut channels = self.lock();
+        let declined = channels.conversations.decline(channel, character_id, to);
+
+        if declined && !channels.conversations.is_open(channel) {
+            channels.rooms.remove(channel);
+        }
+
+        declined
+    }
+
+    /// How many players are in a private conversation. None if the character isn't one of them.
+    pub fn occupants(&self, channel: &str, character_id: i64) -> Option<usize> {
+        let channels = self.lock();
+
+        channels
+            .conversations
+            .has_member(channel, character_id)
+            .then(|| channels.rooms.get(channel).map_or(0, Room::len))
+    }
+
+    /// Leaves a channel because the player closed it. A private conversation then needs a new
+    /// invite.
+    pub fn close(&self, channel: &str, speaker: &Speaker) {
+        self.leave(channel, speaker);
+
+        self.lock()
+            .conversations
+            .leave(channel, speaker.member.character_id);
+    }
+
+    pub fn leave_conversations(&self, character_id: i64) {
+        self.lock().conversations.leave_all(character_id);
     }
 
     /// Does nothing if a newer connection of the same player is in the channel.
     pub fn leave(&self, channel: &str, speaker: &Speaker) {
         let character_id = speaker.member.character_id;
-        let mut rooms = self.lock();
+        let rooms = &mut self.lock().rooms;
 
         let Some(room) = rooms.get_mut(channel) else {
             return;
@@ -93,9 +171,9 @@ impl Rooms {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Room>> {
+    fn lock(&self) -> MutexGuard<'_, Channels> {
         match self.0.lock() {
-            Ok(rooms) => rooms,
+            Ok(channels) => channels,
             Err(poisoned) => poisoned.into_inner(),
         }
     }
@@ -172,7 +250,7 @@ mod tests {
         assert!(for_ann.try_recv().is_err());
 
         rooms.leave(ROOM, &bob);
-        assert!(rooms.lock().is_empty());
+        assert!(rooms.lock().rooms.is_empty());
     }
 
     #[test]
