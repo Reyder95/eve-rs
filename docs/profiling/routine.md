@@ -33,6 +33,18 @@ RAM in 9 should be close to RAM in 1. If it's higher every time, the server isn'
 Play for 5 minutes with what the step added, then write down RAM, peak RAM, CPU and peak CPU, and
 what you did.
 
+## Part 3: Under load
+
+Done at the end of a phase, once simulated players exist (step 3.9). Use a release build, and run
+it with 1,000 and then 5,000 simulated players.
+
+| Check | How | Pass |
+|---|---|---|
+| Windows stay fast | Open the skill plans, the inventory and the character sheet 5 times each, and time the server's answers | Every answer under 100 ms |
+| Memory levels off | Leave it running for 1 hour. Write down RAM every 10 minutes | RAM stops rising after the first 20 minutes |
+
+A failed check is fixed before the phase's PR.
+
 ## Results
 
 Copy this into the phase's report:
@@ -54,6 +66,15 @@ Commit:
 
 Part 2:
 Notes:
+```
+
+At the end of a phase, add Part 3:
+
+```
+| Simulated players | Slowest answer | RAM at 20 min | RAM at 60 min | Pass |
+|---|---|---|---|---|
+| 1,000 | | | | |
+| 5,000 | | | | |
 ```
 
 Only compare dev builds with dev builds, and release builds with release builds.

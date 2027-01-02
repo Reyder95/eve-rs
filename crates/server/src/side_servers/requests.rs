@@ -87,6 +87,9 @@ impl Request {
             "eve_public.corporation.skill.plan.GetAllRequest" => nothing(),
             // The logos the character can put on their ships. An empty answer means none
             "eve_public.entitlement.character.GetAllRequest" => nothing(),
+            // The SKINs made by players that the character has. A ship's SKINs tab waits for this.
+            // An empty answer means none
+            "eve_public.cosmetic.ship.skin.thirdparty.license.api.GetOwnedRequest" => nothing(),
             // One of the map's filters. An empty answer means no solar systems
             "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest" => {
                 nothing()
@@ -110,6 +113,7 @@ impl Request {
             "eve_public.achievement.reward.api.GetUnclaimedRequest" => nothing(),
             "eve_public.corporationgoal.api.GetMineWithRewardsRequest" => nothing(),
             "eve_public.dailygoal.api.GetAllWithRewardsRequest" => nothing(),
+            "eve_public.campaign.api.GetAllRequest" => nothing(),
             _ => Answer::Unhandled,
         }
     }
@@ -313,6 +317,8 @@ pub mod tests {
             "eve_public.achievement.reward.api.GetUnclaimed",
             "eve_public.corporationgoal.api.GetMineWithRewards",
             "eve_public.dailygoal.api.GetAllWithRewards",
+            "eve_public.campaign.api.GetAll",
+            "eve_public.cosmetic.ship.skin.thirdparty.license.api.GetOwned",
         ];
 
         for name in names {

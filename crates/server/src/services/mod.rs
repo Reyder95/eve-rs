@@ -2,6 +2,7 @@
 
 mod agents;
 mod alert;
+mod blueprint_manager;
 mod calendar;
 mod campaigns;
 mod char_unbound;
@@ -22,6 +23,7 @@ mod notifications;
 mod population;
 mod project_discovery;
 mod raffle;
+mod search;
 mod ship;
 mod skill_bonuses;
 mod slash;
@@ -136,6 +138,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "dogmaIM" => dogma::call(call, caller, server),
         "charFittingMgr" => fitting::saved::call(call, caller, server),
         "corpFittingMgr" => fitting::saved::call(call, caller, server),
+        "blueprintManager" => blueprint_manager::call(call),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
         "subscriptionMgr" => subscription::call(call, caller),
@@ -194,6 +197,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "LPSvc" => wallet::call(call, caller, server),
         "rewardMgr" => wallet::call(call, caller, server),
         "marketProxy" => wallet::call(call, caller, server),
+        "search" => search::call(call, server),
         "slash" => slash::call(call, caller, server),
         _ => Answer::Unhandled,
     }

@@ -69,6 +69,19 @@ pub fn find_by_name(database: &Connection, name: &str) -> rusqlite::Result<Optio
     }
 }
 
+/// The ID and name of every character.
+pub fn names(database: &Connection) -> rusqlite::Result<Vec<(i64, String)>> {
+    let mut query = database.prepare("SELECT id, name FROM characters")?;
+    let mut rows = query.query([])?;
+    let mut names = Vec::new();
+
+    while let Some(row) = rows.next()? {
+        names.push((row.get(0)?, row.get(1)?));
+    }
+
+    Ok(names)
+}
+
 /// The character's face, body and clothes, encoded the way the client sent them.
 pub fn find_appearance(database: &Connection, id: i64) -> rusqlite::Result<Option<Vec<u8>>> {
     let query = "SELECT appearance FROM characters WHERE id = ?1";

@@ -11,6 +11,9 @@ use crate::services::corporation_details::station_systems;
 use crate::services::inventory::naming::location_values;
 use crate::services::values::{set, text};
 
+/// The ID of the whole map, which all the regions are in.
+const NEW_EDEN: i64 = 9;
+
 pub fn call(call: &Call, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetMultiOwnersEx" => owners(call, server),
@@ -77,6 +80,12 @@ fn locations(call: &Call, server: &Server) -> Answer {
             PyValue::PyInteger(id) => *id,
             _ => continue,
         };
+
+        // The map browser shows all of New Eden first
+        if id == NEW_EDEN {
+            rows.push(PyValue::PyTuple(location_values(id, "New Eden")));
+            continue;
+        }
 
         match ships::find_name(&database, &server.game_data, id) {
             Ok(Some(name)) => rows.push(PyValue::PyTuple(location_values(id, &name))),
@@ -160,6 +169,21 @@ mod tests {
     fn only_unknown_ids_are_unhandled() {
         assert_eq!(owners_of(&server(), vec![5]), Answer::Unhandled);
         assert_eq!(config_call("GetMultiOwnersEx"), Answer::Unhandled);
+    }
+
+    #[test]
+    fn the_whole_map_has_a_name() {
+        let ids = PyValue::PyList(vec![PyValue::PyInteger(NEW_EDEN)]);
+
+        let call = Call {
+            args: PyValue::PyTuple(vec![ids]),
+            ..call_to("config", "GetMultiLocationsEx")
+        };
+
+        match super::call(&call, &server()) {
+            Answer::Result(answer) => assert!(answer.to_string().contains("(9, \"New Eden\"")),
+            other => panic!("expected the name, got {other:?}"),
+        }
     }
 
     #[test]
