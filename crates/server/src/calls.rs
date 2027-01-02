@@ -12,6 +12,7 @@ use crate::guests::{Event, Guest};
 use crate::handshake::{NODE_ID, Session};
 use crate::items::Change;
 use crate::packet::{self, Call, Packet};
+use crate::services::blueprint_manager;
 use crate::services::character::skill_history::trained_while_away;
 use crate::services::character::skill_queue::notices;
 use crate::services::fitting::ammo_info;
@@ -185,6 +186,10 @@ impl Client {
 
         for notice in change_notices(&item_changes, &server.game_data) {
             self.notify("OnItemsChanged", notice);
+        }
+
+        if let Some(notice) = blueprint_manager::update_notice(changes, &server.game_data) {
+            self.notify("OnBlueprintsUpdated", notice);
         }
 
         for (name, args) in ammo_info::loaded_notices(changes, ship_id, &server.game_data) {

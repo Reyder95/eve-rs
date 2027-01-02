@@ -6,7 +6,7 @@ use static_data::StaticData;
 
 use crate::items;
 
-const BLUEPRINT_CATEGORY: i64 = 9;
+pub const BLUEPRINT_CATEGORY: i64 = 9;
 
 /// How many cents this is. An amount that's too large becomes the largest one that can be saved.
 pub fn to_cents(isk: u64) -> i64 {

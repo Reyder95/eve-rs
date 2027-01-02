@@ -3,7 +3,7 @@
 mod access_lists;
 mod agents;
 mod alert;
-mod blueprint_manager;
+pub mod blueprint_manager;
 mod browser_lockdown;
 mod calendar;
 mod campaigns;
@@ -16,6 +16,7 @@ mod corporation;
 mod corporation_details;
 pub mod dogma;
 mod exploration;
+mod facility_manager;
 mod factional_warfare;
 pub mod fitting;
 mod fleets;
@@ -216,8 +217,9 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "mailMgr" | "mailingListsMgr" => mail::call(call),
         "ownerGroupManager" => access_lists::call(call),
         "fleetObjectHandler" | "fleetProxy" => fleets::call(call),
-        "industryManager" | "industryMonitor" => industry::call(call),
-        "facilityManager" | "characterMiningLedger" => industry::call(call),
+        "industryManager" | "industryMonitor" => industry::call(call, caller, server),
+        "characterMiningLedger" => industry::call(call, caller, server),
+        "facilityManager" => facility_manager::call(call, caller, server),
         "storeManager" | "FastCheckoutService" => store::call(call),
         "account" => wallet::call(call, caller, server),
         "LPSvc" => wallet::call(call, caller, server),
