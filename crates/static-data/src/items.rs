@@ -69,9 +69,17 @@ pub struct ItemType {
     pub radius: f64,
     /// How many are made, or reprocessed, at a time.
     pub portion_size: i64,
+    /// In ISK, for a whole portion.
     pub base_price: f64,
     /// None if it can't be sold on the market.
     pub market_group_id: Option<i64>,
+}
+
+impl ItemType {
+    /// The base price of a single one, in ISK.
+    pub fn unit_price(&self) -> f64 {
+        self.base_price / self.portion_size.max(1) as f64
+    }
 }
 
 pub fn fill(database: &Connection, data: &StaticData) -> rusqlite::Result<()> {

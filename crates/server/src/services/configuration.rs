@@ -9,6 +9,7 @@ use crate::services::Answer;
 use crate::services::character_details::{owner_columns, owner_row};
 use crate::services::corporation_details::station_systems;
 use crate::services::inventory::naming::location_values;
+use crate::services::market::average_prices;
 use crate::services::values::{set, text};
 
 /// The ID of the whole map, which all the regions are in.
@@ -22,9 +23,8 @@ pub fn call(call: &Call, server: &Server) -> Answer {
         "GetBlackListedPlanets" => Answer::Result(set(vec![])),
         "GetOldStationData" => Answer::Result(PyValue::PyList(vec![])),
         "GetStationSolarSystemsByOwner" => station_systems(call, server),
-        // Prices by item type. The client shows no estimate for a type that isn't here, and
-        // there are none until static data brings each type's base price
-        "GetAverageMarketPrices" => Answer::Result(PyValue::PyDict(vec![])),
+        // The client shows no estimate for a type that isn't here
+        "GetAverageMarketPrices" => Answer::Result(average_prices(&server.game_data)),
         _ => Answer::Unhandled,
     }
 }
@@ -227,8 +227,8 @@ mod tests {
     }
 
     #[test]
-    fn there_are_no_market_prices() {
-        let expected = Answer::Result(PyValue::PyDict(vec![]));
+    fn types_have_an_average_price() {
+        let expected = Answer::Result(average_prices(&server().game_data));
 
         assert_eq!(config_call("GetAverageMarketPrices"), expected);
     }

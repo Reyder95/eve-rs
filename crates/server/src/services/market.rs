@@ -1,10 +1,11 @@
 //! The market. Nothing can be bought or sold yet, so it has no orders and no price history.
 
+use static_data::{ItemType, StaticData};
 use wire::{DbType, PyValue};
 
 use crate::packet::Call;
 use crate::services::Answer;
-use crate::services::values::{argument, elements, empty_table, rowset};
+use crate::services::values::{argument, elements, empty_table, key_val, rowset};
 use crate::services::wallet::no_escrow;
 
 const ORDER_COLUMNS: &[(&str, DbType)] = &[
@@ -86,6 +87,35 @@ pub fn call(call: &Call) -> Answer {
     }
 }
 
+/// What one of a type usually costs, in ISK. It's the base price, since nothing has been sold yet.
+/// None for types without one.
+pub fn average_price(item_type: &ItemType) -> Option<f64> {
+    (item_type.published && item_type.base_price > 0.0).then(|| item_type.unit_price())
+}
+
+/// The price of every type that has one, by its ID. The client works out the cost of industry jobs
+/// from the adjusted price, and shows the average one.
+pub fn average_prices(game_data: &StaticData) -> PyValue {
+    let mut prices: Vec<(i64, f64)> = game_data
+        .types
+        .values()
+        .filter_map(|item_type| Some((item_type.id, average_price(item_type)?)))
+        .collect();
+
+    prices.sort_by_key(|(type_id, _)| *type_id);
+
+    let prices = prices.into_iter().map(|(type_id, price)| {
+        let price = key_val(vec![
+            ("adjustedPrice", PyValue::PyFloat(price)),
+            ("averagePrice", PyValue::PyFloat(price)),
+        ]);
+
+        (PyValue::PyInteger(type_id), price)
+    });
+
+    PyValue::PyDict(prices.collect())
+}
+
 /// The orders for one type: what's for sale, then what people want to buy.
 fn orders() -> PyValue {
     PyValue::PyTuple(vec![empty_table(ORDER_COLUMNS), empty_table(ORDER_COLUMNS)])
@@ -111,8 +141,31 @@ fn histories(call: &Call) -> PyValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{answer_in_game, call_to};
+    use crate::services::tests::{answer_in_game, call_to, game_data};
     use crate::services::values::{entries, set};
+
+    #[test]
+    fn only_published_types_with_a_base_price_have_a_price() {
+        let mut game_data = game_data();
+        game_data.types.get_mut(&101).unwrap().base_price = 0.0;
+        game_data.types.get_mut(&102).unwrap().published = false;
+
+        let dinghy = "util.KeyVal({b\"adjustedPrice\": 250.0, b\"averagePrice\": 250.0})";
+        let sailing = "util.KeyVal({b\"adjustedPrice\": 2.0, b\"averagePrice\": 2.0})";
+        let expected = format!("{{100: {dinghy}, 103: {sailing}}}");
+
+        assert_eq!(average_prices(&game_data).to_string(), expected);
+    }
+
+    #[test]
+    fn a_price_is_for_one_item_and_not_a_portion() {
+        let mut game_data = game_data();
+        let rope = game_data.types.get_mut(&101).unwrap();
+        rope.base_price = 1000.0;
+        rope.portion_size = 100;
+
+        assert_eq!(average_price(rope), Some(10.0));
+    }
 
     #[test]
     fn nothing_is_for_sale() {
