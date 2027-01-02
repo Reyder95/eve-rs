@@ -8,6 +8,7 @@ mod corporations;
 mod effects;
 mod items;
 mod map;
+mod materials;
 mod origins;
 
 use std::collections::HashMap;
@@ -24,12 +25,13 @@ pub use crate::corporations::Corporation;
 pub use crate::effects::{Effect, Modifier, Owner, Target};
 pub use crate::items::{Category, Group, ItemType};
 pub use crate::map::{Constellation, Position, Region, SolarSystem, Station};
+pub use crate::materials::Material;
 pub use crate::origins::{Bloodline, Race, School};
 
 pub const STATIC_FILE: &str = "static.db";
 
 /// Goes up whenever any table changes. A file with another version has to be made again.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 const SOURCE_TABLE: &str = "CREATE TABLE source (build INTEGER NOT NULL);";
 
@@ -48,6 +50,8 @@ pub struct StaticData {
     pub effects: HashMap<i64, Effect>,
     /// The IDs of each type's effects, in order. Types without any aren't in it.
     pub type_effects: HashMap<i64, Vec<i64>>,
+    /// By type ID. Types that aren't made of anything aren't in it.
+    pub materials: HashMap<i64, Vec<Material>>,
     pub regions: HashMap<i64, Region>,
     pub constellations: HashMap<i64, Constellation>,
     pub solar_systems: HashMap<i64, SolarSystem>,
@@ -132,6 +136,7 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     transaction.execute_batch(items::TABLES)?;
     transaction.execute_batch(attributes::TABLES)?;
     transaction.execute_batch(effects::TABLES)?;
+    transaction.execute_batch(materials::TABLES)?;
     transaction.execute_batch(map::TABLES)?;
     transaction.execute_batch(corporations::TABLES)?;
     transaction.execute_batch(origins::TABLES)?;
@@ -142,6 +147,7 @@ fn fill(path: &Path, data: &StaticData) -> rusqlite::Result<()> {
     items::fill(&transaction, data)?;
     attributes::fill(&transaction, data)?;
     effects::fill(&transaction, data)?;
+    materials::fill(&transaction, data)?;
     map::fill(&transaction, data)?;
     corporations::fill(&transaction, data)?;
     origins::fill(&transaction, data)?;
@@ -188,6 +194,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
     let attribute_rules = attributes::read_rules(database)?;
     let effects = effects::read(database)?;
     let type_effects = effects::read_types(database)?;
+    let materials = materials::read(database)?;
     let regions = map::read_regions(database)?;
     let constellations = map::read_constellations(database)?;
     let solar_systems = map::read_solar_systems(database)?;
@@ -206,6 +213,7 @@ fn read_all(database: &Connection) -> rusqlite::Result<StaticData> {
         attribute_rules,
         effects,
         type_effects,
+        materials,
         regions,
         constellations,
         solar_systems,
@@ -263,6 +271,11 @@ mod tests {
             portion_size: 1,
             base_price: 250.0,
             market_group_id: None,
+        };
+
+        let wood = Material {
+            type_id: 100,
+            quantity: 12,
         };
 
         let mut modifiers = Vec::new();
@@ -380,6 +393,7 @@ mod tests {
             attribute_rules: HashMap::from([(9, shield), (70, speed)]),
             effects: HashMap::from([(11, effect)]),
             type_effects: HashMap::from([(100, vec![11])]),
+            materials: HashMap::from([(100, vec![wood])]),
             regions: HashMap::from([(2, region)]),
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),

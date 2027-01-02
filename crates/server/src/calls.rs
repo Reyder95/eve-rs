@@ -5,6 +5,7 @@ use wire::PyValue;
 
 use crate::bound::BoundObjects;
 use crate::characters::training::{self, Training, history};
+use crate::characters::wallet::to_isk;
 use crate::characters::{saved, skills};
 use crate::client::{Server, shown};
 use crate::clock;
@@ -20,6 +21,7 @@ use crate::services::fitting::stat_changes::{self, KnownStats};
 use crate::services::inventory::naming::name_notice;
 use crate::services::inventory::rows::change_notices;
 use crate::services::station::guest_notice;
+use crate::services::wallet::balance_notice;
 use crate::services::{self, Answer, Caller};
 use crate::session;
 
@@ -484,6 +486,27 @@ impl Client {
                     call.method,
                     changes.len()
                 );
+
+                self.notify_changes(&changes, server);
+                Ok(result)
+            }
+            Answer::Paid {
+                result,
+                changes,
+                balance,
+            } => {
+                println!(
+                    "Connection {number} called {}.{}, {} item changes, {:.2} ISK left",
+                    call.service,
+                    call.method,
+                    changes.len(),
+                    to_isk(balance)
+                );
+
+                if let Some(character_id) = self.character_id() {
+                    let (name, args) = balance_notice(character_id, balance);
+                    self.notify(name, args);
+                }
 
                 self.notify_changes(&changes, server);
                 Ok(result)

@@ -29,11 +29,33 @@ pub fn find_balance(database: &Connection, character_id: i64) -> rusqlite::Resul
 /// at the largest one that can be saved.
 pub fn deposit(database: &Connection, character_id: i64, cents: i64) -> rusqlite::Result<i64> {
     let balance = find_balance(database, character_id)?.saturating_add(cents);
-
-    let update = "UPDATE characters SET isk_cents = ?1 WHERE id = ?2";
-    database.execute(update, (balance, character_id))?;
+    save_balance(database, character_id, balance)?;
 
     Ok(balance)
+}
+
+/// Takes from the character's balance, and returns the new one. Both are in cents. None if the
+/// character has less than that, and then nothing changes.
+pub fn withdraw(
+    database: &Connection,
+    character_id: i64,
+    cents: i64,
+) -> rusqlite::Result<Option<i64>> {
+    let balance = find_balance(database, character_id)?;
+
+    if cents > balance {
+        return Ok(None);
+    }
+
+    save_balance(database, character_id, balance - cents)?;
+    Ok(Some(balance - cents))
+}
+
+fn save_balance(database: &Connection, character_id: i64, cents: i64) -> rusqlite::Result<()> {
+    let update = "UPDATE characters SET isk_cents = ?1 WHERE id = ?2";
+    database.execute(update, (cents, character_id))?;
+
+    Ok(())
 }
 
 /// The base price of everything the character owns, in ISK. Blueprints aren't counted.
@@ -56,7 +78,7 @@ pub fn asset_worth(
         };
 
         if category_id != BLUEPRINT_CATEGORY {
-            worth += item_type.base_price * quantity as f64;
+            worth += item_type.unit_price() * quantity as f64;
         }
     }
 
@@ -94,6 +116,19 @@ mod tests {
     }
 
     #[test]
+    fn a_withdrawal_needs_enough_isk() {
+        let database = database();
+        let bob = create_character(&database, ACCOUNT_ID, "Bob");
+
+        assert_eq!(withdraw(&database, bob, 10_000_001).unwrap(), None);
+        assert_eq!(find_balance(&database, bob).unwrap(), 10_000_000);
+
+        assert_eq!(withdraw(&database, bob, 9_999_999).unwrap(), Some(1));
+        assert_eq!(withdraw(&database, bob, 1).unwrap(), Some(0));
+        assert_eq!(find_balance(&database, bob).unwrap(), 0);
+    }
+
+    #[test]
     fn assets_are_worth_their_base_price() {
         let database = database();
         let bob = create_character(&database, ACCOUNT_ID, "Bob");
@@ -105,5 +140,11 @@ mod tests {
         items::create_stack(&database, ROPE, bob, STATION_ID, HANGAR_FLAG, 10).unwrap();
 
         assert_eq!(asset_worth(&database, &game_data(), bob).unwrap(), 350.0);
+
+        // The price is for a portion, so 50 rope are now worth 10 ISK
+        let mut in_portions = game_data();
+        in_portions.types.get_mut(&ROPE).unwrap().portion_size = 10;
+
+        assert_eq!(asset_worth(&database, &in_portions, bob).unwrap(), 260.0);
     }
 }

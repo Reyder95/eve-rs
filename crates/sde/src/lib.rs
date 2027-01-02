@@ -8,6 +8,7 @@ mod corporations;
 mod download;
 mod effects;
 mod map;
+mod materials;
 mod origins;
 
 use std::collections::HashMap;
@@ -121,6 +122,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
     let stats = attributes::read(archive)?;
     let attribute_rules = attributes::read_rules(archive)?;
     let effects = effects::read(archive)?;
+    let materials = materials::read(archive)?;
     let regions = map::read_regions(archive)?;
     let constellations = map::read_constellations(archive)?;
     let solar_systems = map::read_solar_systems(archive)?;
@@ -139,6 +141,7 @@ fn read_archive<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Result<StaticDat
         attribute_rules,
         effects,
         type_effects: stats.effects,
+        materials,
         regions,
         constellations,
         solar_systems,
@@ -301,6 +304,7 @@ mod tests {
             ("typeDogma.jsonl", String::new()),
             ("dogmaAttributes.jsonl", String::new()),
             ("dogmaEffects.jsonl", String::new()),
+            ("typeMaterials.jsonl", String::new()),
             ("mapRegions.jsonl", String::new()),
             ("mapConstellations.jsonl", String::new()),
             ("mapSolarSystems.jsonl", String::new()),

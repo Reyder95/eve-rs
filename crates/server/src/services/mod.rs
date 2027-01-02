@@ -33,6 +33,7 @@ mod population;
 mod project_discovery;
 mod proving_grounds;
 mod raffle;
+mod reprocessing;
 mod search;
 mod ship;
 mod skill_bonuses;
@@ -43,7 +44,7 @@ mod subscription;
 mod tutorial;
 mod user;
 pub mod values;
-mod wallet;
+pub mod wallet;
 mod xmpp_chat_mgr;
 
 use wire::PyValue;
@@ -71,6 +72,12 @@ pub enum Answer {
     Changed {
         result: PyValue,
         changes: Vec<Change>,
+    },
+    /// The player's items changed, and it cost ISK. This is the new balance, in cents.
+    Paid {
+        result: PyValue,
+        changes: Vec<Change>,
+        balance: i64,
     },
     /// These items have new names, each with its ID. The client keeps the names it knows, so it
     /// needs them before it hears what else changed.
@@ -220,6 +227,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "industryManager" | "industryMonitor" => industry::call(call, caller, server),
         "characterMiningLedger" => industry::call(call, caller, server),
         "facilityManager" => facility_manager::call(call, caller, server),
+        "reprocessingSvc" => reprocessing::call(call, caller, server),
         "storeManager" | "FastCheckoutService" => store::call(call),
         "account" => wallet::call(call, caller, server),
         "LPSvc" => wallet::call(call, caller, server),
@@ -450,6 +458,7 @@ pub mod tests {
             attribute_rules: HashMap::new(),
             effects: HashMap::new(),
             type_effects: HashMap::new(),
+            materials: HashMap::new(),
             regions: HashMap::new(),
             constellations: HashMap::from([(20, constellation)]),
             solar_systems: HashMap::from([(200, system)]),

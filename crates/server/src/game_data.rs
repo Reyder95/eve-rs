@@ -118,6 +118,7 @@ mod tests {
             attribute_rules: HashMap::new(),
             effects: HashMap::new(),
             type_effects: HashMap::new(),
+            materials: HashMap::new(),
             regions: HashMap::new(),
             constellations: HashMap::new(),
             solar_systems: HashMap::new(),

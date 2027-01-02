@@ -5,8 +5,11 @@ use wire::{DbType, PyValue};
 use crate::characters::wallet;
 use crate::client::Server;
 use crate::packet::Call;
-use crate::services::values::{empty_table, integer_at, key_val};
+use crate::services::values::{empty_table, integer_at, key_val, text};
 use crate::services::{Answer, Caller};
+
+/// The balance of a character's own wallet, in the client's notification.
+const CASH: &str = "cash";
 
 /// Loyalty points are kept apart for each corporation that gives them out.
 const LOYALTY_COLUMNS: &[(&str, DbType)] =
@@ -49,6 +52,17 @@ fn balance(call: &Call, caller: &Caller, server: &Server) -> Answer {
             Answer::Refused("The server couldn't load your wallet.".to_string())
         }
     }
+}
+
+/// The notification for a character's new balance, in cents: its name and arguments.
+pub fn balance_notice(character_id: i64, cents: i64) -> (&'static str, PyValue) {
+    let args = vec![
+        text(CASH),
+        PyValue::PyInteger(character_id),
+        PyValue::PyFloat(wallet::to_isk(cents)),
+    ];
+
+    ("OnAccountChange", PyValue::PyTuple(args))
 }
 
 /// What the character's items are worth, then their PLEX. Characters don't have PLEX yet.

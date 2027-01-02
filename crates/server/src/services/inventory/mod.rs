@@ -8,7 +8,7 @@ pub mod places;
 mod repackaging;
 pub mod rows;
 pub mod stacking;
-mod trash;
+pub mod trash;
 
 use wire::PyValue;
 

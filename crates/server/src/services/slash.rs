@@ -3,7 +3,6 @@
 
 use rusqlite::Connection;
 use static_data::StaticData;
-use wire::PyValue;
 
 use crate::characters::saved::Character;
 use crate::characters::training::giving::give;
@@ -15,6 +14,7 @@ use crate::items::{self, Change};
 use crate::packet::Call;
 use crate::services::inventory::places::{self, Problem};
 use crate::services::values::{text, text_at};
+use crate::services::wallet::balance_notice;
 use crate::services::{Answer, Caller, dogma, fitting};
 
 /// `createitem` is what the client's own `/createitem` sends, after finding the item by part of
@@ -29,9 +29,6 @@ const COMMANDS: [&str; 6] = [
 ];
 
 const HIGHEST_SKILL_LEVEL: i64 = 5;
-
-/// The balance of a character's own wallet, in the client's notification.
-const CASH: &str = "cash";
 
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     if call.method != "SlashCmd" {
@@ -282,16 +279,12 @@ fn give_isk(rest: &str, character: &Character, server: &Server) -> Result<Answer
         Err(error) => return Err(format!("couldn't save the ISK: {error}")),
     };
 
-    let args = vec![
-        text(CASH),
-        PyValue::PyInteger(character.id),
-        PyValue::PyFloat(wallet::to_isk(balance)),
-    ];
+    let (name, args) = balance_notice(character.id, balance);
 
     Ok(Answer::Notified {
         result: text(&format!("Gave {amount} ISK")),
-        name: "OnAccountChange",
-        args: PyValue::PyTuple(args),
+        name,
+        args,
     })
 }
 
@@ -320,6 +313,7 @@ mod tests {
     use super::*;
     use crate::items::{CARGO_FLAG, HANGAR_FLAG};
     use crate::services::tests::{bob_in_game, call_to};
+    use wire::PyValue;
 
     const ROPE: i64 = 101;
     const STATION_ID: i64 = 2000;
