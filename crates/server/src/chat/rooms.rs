@@ -1,0 +1,238 @@
+//! Who is in each chat channel. Everyone there is told when someone joins, speaks or leaves.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use super::{Speaker, stanzas};
+
+type Room = BTreeMap<i64, Speaker>;
+
+/// The speakers by channel, and then by character ID. A channel is removed when it's empty.
+#[derive(Default)]
+pub struct Rooms(Mutex<HashMap<String, Room>>);
+
+impl Rooms {
+    /// The client can join a channel it's already in. It only gets the answer then.
+    pub fn join(&self, channel: &str, speaker: &Speaker, request_id: &str) {
+        let member = &speaker.member;
+        let mut rooms = self.lock();
+        let room = rooms.entry(channel.to_string()).or_default();
+
+        let before = room.insert(member.character_id, speaker.clone());
+        let was_connected = before.as_ref().map(|before| before.connection);
+
+        let answer = stanzas::joined(channel, member, request_id);
+        speaker.outbox.send(answer);
+
+        if was_connected != Some(speaker.connection) {
+            let others: String = others(room, speaker)
+                .map(|other| stanzas::present(channel, &other.member))
+                .collect();
+
+            if !others.is_empty() {
+                speaker.outbox.send(others);
+            }
+        }
+
+        // The others already see a player whose old connection hasn't left yet
+        if before.is_none() {
+            let arrived: Arc<str> = stanzas::arrived(channel, member).into();
+
+            for other in others(room, speaker) {
+                other.outbox.send(arrived.clone());
+            }
+        }
+    }
+
+    pub fn speak(&self, channel: &str, speaker: &Speaker, message_id: &str, text: &str) {
+        let character_id = speaker.member.character_id;
+        let rooms = self.lock();
+
+        let Some(room) = rooms
+            .get(channel)
+            .filter(|room| room.contains_key(&character_id))
+        else {
+            let refused = stanzas::can_not_speak(channel, character_id, message_id);
+            speaker.outbox.send(refused);
+            return;
+        };
+
+        let line: Arc<str> = stanzas::line(channel, character_id, message_id, text).into();
+
+        for listener in room.values() {
+            listener.outbox.send(line.clone());
+        }
+    }
+
+    /// Does nothing if a newer connection of the same player is in the channel.
+    pub fn leave(&self, channel: &str, speaker: &Speaker) {
+        let character_id = speaker.member.character_id;
+        let mut rooms = self.lock();
+
+        let Some(room) = rooms.get_mut(channel) else {
+            return;
+        };
+
+        let connected = room.get(&character_id).map(|it| it.connection);
+
+        if connected != Some(speaker.connection) {
+            return;
+        }
+
+        room.remove(&character_id);
+
+        if room.is_empty() {
+            rooms.remove(channel);
+            return;
+        }
+
+        let left: Arc<str> = stanzas::left(channel, character_id).into();
+
+        for other in room.values() {
+            other.outbox.send(left.clone());
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Room>> {
+        match self.0.lock() {
+            Ok(rooms) => rooms,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+}
+
+fn others<'a>(room: &'a Room, speaker: &Speaker) -> impl Iterator<Item = &'a Speaker> {
+    let character_id = speaker.member.character_id;
+
+    room.values()
+        .filter(move |other| other.member.character_id != character_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::Member;
+    use crate::chat::outbox::Outbox;
+    use tokio::sync::mpsc::Receiver;
+
+    const ROOM: &str = "corp_5";
+
+    fn speaker(character_id: i64, connection: usize) -> (Speaker, Receiver<Arc<str>>) {
+        let (outbox, waiting) = Outbox::new();
+
+        let member = Member {
+            character_id,
+            name: format!("Player {character_id}"),
+            corporation_id: 5,
+            type_id: 1386,
+            gender: 0,
+            gm: false,
+        };
+
+        let speaker = Speaker {
+            member: Arc::new(member),
+            connection,
+            outbox,
+        };
+
+        (speaker, waiting)
+    }
+
+    fn next(waiting: &mut Receiver<Arc<str>>) -> String {
+        waiting.try_recv().unwrap().to_string()
+    }
+
+    #[test]
+    fn everyone_hears_who_joins_speaks_and_leaves() {
+        let rooms = Rooms::default();
+        let (bob, mut for_bob) = speaker(1, 10);
+        let (ann, mut for_ann) = speaker(2, 11);
+
+        rooms.join(ROOM, &bob, "id1");
+        assert_eq!(
+            next(&mut for_bob),
+            stanzas::joined(ROOM, &bob.member, "id1")
+        );
+
+        rooms.join(ROOM, &ann, "id1");
+        assert_eq!(next(&mut for_bob), stanzas::present(ROOM, &ann.member));
+        assert_eq!(
+            next(&mut for_ann),
+            stanzas::joined(ROOM, &ann.member, "id1")
+        );
+        assert_eq!(next(&mut for_ann), stanzas::present(ROOM, &bob.member));
+
+        rooms.speak(ROOM, &ann, "id2", "hello");
+        let line = stanzas::line(ROOM, 2, "id2", "hello");
+        assert_eq!(next(&mut for_bob), line);
+        assert_eq!(next(&mut for_ann), line);
+
+        rooms.leave(ROOM, &ann);
+        assert_eq!(next(&mut for_bob), stanzas::left(ROOM, 2));
+        assert!(for_ann.try_recv().is_err());
+
+        rooms.leave(ROOM, &bob);
+        assert!(rooms.lock().is_empty());
+    }
+
+    #[test]
+    fn joining_twice_only_answers_the_player() {
+        let rooms = Rooms::default();
+        let (bob, mut for_bob) = speaker(1, 10);
+        let (ann, mut for_ann) = speaker(2, 11);
+
+        rooms.join(ROOM, &bob, "id1");
+        rooms.join(ROOM, &ann, "id1");
+        while for_bob.try_recv().is_ok() {}
+        while for_ann.try_recv().is_ok() {}
+
+        rooms.join(ROOM, &ann, "id2");
+        assert_eq!(
+            next(&mut for_ann),
+            stanzas::joined(ROOM, &ann.member, "id2")
+        );
+        assert!(for_ann.try_recv().is_err());
+        assert!(for_bob.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_new_connection_takes_over_from_the_old_one() {
+        let rooms = Rooms::default();
+        let (bob, mut for_bob) = speaker(1, 10);
+        let (old, _old_waiting) = speaker(2, 11);
+        let (new, mut for_new) = speaker(2, 12);
+
+        rooms.join(ROOM, &bob, "id1");
+        rooms.join(ROOM, &old, "id1");
+        while for_bob.try_recv().is_ok() {}
+
+        rooms.join(ROOM, &new, "id1");
+        rooms.leave(ROOM, &old);
+        assert!(for_bob.try_recv().is_err());
+        assert_eq!(
+            next(&mut for_new),
+            stanzas::joined(ROOM, &new.member, "id1")
+        );
+        assert_eq!(next(&mut for_new), stanzas::present(ROOM, &bob.member));
+
+        rooms.speak(ROOM, &new, "id2", "still here");
+        assert_eq!(
+            next(&mut for_bob),
+            stanzas::line(ROOM, 2, "id2", "still here")
+        );
+    }
+
+    #[test]
+    fn only_members_can_speak() {
+        let rooms = Rooms::default();
+        let (bob, mut for_bob) = speaker(1, 10);
+        let (ann, mut for_ann) = speaker(2, 11);
+
+        rooms.join(ROOM, &bob, "id1");
+        next(&mut for_bob);
+
+        rooms.speak(ROOM, &ann, "id2", "hello");
+        assert_eq!(next(&mut for_ann), stanzas::can_not_speak(ROOM, 2, "id2"));
+        assert!(for_bob.try_recv().is_err());
+    }
+}

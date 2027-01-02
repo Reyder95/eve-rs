@@ -1,11 +1,12 @@
-//! What has to change in a clean client of build 3724492 for it to talk to this server.
+//! What changes in a clean client of build 3724492 so it works with this server.
 //!
-//! Six files change: three programs, and three text files. `program` and `text` work out the new
-//! contents, and only `files` touches the client.
+//! Seven files change: three programs, and four text files. `program` and `text` work out the new
+//! contents, and only `files` touches the client. `setup` runs every step of patching a client.
 
 pub mod certificates;
 pub mod files;
 pub mod program;
+pub mod setup;
 pub mod text;
 
 use sha2::{Digest, Sha256};
@@ -27,7 +28,7 @@ fn check_clean(contents: &[u8], name: &str, clean_sha256: &str) -> Result<(), St
         Ok(())
     } else {
         Err(format!(
-            "{name} isn't the one from a clean client of build 3724492"
+            "{name} doesn't match a clean client of build 3724492"
         ))
     }
 }

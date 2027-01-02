@@ -14,7 +14,14 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+
+mod sections;
+mod server;
+
+use sections::Moved;
+
+pub use server::{Account, General, ServerConfig, Skills, server_file};
 
 pub const CONFIG_FOLDER: &str = "config";
 
@@ -24,66 +31,6 @@ pub const DATA_FOLDER: &str = "data";
 /// What the HTTPS side servers show the client, and the key that goes with it.
 pub const CERTIFICATE_FILE: &str = "gateway-dns-cert.pem";
 pub const KEY_FILE: &str = "gateway-dns-key.pem";
-
-/// `config/server.json`
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-pub struct ServerConfig {
-    pub address: IpAddr,
-    pub port: u16,
-    /// Logging in with a name nobody has used yet makes that account.
-    pub auto_create_accounts: bool,
-    /// Turned off, any password works for any account.
-    pub check_passwords: bool,
-    /// Turned on, new accounts are Alpha clones, with Alpha's limits. Off, they're Omega. An
-    /// account stays what it was made as.
-    pub alpha_clones: bool,
-    /// Where the client sends its web requests, so none of them leave this computer.
-    pub proxy_port: u16,
-    /// Portraits, logos and icons.
-    pub image_port: u16,
-    /// Where the client asks which of CCP's features are switched on. It's HTTPS, so it needs
-    /// `certificates_folder`.
-    pub feature_flags_port: u16,
-    /// Stands in for CCP's gateway. The proxy sends the client here. Also needs
-    /// `certificates_folder`.
-    pub gateway_port: u16,
-    /// The certificates made when the client was set up, which it already trusts. Empty means
-    /// the ones in `config/certificates`. Without any, the HTTPS side servers don't start.
-    pub certificates_folder: PathBuf,
-}
-
-impl ServerConfig {
-    /// Where the certificates are, or would be. `config_folder` is where the settings are.
-    pub fn certificates_in(&self, config_folder: &Path) -> PathBuf {
-        if self.certificates_folder.as_os_str().is_empty() {
-            config_folder.join("certificates")
-        } else {
-            self.certificates_folder.clone()
-        }
-    }
-}
-
-impl Default for ServerConfig {
-    fn default() -> Self {
-        ServerConfig {
-            address: IpAddr::from([127, 0, 0, 1]),
-            port: 26000,
-            auto_create_accounts: true,
-            check_passwords: false,
-            alpha_clones: false,
-            proxy_port: 26002,
-            image_port: 26001,
-            feature_flags_port: 443,
-            gateway_port: 26003,
-            certificates_folder: PathBuf::new(),
-        }
-    }
-}
-
-pub fn server_file(folder: &Path) -> PathBuf {
-    folder.join("server.json")
-}
 
 /// `config/start.json`, for starting the client.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -108,6 +55,38 @@ pub fn start_file(folder: &Path) -> PathBuf {
     folder.join("start.json")
 }
 
+/// `config/launcher.json`
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct LauncherConfig {
+    pub external_server: ExternalServer,
+}
+
+/// A server on another computer, used instead of the one beside the launcher.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ExternalServer {
+    pub enabled: bool,
+    /// None until it's set.
+    pub address: Option<IpAddr>,
+    /// The server's `proxyPort`, which answers whether the server is up.
+    pub port: u16,
+}
+
+impl Default for ExternalServer {
+    fn default() -> Self {
+        ExternalServer {
+            enabled: false,
+            address: None,
+            port: General::default().proxy_port,
+        }
+    }
+}
+
+pub fn launcher_file(folder: &Path) -> PathBuf {
+    folder.join("launcher.json")
+}
+
 /// A folder beside the server's exe, like `config` or `data`. Going by the exe rather than the
 /// folder the server was started from means a shortcut or the launcher finds the same files.
 pub fn beside_exe(folder: &str) -> io::Result<PathBuf> {
@@ -129,6 +108,12 @@ pub enum ConfigError {
         path: PathBuf,
         error: serde_json::Error,
     },
+    /// A setting that isn't in its section yet, so its line isn't known.
+    InvalidSetting {
+        path: PathBuf,
+        name: String,
+        error: serde_json::Error,
+    },
     NotAnObject {
         path: PathBuf,
     },
@@ -141,6 +126,9 @@ impl fmt::Display for ConfigError {
             ConfigError::Io { path, error } => write!(f, "{}: {error}", path.display()),
             // serde_json's message already ends with the line and column
             ConfigError::Invalid { path, error } => write!(f, "{}: {error}", path.display()),
+            ConfigError::InvalidSetting { path, name, error } => {
+                write!(f, "{}: {name}: {error}", path.display())
+            }
             ConfigError::NotAnObject { path } => {
                 write!(
                     f,
@@ -153,7 +141,8 @@ impl fmt::Display for ConfigError {
     }
 }
 
-/// Reads one config file, creating it or adding any missing settings first.
+/// Reads one config file, creating it or adding any missing settings first. Settings outside
+/// their section are moved into it.
 ///
 /// A file with a mistake in it is never written to, so nothing the person typed gets lost.
 pub fn load<T>(path: &Path) -> Result<T, ConfigError>
@@ -183,26 +172,64 @@ where
         None => contents.as_str(),
     };
 
-    // Read straight from the text, so a mistake is reported with its line and column
-    let config: T = match serde_json::from_str(text) {
-        Ok(config) => config,
-        Err(error) => return Err(invalid(path, error)),
-    };
-
     let mut written = match serde_json::from_str(text) {
         Ok(Value::Object(written)) => written,
         Ok(_) => return Err(ConfigError::NotAnObject { path: path.into() }),
         Err(error) => return Err(invalid(path, error)),
     };
 
-    let added = add_missing(&mut written, &defaults);
+    let moved = sections::move_into_sections(&mut written, &defaults);
+
+    let config: T = if moved.is_empty() {
+        // Read straight from the text, so a mistake is reported with its line and column
+        match serde_json::from_str(text) {
+            Ok(config) => config,
+            Err(error) => return Err(invalid(path, error)),
+        }
+    } else {
+        read_moved(path, &written, &moved)?
+    };
+
+    let added = sections::add_missing(&mut written, &defaults);
+
+    if !moved.is_empty() || !added.is_empty() {
+        save(path, &written)?;
+    }
+
+    if !moved.is_empty() {
+        println!("Moved the settings in {} into sections", path.display());
+    }
 
     if !added.is_empty() {
-        save(path, &written)?;
         println!("Added {} to {}", added.join(", "), path.display());
     }
 
     Ok(config)
+}
+
+/// Reads the settings after some moved into sections. The lines in the file don't match them
+/// anymore, so each one that moved is checked by itself, and a mistake is reported by name.
+fn read_moved<T: DeserializeOwned>(
+    path: &Path,
+    written: &Map<String, Value>,
+    moved: &[Moved],
+) -> Result<T, ConfigError> {
+    for Moved { section, name } in moved {
+        let alone = json!({ section: { name: written[section][name] } });
+
+        if let Err(error) = serde_json::from_value::<T>(alone) {
+            return Err(ConfigError::InvalidSetting {
+                path: path.into(),
+                name: name.clone(),
+                error,
+            });
+        }
+    }
+
+    match serde_json::from_value(Value::Object(written.clone())) {
+        Ok(config) => Ok(config),
+        Err(error) => Err(invalid(path, error)),
+    }
 }
 
 /// Writes one config file with these settings, over the one that's there.
@@ -212,21 +239,6 @@ pub fn store<T: Serialize>(path: &Path, config: &T) -> Result<(), ConfigError> {
         Ok(_) => Err(ConfigError::NotAnObject { path: path.into() }),
         Err(error) => Err(invalid(path, error)),
     }
-}
-
-/// Adds each default setting the file doesn't have, after the ones it does. Returns the names
-/// of the settings added.
-fn add_missing(written: &mut Map<String, Value>, defaults: &Map<String, Value>) -> Vec<String> {
-    let mut added = Vec::new();
-
-    for (name, value) in defaults {
-        if !written.contains_key(name) {
-            written.insert(name.clone(), value.clone());
-            added.push(name.clone());
-        }
-    }
-
-    added
 }
 
 fn save(path: &Path, settings: &Map<String, Value>) -> Result<(), ConfigError> {
@@ -276,20 +288,37 @@ pub struct Arguments {
     pub certificates_folder: Option<PathBuf>,
     pub address: Option<IpAddr>,
     pub port: Option<u16>,
+    /// The account to give a new password, instead of starting the server.
+    pub reset_password: Option<String>,
+    /// Items to give a character, instead of starting the server.
+    pub give_item: Option<GiveItem>,
+    /// The account to make a GM, instead of starting the server.
+    pub make_gm: Option<String>,
+    /// The account that stops being a GM, instead of starting the server.
+    pub remove_gm: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct GiveItem {
+    /// The character's name.
+    pub character: String,
+    /// The name of the item, or the ID of its type.
+    pub item: String,
+    pub quantity: i64,
 }
 
 impl Arguments {
     pub fn apply(&self, config: &mut ServerConfig) {
         if let Some(folder) = &self.certificates_folder {
-            config.certificates_folder = folder.clone();
+            config.general.certificates_folder = folder.clone();
         }
 
         if let Some(address) = self.address {
-            config.address = address;
+            config.general.address = address;
         }
 
         if let Some(port) = self.port {
-            config.port = port;
+            config.general.port = port;
         }
     }
 }
@@ -337,8 +366,27 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
                     }
                 }
             }
+            "--reset-password" => {
+                let value = value_after(args, index)?;
+                arguments.reset_password = Some(value.to_string());
+            }
+            "--make-gm" => {
+                let value = value_after(args, index)?;
+                arguments.make_gm = Some(value.to_string());
+            }
+            "--remove-gm" => {
+                let value = value_after(args, index)?;
+                arguments.remove_gm = Some(value.to_string());
+            }
+            "--give-item" => {
+                let gift = read_give_item(args, index)?;
+                arguments.give_item = Some(gift);
+
+                // It has three values, and the others have one
+                index += 2;
+            }
             _ => {
-                let message = format!("{name} isn't an argument the server knows");
+                let message = format!("{name} isn't a valid argument");
                 return Err(ConfigError::BadArgument(message));
             }
         }
@@ -349,11 +397,33 @@ pub fn parse_arguments(args: &[String]) -> Result<Arguments, ConfigError> {
     Ok(arguments)
 }
 
+fn read_give_item(args: &[String], index: usize) -> Result<GiveItem, ConfigError> {
+    let (character, item, quantity) = match &args[index + 1..] {
+        [character, item, quantity, ..] => (character, item, quantity),
+        _ => {
+            let message = "--give-item needs a character, an item and a quantity".to_string();
+            return Err(ConfigError::BadArgument(message));
+        }
+    };
+
+    match quantity.parse() {
+        Ok(quantity) => Ok(GiveItem {
+            character: character.clone(),
+            item: item.clone(),
+            quantity,
+        }),
+        Err(_) => {
+            let message = format!("--give-item: {quantity} isn't a quantity");
+            Err(ConfigError::BadArgument(message))
+        }
+    }
+}
+
 fn value_after(args: &[String], index: usize) -> Result<&str, ConfigError> {
     match args.get(index + 1) {
         Some(value) => Ok(value.as_str()),
         None => {
-            let message = format!("{} needs a value after it", args[index]);
+            let message = format!("{} needs a value", args[index]);
             Err(ConfigError::BadArgument(message))
         }
     }
@@ -391,11 +461,30 @@ mod tests {
 
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "{\n  \"address\": \"127.0.0.1\",\n  \"port\": 26000,\n  \
-             \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
-             \"alphaClones\": false,\n  \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
-             \"featureFlagsPort\": 443,\n  \"gatewayPort\": 26003,\n  \
-             \"certificatesFolder\": \"\"\n}\n"
+            r#"{
+  "general": {
+    "address": "127.0.0.1",
+    "port": 26000,
+    "proxyPort": 26002,
+    "imagePort": 26001,
+    "featureFlagsPort": 443,
+    "gatewayPort": 26003,
+    "certificatesFolder": "",
+    "logReplies": false
+  },
+  "account": {
+    "autoCreateAccounts": true,
+    "checkPasswords": false,
+    "alphaClones": false,
+    "startingIsk": 100000
+  },
+  "skills": {
+    "mctEnabledForAlpha": false,
+    "mctEnabledForOmega": true,
+    "skillTrainingSpeedMult": 1.0
+  }
+}
+"#
         );
     }
 
@@ -403,21 +492,45 @@ mod tests {
     fn missing_settings_are_added_and_the_rest_kept() {
         let path = test_file("partial");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "{ \"port\": 26100 }").unwrap();
+        fs::write(&path, "{ \"general\": { \"port\": 26100 } }").unwrap();
 
         let config: ServerConfig = load(&path).unwrap();
 
-        assert_eq!(config.port, 26100);
-        assert_eq!(config.address, ServerConfig::default().address);
+        assert_eq!(config.general.port, 26100);
+        assert_eq!(config.general.address, General::default().address);
+        assert_eq!(config.skills, Skills::default());
 
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            "{\n  \"port\": 26100,\n  \"address\": \"127.0.0.1\",\n  \
-             \"autoCreateAccounts\": true,\n  \"checkPasswords\": false,\n  \
-             \"alphaClones\": false,\n  \"proxyPort\": 26002,\n  \"imagePort\": 26001,\n  \
-             \"featureFlagsPort\": 443,\n  \"gatewayPort\": 26003,\n  \
-             \"certificatesFolder\": \"\"\n}\n"
-        );
+        let text = fs::read_to_string(&path).unwrap();
+        let start = "{\n  \"general\": {\n    \"port\": 26100,\n    \"address\": \"127.0.0.1\",\n";
+
+        assert!(text.starts_with(start), "{text}");
+        assert!(text.contains("\"skillTrainingSpeedMult\": 1.0"), "{text}");
+        assert_eq!(load::<ServerConfig>(&path).unwrap(), config);
+    }
+
+    #[test]
+    fn a_file_without_sections_keeps_its_settings() {
+        let path = test_file("no_sections");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let text = "{\"address\": \"0.0.0.0\", \"checkPasswords\": true, \"port\": 26100, \
+                    \"skillTrainingSpeedMult\": 5}";
+
+        fs::write(&path, text).unwrap();
+
+        let mut expected = ServerConfig::default();
+        expected.general.address = IpAddr::from([0, 0, 0, 0]);
+        expected.general.port = 26100;
+        expected.account.check_passwords = true;
+        expected.skills.skill_training_speed_mult = 5.0;
+
+        assert_eq!(load::<ServerConfig>(&path).unwrap(), expected);
+
+        // The second time, it's read from the sections
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("{\n  \"general\": {"), "{text}");
+        assert_eq!(load::<ServerConfig>(&path).unwrap(), expected);
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
     }
 
     #[test]
@@ -425,37 +538,45 @@ mod tests {
         let path = test_file("complete");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
 
-        let text = "{\"address\": \"0.0.0.0\", \"port\": 26100, \
-                    \"autoCreateAccounts\": false, \"checkPasswords\": true, \
-                    \"alphaClones\": true, \"proxyPort\": 26102, \"imagePort\": 26101, \
+        let text = "{\"general\": {\"address\": \"0.0.0.0\", \"port\": 26100, \
+                    \"proxyPort\": 26102, \"imagePort\": 26101, \
                     \"featureFlagsPort\": 26443, \"gatewayPort\": 26103, \
-                    \"certificatesFolder\": \"C:/certs\"}";
+                    \"certificatesFolder\": \"C:/certs\", \"logReplies\": true}, \
+                    \"account\": {\"autoCreateAccounts\": false, \"checkPasswords\": true, \
+                    \"alphaClones\": true, \"startingIsk\": 5000}, \
+                    \"skills\": {\"mctEnabledForAlpha\": true, \"mctEnabledForOmega\": false, \
+                    \"skillTrainingSpeedMult\": 10}}";
 
         fs::write(&path, text).unwrap();
 
         let config: ServerConfig = load(&path).unwrap();
 
-        assert_eq!(config.address, IpAddr::from([0, 0, 0, 0]));
-        assert!(!config.auto_create_accounts);
-        assert!(config.check_passwords);
-        assert!(config.alpha_clones);
-        assert_eq!(config.proxy_port, 26102);
-        assert_eq!(config.image_port, 26101);
-        assert_eq!(config.feature_flags_port, 26443);
-        assert_eq!(config.gateway_port, 26103);
-        assert_eq!(config.certificates_folder, PathBuf::from("C:/certs"));
+        let expected = ServerConfig {
+            general: General {
+                address: IpAddr::from([0, 0, 0, 0]),
+                port: 26100,
+                proxy_port: 26102,
+                image_port: 26101,
+                feature_flags_port: 26443,
+                gateway_port: 26103,
+                certificates_folder: PathBuf::from("C:/certs"),
+                log_replies: true,
+            },
+            account: Account {
+                auto_create_accounts: false,
+                check_passwords: true,
+                alpha_clones: true,
+                starting_isk: 5000,
+            },
+            skills: Skills {
+                mct_enabled_for_alpha: true,
+                mct_enabled_for_omega: false,
+                skill_training_speed_mult: 10.0,
+            },
+        };
+
+        assert_eq!(config, expected);
         assert_eq!(fs::read_to_string(&path).unwrap(), text);
-    }
-
-    #[test]
-    fn certificates_are_with_the_settings_unless_set() {
-        let folder = Path::new("config");
-        let mut config = ServerConfig::default();
-
-        assert_eq!(config.certificates_in(folder), folder.join("certificates"));
-
-        config.certificates_folder = PathBuf::from("C:/certs");
-        assert_eq!(config.certificates_in(folder), PathBuf::from("C:/certs"));
     }
 
     #[test]
@@ -481,6 +602,25 @@ mod tests {
     }
 
     #[test]
+    fn the_external_server_is_off_until_it_is_enabled() {
+        let path = test_file("launcher");
+
+        let mut config: LauncherConfig = load(&path).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\n  \"externalServer\": {\n    \"enabled\": false,\n    \
+             \"address\": null,\n    \"port\": 26002\n  }\n}\n"
+        );
+
+        config.external_server.enabled = true;
+        config.external_server.address = Some(IpAddr::from([192, 168, 1, 20]));
+        store(&path, &config).unwrap();
+
+        assert_eq!(load::<LauncherConfig>(&path).unwrap(), config);
+    }
+
+    #[test]
     fn stored_settings_load_the_same() {
         let path = test_file("stored");
 
@@ -498,22 +638,46 @@ mod tests {
     fn a_byte_order_mark_is_skipped() {
         let path = test_file("byte_order_mark");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "\u{feff}{\"address\": \"0.0.0.0\", \"port\": 26100}").unwrap();
+        fs::write(&path, "\u{feff}{\"general\": {\"port\": 26100}}").unwrap();
 
         let config: ServerConfig = load(&path).unwrap();
 
-        assert_eq!(config.port, 26100);
+        assert_eq!(config.general.port, 26100);
     }
 
     #[test]
     fn mistakes_are_reported_and_the_file_left_alone() {
         let mistakes = [
             ("typo", "{\n  \"prot\": 26100\n}", "unknown field `prot`"),
-            ("too_big", "{\n  \"port\": 70000\n}", "line 2 column"),
+            (
+                "typo_in_a_section",
+                "{\n  \"general\": {\n    \"prot\": 26100\n  }\n}",
+                "unknown field `prot`",
+            ),
+            (
+                "too_big",
+                "{\n  \"general\": {\n    \"port\": 70000\n  }\n}",
+                "line 3 column",
+            ),
             (
                 "not_an_address",
-                "{\n  \"address\": \"localhost\"\n}",
-                "line 2 column",
+                "{\n  \"general\": {\n    \"address\": \"localhost\"\n  }\n}",
+                "line 3 column",
+            ),
+            (
+                "not_an_address_outside",
+                "{\n  \"port\": 26100,\n  \"address\": \"localhost\"\n}",
+                "address: invalid IP address",
+            ),
+            (
+                "typo_outside",
+                "{\n  \"port\": 26100,\n  \"adress\": \"0.0.0.0\"\n}",
+                "unknown field `adress`",
+            ),
+            (
+                "inside_and_outside",
+                "{\n  \"port\": 26100,\n  \"general\": { \"port\": 26200 }\n}",
+                "unknown field `port`",
             ),
             (
                 "no_comma",
@@ -540,18 +704,17 @@ mod tests {
 
     #[test]
     fn arguments_win_over_the_file() {
-        let mut config = ServerConfig {
-            address: IpAddr::from([10, 0, 0, 1]),
-            ..ServerConfig::default()
-        };
+        let mut config = ServerConfig::default();
+        config.general.address = IpAddr::from([10, 0, 0, 1]);
 
         let args = strings(&["--port", "26100", "--certificates", "/certificates"]);
 
         parse_arguments(&args).unwrap().apply(&mut config);
 
-        assert_eq!(config.port, 26100);
-        assert_eq!(config.certificates_folder, PathBuf::from("/certificates"));
-        assert_eq!(config.address, IpAddr::from([10, 0, 0, 1]));
+        let general = config.general;
+        assert_eq!(general.port, 26100);
+        assert_eq!(general.certificates_folder, PathBuf::from("/certificates"));
+        assert_eq!(general.address, IpAddr::from([10, 0, 0, 1]));
     }
 
     #[test]
@@ -565,8 +728,18 @@ mod tests {
             "my certificates",
             "--address",
             "0.0.0.0",
+            "--give-item",
+            "Bob",
+            "Long Rope",
+            "40",
             "--port",
             "1",
+            "--reset-password",
+            "Scarlet",
+            "--make-gm",
+            "Crimson",
+            "--remove-gm",
+            "Ruby",
         ]);
 
         let arguments = parse_arguments(&args).unwrap();
@@ -579,6 +752,14 @@ mod tests {
                 certificates_folder: Some(PathBuf::from("my certificates")),
                 address: Some(IpAddr::from([0, 0, 0, 0])),
                 port: Some(1),
+                reset_password: Some("Scarlet".to_string()),
+                give_item: Some(GiveItem {
+                    character: "Bob".to_string(),
+                    item: "Long Rope".to_string(),
+                    quantity: 40,
+                }),
+                make_gm: Some("Crimson".to_string()),
+                remove_gm: Some("Ruby".to_string()),
             }
         );
     }
@@ -595,17 +776,22 @@ mod tests {
     #[test]
     fn bad_arguments_are_errors() {
         let bad = [
-            (vec!["--port"], "--port needs a value after it"),
-            (vec!["--config"], "--config needs a value after it"),
-            (vec!["--data"], "--data needs a value after it"),
+            (vec!["--port"], "--port needs a value"),
+            (vec!["--config"], "--config needs a value"),
+            (vec!["--data"], "--data needs a value"),
             (vec!["--port", "lots"], "--port lots isn't a port number"),
             (
                 vec!["--address", "home"],
                 "--address home isn't an IP address",
             ),
+            (vec!["--speed", "9"], "--speed isn't a valid argument"),
             (
-                vec!["--speed", "9"],
-                "--speed isn't an argument the server knows",
+                vec!["--give-item", "Bob", "Rope"],
+                "--give-item needs a character, an item and a quantity",
+            ),
+            (
+                vec!["--give-item", "Bob", "Rope", "lots"],
+                "--give-item: lots isn't a quantity",
             ),
         ];
 

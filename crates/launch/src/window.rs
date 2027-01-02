@@ -2,22 +2,31 @@
 
 use std::process::Command;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+use crate::start::CREATE_NO_WINDOW;
+
 /// The ones of these processes that have a window on screen.
 pub fn with_windows(process_ids: &[u32]) -> Result<Vec<u32>, String> {
     let query = query(process_ids);
 
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &query])
-        .output();
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", &query]);
 
-    let output = match output {
+    // The launcher has no console, so PowerShell would open a window of its own
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+
+    let output = match command.output() {
         Ok(output) => output,
-        Err(error) => return Err(format!("couldn't ask Windows about its windows: {error}")),
+        Err(error) => return Err(format!("couldn't check for client windows: {error}")),
     };
 
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("couldn't ask Windows about its windows: {error}"));
+        return Err(format!("couldn't check for client windows: {error}"));
     }
 
     let report = String::from_utf8_lossy(&output.stdout);

@@ -121,7 +121,10 @@ impl Program {
         update_checksum(&mut contents)?;
 
         if self.state(&contents) != State::Patched {
-            return Err(format!("patching {} went wrong", self.path));
+            return Err(format!(
+                "the patched {} doesn't match the expected checksum",
+                self.path
+            ));
         }
 
         Ok(contents)
@@ -139,7 +142,7 @@ fn remove_signature(contents: &mut Vec<u8>) -> Result<(), String> {
     }
 
     if start + length != contents.len() {
-        return Err("the program's signature isn't at its end".to_string());
+        return Err("the program's signature isn't at the end of the file".to_string());
     }
 
     write(contents, entry, &[0; 8])?;

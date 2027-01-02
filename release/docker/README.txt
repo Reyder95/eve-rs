@@ -21,7 +21,7 @@ Setup
   - Don't save this to somewhere like Program Files.
 
 2. Run Patch.bat and give it your client's folder.
-  - It changes six of the client's files, keeping the originals as .original.
+  - It changes seven of the client's files, keeping the originals as .original.
   - Adds two Windows Firewall rules that keep the client off the internet.
     - Windows asks for permission to add the rules.
   - Do this before starting the server, since it also makes the certificates the server needs.
@@ -55,6 +55,7 @@ config\server.json
   checkPasswords       Default: false | Checks the password upon logging in.
   autoCreateAccounts   Default: true | When a new name is entered, creates a new account.
   alphaClones          Default: false | Upon new account creation, makes users alpha clones.
+  startingIsk          Default: 100000 | How much ISK a new character has.
 
 config\start.json
   clientFolder         Default: "" | The source client Start.bat uses. Automatically filled in via Patch.bat

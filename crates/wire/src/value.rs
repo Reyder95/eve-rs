@@ -1,4 +1,4 @@
-use crate::packed_row::Column;
+use crate::packed_row::{Column, VirtualColumn};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PyValue {
@@ -24,6 +24,8 @@ pub enum PyValue {
     },
     PyPackedRow {
         columns: Vec<Column>,
+        /// These don't have values: the client works them out itself.
+        virtual_columns: Vec<VirtualColumn>,
         values: Vec<PyValue>,
     },
     PySubStream(Box<PyValue>),

@@ -1,17 +1,24 @@
 //! One client, from the moment it connects until it leaves: the handshake, then its calls.
 
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use config::ServerConfig;
+use static_data::StaticData;
 use wire::PyValue;
 
 use crate::accounts::{self, LoggedIn, Refused};
+use crate::calls::{Client, Event};
+use crate::chat::Chat;
 use crate::clock;
 use crate::connection::Connection;
+use crate::guests::Guests;
 use crate::handshake::{self, Handshake, Outcome, Session};
-use crate::packet::{self, Packet};
-use crate::services::{self, Answer, Caller};
+use crate::launcher::codes::{self, LoginCodes};
+use crate::players::{Login, Players};
+use crate::presence::Presence;
+use crate::services::Caller;
 use crate::text;
 
 /// How much of a decoded message goes in the log.
@@ -23,19 +30,51 @@ const PLAYERS_ONLINE: i64 = 0;
 /// CCP's client IDs count connections in steps of this, plus the node ID.
 const CLIENT_ID_STEP: i64 = 10_000_000_000;
 
+/// The client's code for a connection the server closed. It has no code for an account that
+/// logged in again.
+const DISCONNECTED: &str = "CLIENTDISCONNECTED";
+
 /// What every connection shares.
 pub struct Server {
     pub config: ServerConfig,
     pub database: Mutex<rusqlite::Connection>,
+    pub game_data: StaticData,
     /// Connection N gets session ID this + N. It comes from the time the server started, so a
     /// restarted server doesn't hand out the same IDs again.
     pub first_session_id: i64,
+    /// What launchers recognise this server by.
+    pub id: String,
+    pub login_codes: LoginCodes,
+    pub players: Players,
+    pub guests: Guests,
+    pub presence: Presence,
+    pub chat: Chat,
+}
+
+impl Server {
+    /// Only one connection can use the database at a time, and the others wait for it. So it's
+    /// only held for quick things.
+    pub fn lock_database(&self) -> MutexGuard<'_, rusqlite::Connection> {
+        // A poisoned lock means a connection panicked while using the database. SQLite rolls
+        // back whatever it was doing, so the database itself is still fine to use
+        match self.database.lock() {
+            Ok(database) => database,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+}
+
+/// What a logged-in client's connection wakes up for.
+enum Received {
+    Message(PyValue),
+    TrainingEnded,
+    Event(Event),
 }
 
 /// Returning from here drops the connection, which closes it.
 pub async fn run(mut connection: Connection, number: usize, peer: SocketAddr, server: Arc<Server>) {
-    let caller = match run_handshake(&mut connection, number, peer, &server).await {
-        Some(caller) => caller,
+    let (session, caller) = match run_handshake(&mut connection, number, peer, &server).await {
+        Some(logged_in) => logged_in,
         None => return,
     };
 
@@ -44,21 +83,65 @@ pub async fn run(mut connection: Connection, number: usize, peer: SocketAddr, se
         caller.account_name
     );
 
+    let login = server.players.log_in(caller.account_id, number);
+    let mut client = Client::new(number, session, caller);
+
+    play(connection, number, &mut client, &login, &server).await;
+    client.leave_game(&server);
+}
+
+/// Answers the client until it leaves or its account logs in again.
+async fn play(
+    mut connection: Connection,
+    number: usize,
+    client: &mut Client,
+    login: &Login<'_>,
+    server: &Server,
+) {
     loop {
-        let value = match receive(&mut connection, number).await {
-            Some(value) => value,
-            None => return,
+        let received = tokio::select! {
+            biased;
+
+            () = login.replaced() => {
+                println!("Connection {number} disconnected: its account logged in again");
+
+                let closed = handshake::transport_closed(DISCONNECTED);
+                send(&mut connection, number, &closed, server).await;
+                return;
+            }
+            () = wait_until(client.training_ends()) => Received::TrainingEnded,
+            event = client.next_event() => Received::Event(event),
+            received = receive(&mut connection, number) => match received {
+                Some(value) => Received::Message(value),
+                None => return,
+            },
         };
 
-        let reply = match dispatch(&value, number, &caller) {
-            Some(reply) => reply,
-            None => continue,
+        let messages = match received {
+            Received::Message(value) => client.answer(&value, server),
+            Received::TrainingEnded => client.finish_training(server),
+            Received::Event(event) => client.tell_event(&event),
         };
 
-        if !send(&mut connection, number, &reply).await {
-            return;
+        login.set_character(client.character_id());
+
+        for message in &messages {
+            if !send(&mut connection, number, message, server).await {
+                return;
+            }
         }
     }
+}
+
+/// Waits for a time in seconds since 1970, or forever without one.
+async fn wait_until(time: Option<i64>) {
+    let time = match time {
+        Some(time) => time,
+        None => return std::future::pending().await,
+    };
+
+    let left = (time - clock::unix_seconds()).max(0);
+    tokio::time::sleep(Duration::from_secs(left as u64)).await;
 }
 
 /// Runs the handshake, and says who the account is once the client is logged in.
@@ -67,12 +150,14 @@ async fn run_handshake(
     number: usize,
     peer: SocketAddr,
     server: &Server,
-) -> Option<Caller> {
+) -> Option<(Session, Caller)> {
     let mut handshake = Handshake::new();
-    let mut caller = None;
+    let mut accepted = None;
 
     // The server speaks first
-    if !send(connection, number, &handshake::version(PLAYERS_ONLINE)).await {
+    let version = handshake::version(PLAYERS_ONLINE);
+
+    if !send(connection, number, &version, server).await {
         return None;
     }
 
@@ -84,10 +169,14 @@ async fn run_handshake(
 
         let outcome = handshake.handle(&value, PLAYERS_ONLINE);
 
-        // The login holds the password hash, so it stays out of the log
+        // The login holds the password hash or a login code, so it stays out of the log
         match &outcome {
             Outcome::LogIn { name, .. } => {
-                println!("Connection {number} received a login for {name}")
+                if codes::is_code(name) {
+                    println!("Connection {number} received a login code");
+                } else {
+                    println!("Connection {number} received a login for {name}");
+                }
             }
             _ => println!("Connection {number} received: {}", shown(&value)),
         }
@@ -100,12 +189,12 @@ async fn run_handshake(
             }
             Outcome::LoggedIn(replies) => {
                 for reply in &replies {
-                    if !send(connection, number, reply).await {
+                    if !send(connection, number, reply, server).await {
                         return None;
                     }
                 }
 
-                return caller;
+                return accepted;
             }
             Outcome::LogIn {
                 name,
@@ -131,22 +220,28 @@ async fn run_handshake(
                         client_id: (number as i64 + 1) * CLIENT_ID_STEP + handshake::NODE_ID,
                         session_id: server.first_session_id + number as i64,
                         address: peer.ip().to_string(),
+                        gm: account.gm,
                     };
 
-                    caller = Some(Caller {
+                    let caller = Caller {
+                        account_id: account.id,
                         account_name: account.name,
                         created: clock::from_unix_seconds(account.created_at),
                         omega: account.omega,
-                    });
+                        gm: account.gm,
+                        character: None,
+                    };
 
-                    handshake.accept(session, PLAYERS_ONLINE, server.config.image_port)
+                    accepted = Some((session.clone(), caller));
+
+                    handshake.accept(session, PLAYERS_ONLINE, server.config.general.image_port)
                 }
                 Err(refused) => {
                     println!("Connection {number} rejected: {refused}");
 
                     if let Some(code) = refused.code() {
                         for reply in &handshake::refuse(code) {
-                            if !send(connection, number, reply).await {
+                            if !send(connection, number, reply, server).await {
                                 return None;
                             }
                         }
@@ -158,81 +253,37 @@ async fn run_handshake(
         };
 
         for reply in &replies {
-            if !send(connection, number, reply).await {
+            if !send(connection, number, reply, server).await {
                 return None;
             }
         }
     }
 }
 
-/// Checks the login against the database. Only one connection can use the database at a time,
-/// and this is quick, so the others wait for it.
+/// Checks the login against the database, or against the login codes if the name is one.
 fn log_in(server: &Server, name: &str, password_hash: &[u8]) -> Result<LoggedIn, Refused> {
-    // A poisoned lock means a connection panicked while using the database. SQLite rolls back
-    // whatever it was doing, so the database itself is still fine to use
-    let database = match server.database.lock() {
-        Ok(database) => database,
-        Err(poisoned) => poisoned.into_inner(),
-    };
+    if codes::is_code(name) {
+        return log_in_with_code(server, name);
+    }
 
+    let database = server.lock_database();
     accounts::log_in(&database, name, password_hash, &server.config)
 }
 
-/// The reply to a packet from a logged-in client. Some packets don't get one.
-fn dispatch(message: &PyValue, number: usize, caller: &Caller) -> Option<PyValue> {
-    let packet = match packet::read(message) {
-        Ok(packet) => packet,
-        Err(reason) => {
-            println!("Connection {number} UNHANDLED message: {reason}");
-            return None;
-        }
+/// A launcher got the code for an account it's signed in to, so there's no password to check.
+fn log_in_with_code(server: &Server, code: &str) -> Result<LoggedIn, Refused> {
+    let account_id = match server.login_codes.use_up(code, Instant::now()) {
+        Some(account_id) => account_id,
+        None => return Err(Refused::BadCode),
     };
 
-    match packet.kind {
-        packet::CALL_REQUEST => Some(answer_call(&packet, number, caller)),
-        packet::PING_REQUEST => Some(packet::ping_response(&packet)),
-        _ => {
-            println!(
-                "Connection {number} UNHANDLED {} packet: {}",
-                packet.short_name(),
-                shown(message)
-            );
-
-            None
-        }
-    }
-}
-
-/// Every call gets a response. Answering None to the ones the server can't do yet keeps the
-/// client going: an error would stop whatever it was loading.
-fn answer_call(packet: &Packet, number: usize, caller: &Caller) -> PyValue {
-    let call = match packet::read_call(packet) {
-        Ok(call) => call,
-        Err(reason) => {
-            println!("Connection {number} UNHANDLED call, answered None: {reason}");
-            return packet::call_response(packet, PyValue::PyNone);
-        }
-    };
-
-    match services::call(&call, caller) {
-        Answer::Result(result) => {
-            println!(
-                "Connection {number} called {}.{}",
-                call.service, call.method
-            );
-
-            packet::call_response(packet, result)
-        }
-        Answer::Unhandled => {
-            println!(
-                "Connection {number} UNHANDLED {}.{}{}, answered None",
-                call.service,
-                call.method,
-                shown(&call.args)
-            );
-
-            packet::call_response(packet, PyValue::PyNone)
-        }
+    match accounts::find_by_id(&server.lock_database(), account_id) {
+        Ok(Some(account)) => Ok(LoggedIn {
+            account,
+            created: false,
+        }),
+        Ok(None) => Err(Refused::BadCode),
+        Err(error) => Err(Refused::Database(error)),
     }
 }
 
@@ -267,10 +318,18 @@ async fn receive(connection: &mut Connection, number: usize) -> Option<PyValue> 
 }
 
 /// Sends one value, and says whether the connection is still there.
-async fn send(connection: &mut Connection, number: usize, value: &PyValue) -> bool {
+async fn send(
+    connection: &mut Connection,
+    number: usize,
+    value: &PyValue,
+    server: &Server,
+) -> bool {
     match connection.send(value).await {
         Ok(()) => {
-            println!("Connection {number} replied: {}", shown(value));
+            if server.config.general.log_replies {
+                println!("Connection {number} replied: {}", shown(value));
+            }
+
             true
         }
         Err(error) => {
@@ -280,6 +339,94 @@ async fn send(connection: &mut Connection, number: usize, value: &PyValue) -> bo
     }
 }
 
-fn shown(value: &PyValue) -> String {
+/// The value for the log, cut short if it's long.
+pub fn shown(value: &PyValue) -> String {
     text::shorten(&value.to_string(), LOGGED_CHARACTERS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    use crate::packet::tests::call_to_service;
+    use crate::services::tests::{ACCOUNT_ID, caller, create_character, server};
+    use crate::session::tests::session;
+
+    #[tokio::test]
+    async fn logging_in_again_disconnects_the_client_that_was_playing() {
+        let server = server();
+        let bob = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut socket = TcpStream::connect(address).await.unwrap();
+        let (accepted, _) = listener.accept().await.unwrap();
+        let connection = Connection::new(accepted).unwrap();
+
+        let login = server.players.log_in(ACCOUNT_ID, 1);
+        let mut client = Client::new(1, session(), caller());
+        let playing = play(connection, 1, &mut client, &login, &server);
+
+        let log_in_again = async {
+            let args = vec![
+                PyValue::PyInteger(bob),
+                PyValue::PyNone,
+                PyValue::PyBool(false),
+            ];
+
+            let select = call_to_service("charUnboundMgr", "SelectCharacterID", args);
+            let message = wire::frame(&wire::encode(&select)).unwrap();
+            socket.write_all(&message).await.unwrap();
+
+            // The replies arrive once the character is in the game
+            socket.readable().await.unwrap();
+            let online = server.players.find(ACCOUNT_ID).unwrap();
+            assert_eq!(online.character_id, Some(bob));
+
+            server.players.log_in(ACCOUNT_ID, 2)
+        };
+
+        let ((), second) = tokio::join!(playing, log_in_again);
+
+        let mut received = Vec::new();
+        socket.read_to_end(&mut received).await.unwrap();
+
+        let closed = handshake::transport_closed(DISCONNECTED);
+        assert!(received.ends_with(&wire::frame(&wire::encode(&closed)).unwrap()));
+
+        // The new login stays after the old one ends
+        drop(login);
+        assert!(server.players.find(ACCOUNT_ID).is_some());
+
+        drop(second);
+        assert!(server.players.find(ACCOUNT_ID).is_none());
+    }
+
+    #[test]
+    fn a_login_code_logs_in_without_the_password() {
+        let mut server = server();
+        server.config.account.check_passwords = true;
+
+        let code = server.login_codes.create(ACCOUNT_ID, Instant::now());
+        let code = code.unwrap();
+
+        // The client can log in twice in a row
+        for _ in 0..2 {
+            let logged_in = log_in(&server, &code, b"anything").unwrap();
+            assert_eq!(logged_in.account.name, "Scarlet");
+        }
+
+        let unknown = format!("{code}0");
+
+        match log_in(&server, &unknown, b"anything") {
+            Err(Refused::BadCode) => {}
+            other => panic!("expected an unknown code to be refused, got {other:?}"),
+        }
+
+        // It isn't taken for the name of a new account
+        let database = server.lock_database();
+        assert_eq!(accounts::find(&database, &unknown).unwrap(), None);
+    }
 }

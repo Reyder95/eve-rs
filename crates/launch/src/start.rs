@@ -16,7 +16,7 @@ const PROGRAM: &str = "bin64\\exefile.exe";
 const TRUST_LIST: &str = "cacert.pem";
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Addresses on the client's own computer, which it reaches without the proxy. The feature
 /// flags are on `https://localhost`.
@@ -68,12 +68,23 @@ pub fn command(client_folder: &Path, server: &Server) -> Result<Command, String>
     Ok(command)
 }
 
+/// Logs the client in with a one-time code once it opens, then selects the character if there is
+/// one. The code goes in place of the account name, and the client needs a password to send too,
+/// which the server ignores.
+pub fn log_in(command: &mut Command, code: &str, character: Option<i64>) {
+    command.arg(format!("/login:{code}:unused"));
+
+    if let Some(character) = character {
+        command.arg(format!("/autoSelectCharacter:{character}"));
+    }
+}
+
 /// The client's game files, in `ResFiles` beside its `tq` folder.
 fn game_files_folder(client_folder: &Path) -> Result<PathBuf, String> {
     let install = match client_folder.parent() {
         Some(install) => install,
         None => {
-            let reason = format!("{} has no folder above it", client_folder.display());
+            let reason = format!("{} doesn't have a parent folder", client_folder.display());
             return Err(reason);
         }
     };
@@ -82,8 +93,8 @@ fn game_files_folder(client_folder: &Path) -> Result<PathBuf, String> {
 
     if !folder.is_dir() {
         let reason = format!(
-            "the client's game files should be in {}, but that folder isn't there. Copy the \
-             whole client, not only its tq folder",
+            "couldn't find the client's game files in {}. Did you copy just the \
+             tq/ folder? You must copy the entire client instead.",
             folder.display()
         );
 
@@ -123,7 +134,7 @@ pub fn closed(child: &mut Child) -> Result<Option<i32>, String> {
     let status = match child.try_wait() {
         Ok(Some(status)) => status,
         Ok(None) => return Ok(None),
-        Err(error) => return Err(format!("couldn't check on the client: {error}")),
+        Err(error) => return Err(format!("couldn't check if the client is running: {error}")),
     };
 
     match exit_code(status) {
@@ -256,6 +267,22 @@ mod tests {
 
         let args: Vec<&OsStr> = command.get_args().collect();
         assert!(args.contains(&OsStr::new("/noconsole")), "{args:?}");
+    }
+
+    #[test]
+    fn a_login_code_goes_in_place_of_the_account_name() {
+        let mut command = Command::new("client");
+        log_in(&mut command, "code", Some(90000001));
+
+        let args: Vec<&OsStr> = command.get_args().collect();
+        assert_eq!(
+            args,
+            ["/login:code:unused", "/autoSelectCharacter:90000001"]
+        );
+
+        let mut command = Command::new("client");
+        log_in(&mut command, "code", None);
+        assert_eq!(command.get_args().count(), 1);
     }
 
     #[test]

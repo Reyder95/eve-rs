@@ -77,7 +77,7 @@ async fn ping(certificate: &Path, proxy_address: &str) -> io::Result<String> {
     println!("CONNECT {GATEWAY_NAME}:443  ->  {first_line}");
 
     if !first_line.starts_with("HTTP/1.1 200") {
-        let reason = "the proxy didn't open a line to the gateway";
+        let reason = "the proxy didn't connect to the gateway";
         return Err(io::Error::other(reason));
     }
 
@@ -101,7 +101,7 @@ async fn ping(certificate: &Path, proxy_address: &str) -> io::Result<String> {
     let protocol = tls.get_ref().1.alpn_protocol();
 
     if protocol != Some(b"h2".as_slice()) {
-        return Err(io::Error::other("the gateway didn't agree to speak HTTP/2"));
+        return Err(io::Error::other("the gateway didn't accept HTTP/2"));
     }
 
     let handshake = http2::handshake(TokioExecutor::new(), TokioIo::new(tls));

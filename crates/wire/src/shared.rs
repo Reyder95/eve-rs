@@ -244,8 +244,12 @@ fn measure(value: &PyValue) -> (usize, usize) {
                 children.push(item);
             }
         }
-        PyValue::PyPackedRow { columns, values } => {
-            size += columns.len();
+        PyValue::PyPackedRow {
+            columns,
+            virtual_columns,
+            values,
+        } => {
+            size += columns.len() + virtual_columns.len();
 
             for item in values {
                 children.push(item);

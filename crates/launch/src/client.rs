@@ -5,18 +5,38 @@
 
 use std::fs;
 use std::net::IpAddr;
-use std::path::Path;
+use std::path::{self, Path, PathBuf};
 
 pub const START_INI: &str = "start.ini";
 
 const CRYPTO_PACK: &str = "Placebo";
+
+/// The client's `tq` folder, given that or its install folder. Always a full path, since it goes
+/// in the settings and the firewall rules.
+pub fn find_folder(given: &Path) -> Result<PathBuf, String> {
+    let full = match path::absolute(given) {
+        Ok(full) => full,
+        Err(error) => return Err(format!("couldn't use {}: {error}", given.display())),
+    };
+
+    for folder in [full.join("tq"), full.clone()] {
+        if folder.join(START_INI).is_file() {
+            return Ok(folder);
+        }
+    }
+
+    Err(format!(
+        "couldn't find a client in {}. The tq folder needs to contain start.ini",
+        full.display()
+    ))
+}
 
 /// Checks the client in `client_folder` connects to `server_address`. Says what's wrong if it
 /// doesn't, in words a person can act on.
 pub fn check(client_folder: &Path, server_address: IpAddr) -> Result<(), String> {
     if client_folder.as_os_str().is_empty() {
         let reason = "clientFolder isn't set in config/start.json. Set it to the client's tq \
-                      folder, the one with start.ini in it";
+                      folder, which contains start.ini";
 
         return Err(reason.to_string());
     }
@@ -27,7 +47,7 @@ pub fn check(client_folder: &Path, server_address: IpAddr) -> Result<(), String>
         Ok(text) => text,
         Err(error) => {
             let reason = format!(
-                "couldn't read {}: {error}. Is clientFolder the client's tq folder?",
+                "couldn't read {}: {error}. Check that clientFolder is the client's tq folder",
                 path.display()
             );
 
@@ -45,16 +65,14 @@ fn check_settings(text: &str, server_address: IpAddr) -> Result<(), String> {
     match setting(text, "server") {
         Some(server) => {
             if server != wanted {
-                let reason = format!(
-                    "start.ini says server = {server}, but this server is at {wanted}. \
-                     The client would connect somewhere else"
-                );
+                let reason =
+                    format!("start.ini has server = {server}, but needs server = {wanted}");
 
                 return Err(reason);
             }
         }
         None => {
-            let reason = format!("start.ini doesn't name a server. It needs server = {wanted}");
+            let reason = format!("start.ini has no server setting. Add server = {wanted}");
             return Err(reason);
         }
     }
@@ -63,14 +81,18 @@ fn check_settings(text: &str, server_address: IpAddr) -> Result<(), String> {
         Some(pack) => {
             if pack != CRYPTO_PACK {
                 let reason = format!(
-                    "start.ini has cryptoPack = {pack}. It needs cryptoPack = {CRYPTO_PACK}, \
-                     the only one this server speaks"
+                    "start.ini has cryptoPack = {pack}, but needs cryptoPack = {CRYPTO_PACK}"
                 );
 
                 return Err(reason);
             }
         }
-        None => return Err(format!("start.ini needs cryptoPack = {CRYPTO_PACK}")),
+        None => {
+            let reason =
+                format!("start.ini has no cryptoPack setting. Add cryptoPack = {CRYPTO_PACK}");
+
+            return Err(reason);
+        }
     }
 
     Ok(())
@@ -106,6 +128,18 @@ mod tests {
                           server = 127.0.0.1\nport=26000\n";
 
     #[test]
+    fn either_folder_finds_the_client() {
+        let install = std::env::temp_dir().join("eve-rs-launch-folders");
+        let tq = install.join("tq");
+        fs::create_dir_all(&tq).unwrap();
+        fs::write(tq.join(START_INI), "").unwrap();
+
+        assert_eq!(find_folder(&install), Ok(tq.clone()));
+        assert_eq!(find_folder(&tq), Ok(tq));
+        assert!(find_folder(&std::env::temp_dir().join("eve-rs-no-client")).is_err());
+    }
+
+    #[test]
     fn a_client_set_up_for_this_server_passes() {
         assert_eq!(check_settings(SET_UP, THIS_COMPUTER), Ok(()));
     }
@@ -118,7 +152,7 @@ mod tests {
 
         let text = SET_UP.replace("server = 127.0.0.1\n", "");
         let error = check_settings(&text, THIS_COMPUTER).unwrap_err();
-        assert!(error.contains("doesn't name a server"), "{error}");
+        assert!(error.contains("no server setting"), "{error}");
     }
 
     #[test]
@@ -129,7 +163,7 @@ mod tests {
 
         let text = SET_UP.replace("cryptoPack = Placebo\n", "");
         let error = check_settings(&text, THIS_COMPUTER).unwrap_err();
-        assert!(error.contains("needs cryptoPack = Placebo"), "{error}");
+        assert!(error.contains("Add cryptoPack = Placebo"), "{error}");
     }
 
     #[test]

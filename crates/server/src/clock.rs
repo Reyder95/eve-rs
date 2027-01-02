@@ -13,6 +13,14 @@ pub fn now() -> i64 {
     }
 }
 
+/// Seconds since 1970, which is how the database keeps times.
+pub fn unix_seconds() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(time) => time.as_secs() as i64,
+        Err(_) => 0,
+    }
+}
+
 /// A time the database keeps, in seconds since 1970, on EVE's clock.
 pub fn from_unix_seconds(seconds: i64) -> i64 {
     UNIX_START + seconds * 10_000_000

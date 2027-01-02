@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>eve-rs</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="background.js" defer></script>
+  <script src="main.js" type="module"></script>
+</head>
+<body>
+  <div class="nebula"></div>
+  <canvas id="stars"></canvas>
+  <div class="planet"></div>
+  <div class="shade"></div>
+
+  <header data-tauri-drag-region>
+    <button id="minimize" aria-label="Minimize">
+      <svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg>
+    </button>
+    <button id="close" aria-label="Close">
+      <svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7m0-7l-7 7"/></svg>
+    </button>
+  </header>
+
+  <nav>
+    <button data-tab="home" class="active" aria-label="Home" title="Home">
+      <svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>
+    </button>
+    <button data-tab="characters" aria-label="Characters" title="Characters">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/></svg>
+    </button>
+    <button id="server-tab" data-tab="server" aria-label="Server" title="Server">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>
+    </button>
+    <button data-tab="settings" class="last" aria-label="Settings" title="Settings">
+      <svg viewBox="0 0 24 24"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
+    </button>
+  </nav>
+
+  <main>
+    <section id="home" class="active">
+      <div class="title">
+        <h1>EVE-RS</h1>
+      </div>
+
+      <div class="play">
+        <ul class="statuses">
+          <li><span class="dot" id="server-dot"></span>Server <b id="server-state">Checking...</b></li>
+          <li><span class="dot" id="client-dot"></span>Client <b id="client-state">Checking...</b></li>
+        </ul>
+
+        <div class="buttons">
+          <button id="server-button" class="secondary loading" disabled>Checking...</button>
+          <button id="game-button" class="primary loading" disabled>Checking...</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="characters">
+      <h2>
+        Characters
+
+        <div class="server-set">
+          <label for="set-select">Server Set</label>
+
+          <select id="set-select">
+            <button><selectedcontent></selectedcontent></button>
+          </select>
+        </div>
+      </h2>
+
+      <div class="lists" role="tablist">
+        <button data-list="accounts" role="tab" aria-controls="accounts">Accounts</button>
+        <button data-list="groups" role="tab" aria-controls="groups">Groups</button>
+      </div>
+
+      <div class="set-bar">
+        <span id="set-online" class="badge" hidden></span>
+        <span id="set-message"></span>
+        <button id="set-switch" class="secondary" hidden>Switch to This Server</button>
+        <button id="set-sign-in" class="secondary" disabled>Add</button>
+        <button id="new-group" class="secondary" disabled hidden>New Group</button>
+      </div>
+
+      <div id="set-moved" hidden>
+        <p id="set-moved-text"></p>
+        <button id="set-confirm" class="secondary">Use New Address</button>
+      </div>
+
+      <p id="set-error" hidden></p>
+      <div id="accounts" class="cards"></div>
+      <div id="groups" class="cards" hidden></div>
+    </section>
+
+    <section id="server">
+      <h2>
+        Server
+
+        <div class="server-info">
+          <dl id="server-usage" hidden>
+            <dt>RAM</dt>
+            <dd id="server-memory"></dd>
+            <dt>Peak</dt>
+            <dd id="server-peak-memory"></dd>
+            <dt>CPU</dt>
+            <dd id="server-cpu"></dd>
+            <dt>Peak</dt>
+            <dd id="server-peak-cpu"></dd>
+          </dl>
+
+          <span id="server-online" class="badge">Checking...</span>
+        </div>
+      </h2>
+      <p id="server-message"></p>
+      <div id="server-log"></div>
+    </section>
+
+    <section id="settings">
+      <h2>Settings</h2>
+
+      <div class="card">
+        <h3>Client folder</h3>
+
+        <div class="folder">
+          <span id="client-folder">Not selected</span>
+          <button id="browse" class="secondary">Browse</button>
+        </div>
+
+        <p id="client-message"></p>
+        <button id="restore" class="secondary" disabled>Restore Client</button>
+      </div>
+
+      <div class="card">
+        <h3>External Server <span class="badge">UNIMPLEMENTED</span></h3>
+
+        <label class="checkbox">
+          <input id="external-enabled" type="checkbox" disabled>
+          Connect to an external server
+        </label>
+
+        <div class="external">
+          <label>
+            IP Address
+            <input id="external-address" type="text" placeholder="192.168.1.20" spellcheck="false" autocomplete="off" disabled>
+          </label>
+
+          <label>
+            Port
+            <input id="external-port" type="text" inputmode="numeric" maxlength="5" autocomplete="off" disabled>
+          </label>
+        </div>
+
+        <p id="external-message" class="note"></p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="client-dialog">
+    <h3 id="client-dialog-title"></h3>
+
+    <div id="client-details">
+      <dl>
+        <dt>Client</dt>
+        <dd id="client-details-folder"></dd>
+        <dt>Files</dt>
+        <dd id="client-details-files"></dd>
+        <dt>Firewall</dt>
+        <dd id="client-details-firewall"></dd>
+        <dt>Server</dt>
+        <dd id="client-details-server"></dd>
+      </dl>
+
+      <p id="client-warning"></p>
+    </div>
+
+    <div id="client-progress">
+      <div class="bar"><div id="client-bar"></div></div>
+      <p id="client-step"></p>
+      <div id="client-notes"></div>
+    </div>
+
+    <form method="dialog">
+      <button id="client-dialog-close" class="secondary" autofocus>Cancel</button>
+      <button id="client-dialog-confirm" class="primary" type="button"></button>
+    </form>
+  </dialog>
+
+  <dialog id="sign-in-dialog">
+    <h3 id="sign-in-title"></h3>
+
+    <form id="sign-in-form" class="fields" method="dialog">
+      <label>
+        Account Name
+        <input id="sign-in-account" type="text" spellcheck="false" autocomplete="off" required>
+      </label>
+
+      <label id="sign-in-password-field">
+        Password
+        <input id="sign-in-password" type="password" autocomplete="off">
+      </label>
+
+      <p id="sign-in-error" class="error"></p>
+
+      <div class="actions">
+        <button id="sign-in-cancel" class="secondary" type="button">Cancel</button>
+        <button id="sign-in-confirm" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="group-dialog">
+    <h3 id="group-title"></h3>
+
+    <form id="group-form" class="fields" method="dialog">
+      <label>
+        Name
+        <input id="group-name" type="text" maxlength="40" spellcheck="false" autocomplete="off" required>
+      </label>
+
+      <p id="group-error" class="error"></p>
+
+      <div class="actions">
+        <button id="group-delete" class="secondary" type="button">Delete</button>
+        <button id="group-cancel" class="secondary" type="button">Cancel</button>
+        <button id="group-confirm" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="add-dialog">
+    <h3 id="add-title"></h3>
+    <div id="add-list"></div>
+
+    <form method="dialog">
+      <button class="secondary">Close</button>
+    </form>
+  </dialog>
+
+  <dialog id="stop-dialog">
+    <div id="stop-question">
+      <h3>Stop Server</h3>
+      <p>The server is running. Enabling an external server stops it and disconnects all players.</p>
+
+      <form method="dialog">
+        <button class="secondary" autofocus>Cancel</button>
+        <button id="stop-confirm" class="secondary" type="button">Stop Server</button>
+      </form>
+    </div>
+
+    <div id="stop-progress" hidden>
+      <span class="spinner"></span>
+      Stopping Server...
+    </div>
+  </dialog>
+
+  <dialog id="close-dialog">
+    <h3>Close Launcher</h3>
+    <p id="close-text"></p>
+
+    <form method="dialog">
+      <button class="secondary" value="cancel" autofocus>Cancel</button>
+      <button id="close-confirm" class="secondary" value="close"></button>
+      <button class="secondary" value="tray">Minimize to Tray</button>
+    </form>
+  </dialog>
+</body>
+</html>

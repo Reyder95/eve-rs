@@ -1,0 +1,25 @@
+[package]
+name = "launcher"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+config = { path = "../config" }
+launch = { path = "../launch" }
+password = { path = "../password" }
+patch = { path = "../patch" }
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+tauri = { version = "2.13.1", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(windows)'.dependencies]
+win32job = "2.1.0"
+
+[build-dependencies]
+tauri-build = "2.8.1"
+
+[lints]
+workspace = true

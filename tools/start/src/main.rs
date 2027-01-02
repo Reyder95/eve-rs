@@ -11,11 +11,11 @@ use launch::start::Server;
 use launch::{client, firewall, server, start, window};
 
 const USAGE: &str = "Usage: start [--clients <number>] [--wait]
-Checks the client, waits for the server, then starts the client and closes once its window is up.
---clients starts that many clients at once. The default is 1.
+Checks the client, waits for the server, then starts the client.
+--clients sets the number of clients to start. The default is 1.
 --wait keeps this window open until every client closes, and shows their exit codes.";
 
-/// How long to wait for the server to be up, so it can be started at the same time.
+/// How long to wait for an answer from the server, so it can be started at the same time.
 const SERVER_WAIT: Duration = Duration::from_secs(30);
 
 /// How long the clients get to open their windows.
@@ -52,7 +52,7 @@ fn main() {
         Ok(clients) => clients,
         Err(reason) => {
             println!();
-            println!("The client wasn't started: {reason}");
+            println!("Couldn't start the client: {reason}");
             process::exit(1);
         }
     };
@@ -86,7 +86,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
 
                 let value = match args.get(index) {
                     Some(value) => value,
-                    None => return Err("--clients needs a number after it".to_string()),
+                    None => return Err("--clients needs a number".to_string()),
                 };
 
                 options.clients = match value.parse() {
@@ -95,7 +95,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
                     Err(_) => return Err(format!("--clients {value} isn't a number")),
                 };
             }
-            other => return Err(format!("{other} isn't an option the start tool knows")),
+            other => return Err(format!("{other} isn't a valid option")),
         }
 
         index += 1;
@@ -124,8 +124,7 @@ fn start_clients(options: &Options) -> Result<Vec<Started>, String> {
 
     if !certificates.join(config::CERTIFICATE_FILE).exists() {
         return Err(format!(
-            "there are no certificates in {}, so the server's feature flags and gateway are off. \
-             Set the client up with Patch.bat, then start the server again",
+            "couldn't find any certificates in {}. Run Patch.bat, then restart the server",
             certificates.display()
         ));
     }
@@ -135,20 +134,20 @@ fn start_clients(options: &Options) -> Result<Vec<Started>, String> {
 
     println!("Checking the client in {}", client_folder.display());
     client::check(&client_folder, address)?;
-    println!("  start.ini names {address} and uses Placebo");
+    println!("  start.ini: server = {address}, cryptoPack = Placebo");
 
     firewall::check(&client_folder)?;
-    println!("  Windows Firewall stops it reaching outside this computer");
+    println!("  Windows Firewall: external connections blocked");
 
-    let proxy = SocketAddr::new(address, server_config.proxy_port);
+    let proxy = SocketAddr::new(address, server_config.general.proxy_port);
     println!("Waiting for the server at {proxy}");
     server::wait_until_up(proxy, SERVER_WAIT)?;
     println!("  The server is up");
 
     let server = Server {
         address,
-        game_port: server_config.port,
-        proxy_port: server_config.proxy_port,
+        game_port: server_config.general.port,
+        proxy_port: server_config.general.proxy_port,
     };
 
     println!("Launching clients...");
@@ -171,7 +170,7 @@ fn start_clients(options: &Options) -> Result<Vec<Started>, String> {
 }
 
 fn wait_until_closed(clients: Vec<Started>) -> Result<(), String> {
-    println!("Waiting for them to close");
+    println!("Waiting for the clients to close...");
 
     for client in clients {
         let code = start::wait(client.child)?;
@@ -219,7 +218,7 @@ fn wait_for_windows(clients: Vec<Started>, total: u32) -> Result<(), String> {
             if out_of_time {
                 let seconds = WINDOW_WAIT.as_secs();
                 problems.push(format!(
-                    "Client {number} has no window after {seconds} seconds. It may still open"
+                    "Client {number} didn't open a window within {seconds} seconds. It may still be loading"
                 ));
                 continue;
             }
@@ -286,10 +285,10 @@ mod tests {
     #[test]
     fn bad_options_say_what_is_wrong() {
         let bad = [
-            (vec!["--clients"], "--clients needs a number after it"),
+            (vec!["--clients"], "--clients needs a number"),
             (vec!["--clients", "lots"], "--clients lots isn't a number"),
             (vec!["--clients", "0"], "--clients needs at least 1"),
-            (vec!["-f"], "-f isn't an option the start tool knows"),
+            (vec!["-f"], "-f isn't a valid option"),
         ];
 
         for (args, expected) in bad {

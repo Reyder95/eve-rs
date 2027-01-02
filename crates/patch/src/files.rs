@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 
 use crate::program::PROGRAMS;
 use crate::sha256;
-use crate::text::{self, START_INI, START_INI_SHA256, TRUST_LIST_SHA256, TRUST_LISTS};
+use crate::text::{
+    self, DEPENDENCIES, DEPENDENCIES_SHA256, START_INI, START_INI_SHA256, TRUST_LIST_SHA256,
+    TRUST_LISTS,
+};
 
 /// One of the files that change.
 #[derive(Debug, Clone, Copy)]
@@ -39,10 +42,16 @@ pub struct Change {
 }
 
 pub fn all() -> Vec<ClientFile> {
-    let mut files = vec![ClientFile {
-        path: START_INI,
-        clean_sha256: START_INI_SHA256,
-    }];
+    let mut files = vec![
+        ClientFile {
+            path: START_INI,
+            clean_sha256: START_INI_SHA256,
+        },
+        ClientFile {
+            path: DEPENDENCIES,
+            clean_sha256: DEPENDENCIES_SHA256,
+        },
+    ];
 
     for path in TRUST_LISTS {
         files.push(ClientFile {
@@ -120,9 +129,9 @@ pub fn apply(client: &Path, changes: &[Change]) -> Result<(), String> {
 
         if let Err(reason) = apply_one(client, change) {
             return match undo(client, &files) {
-                Ok(()) => Err(format!("{reason}. Everything was put back")),
+                Ok(()) => Err(format!("{reason}. The original files were restored")),
                 Err(undo_reason) => Err(format!(
-                    "{reason}. Putting the files back failed too: {undo_reason}"
+                    "{reason}. Couldn't restore the original files: {undo_reason}"
                 )),
             };
         }
@@ -173,8 +182,8 @@ fn clean_contents(client: &Path, file: ClientFile) -> Result<Vec<u8>, String> {
     match clean_original(client, file)? {
         Some(clean) => Ok(clean),
         None => Err(format!(
-            "{} isn't from a clean client of build 3724492, and there's no clean original beside \
-             it. Start again from a clean copy of the client",
+            "{} doesn't match a clean client of build 3724492, and no clean original was found. \
+             Use a clean copy of the client",
             file.path
         )),
     }
@@ -207,6 +216,10 @@ fn patched(
         return text::start_ini(clean, server);
     }
 
+    if file.path == DEPENDENCIES {
+        return text::dependencies(clean);
+    }
+
     if TRUST_LISTS.contains(&file.path) {
         return text::trust_list(clean, authority);
     }
@@ -217,7 +230,7 @@ fn patched(
         }
     }
 
-    Err(format!("{} isn't a file that changes", file.path))
+    Err(format!("{} doesn't have a patch", file.path))
 }
 
 fn original_path(client: &Path, file: ClientFile) -> PathBuf {
@@ -254,7 +267,7 @@ fn write(path: &Path, contents: &[u8]) -> Result<(), String> {
 
 fn couldnt_write(path: &Path, error: io::Error) -> String {
     format!(
-        "couldn't change {}: {error}. Is the client still running?",
+        "couldn't change {}: {error}. Close the client if it's running",
         path.display()
     )
 }
@@ -333,7 +346,7 @@ mod tests {
 
         let error = apply(&client, &[change(ONE, "abc"), change(TWO, "")]).unwrap_err();
 
-        assert!(error.contains("Everything was put back"), "{error}");
+        assert!(error.contains("original files were restored"), "{error}");
         assert_eq!(read(&client.join("one.txt")).unwrap(), b"abc");
         assert!(!client.join("one.txt.original").exists());
     }
@@ -346,7 +359,7 @@ mod tests {
 
         let error = undo(&client, &[ONE, TWO]).unwrap_err();
 
-        assert!(error.starts_with("two.txt isn't from a clean"), "{error}");
+        assert!(error.starts_with("two.txt doesn't match"), "{error}");
         assert_eq!(read(&client.join("one.txt")).unwrap(), b"changed");
     }
 

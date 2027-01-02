@@ -184,7 +184,7 @@ fn hello(address: &str) -> io::Result<()> {
     if replies.server_hung_up {
         println!("The server closed the connection");
     } else {
-        println!("Nothing more from the server, hanging up");
+        println!("No more replies, closing the connection");
     }
 
     Ok(())
@@ -249,7 +249,7 @@ fn calls(address: &str, name: &str, password: &str) -> io::Result<()> {
     println!("machoNet.GetTime gave {time}, {seconds_apart:.3} seconds from the probe's clock");
 
     let answer = call(&mut stream, &user_id, 3, "probeService", "Hello")?;
-    println!("probeService.Hello gave {answer}, and the server should say it's UNHANDLED");
+    println!("probeService.Hello gave {answer}. The server log should show it as UNHANDLED");
 
     ping(&mut stream, &user_id, 4)?;
     Ok(())
@@ -287,7 +287,7 @@ fn proxy(address: &str) -> io::Result<()> {
         return Err(io::Error::other("the proxy didn't answer as expected"));
     }
 
-    println!("The proxy let nothing leave this computer");
+    println!("The proxy blocked all external requests");
     Ok(())
 }
 
@@ -395,7 +395,7 @@ impl ServerCertVerifier for PinnedCertificate {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         if end_entity.as_ref() != self.expected.as_ref() {
-            let reason = "the server's certificate isn't the one in the file".to_string();
+            let reason = "the server's certificate doesn't match the file".to_string();
             return Err(rustls::Error::General(reason));
         }
 
@@ -648,9 +648,9 @@ fn ping(stream: &mut TcpStream, user_id: &PyValue, call_id: i64) -> io::Result<(
     let stages = match &fields[4] {
         PyValue::PyTuple(items) => match items.first() {
             Some(PyValue::PyList(stages)) => stages.clone(),
-            _ => return Err(io::Error::other("the ping came back without its stages")),
+            _ => return Err(io::Error::other("the ping reply has no stages")),
         },
-        _ => return Err(io::Error::other("the ping came back without its stages")),
+        _ => return Err(io::Error::other("the ping reply has no stages")),
     };
 
     // Each stage is (started, finished, name)

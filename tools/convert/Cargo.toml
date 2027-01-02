@@ -1,0 +1,12 @@
+[package]
+name = "convert"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+config = { path = "../../crates/config" }
+sde = { path = "../../crates/sde" }
+static-data = { path = "../../crates/static-data" }
+
+[lints]
+workspace = true

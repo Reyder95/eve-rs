@@ -2,6 +2,8 @@
 
 A re-implementation of the Eve Online server in rust. Entirely meant for research purposes only. (utilizing EveJS as a base)
 
+**This is an unofficial fan project.** It is not affiliated with or endorsed by CCP Games. EVE Online and all related trademarks belong to CCP. No CCP files or game data are included.
+
 **Please check out the Github wiki for in-depth details on everything currently built thus far!**
 
 ## Why?
@@ -14,7 +16,7 @@ This server architecture will be designed **with bot support in mind from the be
 - Bot support from the beginning
     - A realistic goal is to have around 1,000 - 5,000 for players with moderate to decent computers, with a stretch goal of 15,000 bots for solid hardware.
 - RAM improvements
-    - Rust's garbage collection and use of borrowers and ownership should improve the RAM usage drastically for users, allowing people to multibox to their heart's content.
+    - Rust has no garbage collector. Its ownership and borrowing rules should improve the RAM usage drastically for users, allowing people to multibox to their heart's content.
 - Mod support built in
     - Exposed helpers and a mods folder will allow people to easily develop mods, addons, or tools for eve-rs. With load-order control through a launcher.
 - Custom GUI support

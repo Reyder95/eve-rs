@@ -13,6 +13,7 @@
 
 use wire::PyValue;
 
+use crate::signed_function::SIGNED_FUNCTION;
 use crate::text;
 
 /// The client build this server talks to, and the values that go with it.
@@ -34,9 +35,6 @@ pub const NODE_ID: i64 = 65450;
 /// What the client asks for its password to be sent as: 2 means hashed.
 const PASSWORD_VERSION: i64 = 2;
 
-/// The signed function: Python's marshal format for the code `None`, which does nothing.
-const SIGNED_FUNCTION: &[u8] = b"t\x04\x00\x00\x00None";
-
 /// From CCP's code, as the recording has them. The client answers the challenge with its own
 /// number, and nothing checks either.
 const CHALLENGE: &[u8] = b"55087";
@@ -45,6 +43,10 @@ const BOOT_REGION: &[u8] = b"ccp";
 
 /// A player's roles: the base roles every session has, with no GM roles on top.
 const PLAYER_ROLE: i64 = 0x6000_0000_8000_0000;
+
+/// A GM's roles on top of those: GML and WORLDMOD. The client shows its GM menus with them, and
+/// colors the GM's chat lines.
+pub const GM_ROLES: i64 = 0x0040_0000_0000_1000;
 
 /// 30 is a normal player account. 5 is a game session.
 const USER_TYPE: i64 = 30;
@@ -80,6 +82,17 @@ pub struct Session {
     pub session_id: i64,
     /// The client's IP address, as text.
     pub address: String,
+    pub gm: bool,
+}
+
+impl Session {
+    fn role(&self) -> i64 {
+        if self.gm {
+            PLAYER_ROLE | GM_ROLES
+        } else {
+            PLAYER_ROLE
+        }
+    }
 }
 
 /// What the connection should do after a message.
@@ -332,7 +345,7 @@ pub fn refuse(code: &str) -> Vec<PyValue> {
 }
 
 /// The client turns this into a GPSTransportClosed exception and reads the code from it.
-fn transport_closed(code: &str) -> PyValue {
+pub fn transport_closed(code: &str) -> PyValue {
     let name = "carbon.common.script.net.GPSExceptions.GPSTransportClosed";
 
     let arguments = PyValue::PyTuple(vec![
@@ -355,7 +368,7 @@ fn transport_closed(code: &str) -> PyValue {
 /// The server's details, with the signed function for the client to run.
 fn server_handshake(players_online: i64, image_port: u16) -> PyValue {
     let signed_function = PyValue::PyTuple(vec![
-        PyValue::PyBuffer(SIGNED_FUNCTION.to_vec()),
+        PyValue::PyBuffer(marshaled(SIGNED_FUNCTION)),
         PyValue::PyInteger(0),
     ]);
 
@@ -394,6 +407,16 @@ fn server_handshake(players_online: i64, image_port: u16) -> PyValue {
     ])
 }
 
+/// Text in Python's marshal format: a type letter, the length, then the text.
+fn marshaled(text: &str) -> Vec<u8> {
+    let length = text.len() as u32;
+
+    let mut bytes = vec![b't'];
+    bytes.extend(length.to_le_bytes());
+    bytes.extend(text.as_bytes());
+    bytes
+}
+
 /// The last handshake message: the client is logged in after this.
 fn acknowledgement(session: &Session, language: &str) -> PyValue {
     let session_init = PyValue::PyDict(vec![
@@ -402,7 +425,7 @@ fn acknowledgement(session: &Session, language: &str) -> PyValue {
         (key("userid"), PyValue::PyInteger(session.user_id)),
         (key("maxSessionTime"), PyValue::PyNone),
         (key("userType"), PyValue::PyInteger(USER_TYPE)),
-        (key("role"), PyValue::PyInteger(PLAYER_ROLE)),
+        (key("role"), PyValue::PyInteger(session.role())),
         (key("address"), bytes(session.address.as_bytes())),
         (key("inDetention"), PyValue::PyNone),
     ]);
@@ -423,7 +446,7 @@ fn session_start(session: &Session, language: &str) -> PyValue {
     let state = PyValue::PyDict(vec![
         (key("userid"), PyValue::PyInteger(session.user_id)),
         (key("userType"), PyValue::PyInteger(USER_TYPE)),
-        (key("role"), PyValue::PyInteger(PLAYER_ROLE)),
+        (key("role"), PyValue::PyInteger(session.role())),
         (key("address"), bytes(session.address.as_bytes())),
         (key("languageID"), bytes(language.as_bytes())),
         (key("countryCode"), bytes(COUNTRY_CODE)),
@@ -457,7 +480,7 @@ fn session_start(session: &Session, language: &str) -> PyValue {
 }
 
 /// `kind` 1 is a server node, 2 is a client.
-fn machonet_address(kind: i64, id: i64) -> PyValue {
+pub fn machonet_address(kind: i64, id: i64) -> PyValue {
     PyValue::PyObject {
         name: "carbon.common.script.net.machoNetPacket.MachoAddress".to_string(),
         args: Box::new(PyValue::PyTuple(vec![
@@ -767,7 +790,26 @@ mod tests {
             client_id: 20000065450,
             session_id: 26971395421240,
             address: "172.19.0.1".to_string(),
+            gm: false,
         }
+    }
+
+    #[test]
+    fn only_gms_get_the_gm_roles() {
+        let player = recorded_session();
+
+        let gm = Session {
+            gm: true,
+            ..recorded_session()
+        };
+
+        let role = format!("b\"role\": {}", PLAYER_ROLE | GM_ROLES);
+
+        assert_eq!(gm.role() - player.role(), GM_ROLES);
+        assert!(acknowledgement(&gm, "EN").to_string().contains(&role));
+        assert!(session_start(&gm, "EN").to_string().contains(&role));
+        assert!(!acknowledgement(&player, "EN").to_string().contains(&role));
+        assert!(!session_start(&player, "EN").to_string().contains(&role));
     }
 
     fn function_result() -> PyValue {
@@ -835,11 +877,10 @@ mod tests {
 
         assert_eq!(
             items[1],
-            PyTuple(vec![
-                PyBuffer(b"t\x04\x00\x00\x00None".to_vec()),
-                PyInteger(0)
-            ])
+            PyTuple(vec![PyBuffer(marshaled(SIGNED_FUNCTION)), PyInteger(0)])
         );
+
+        assert_eq!(marshaled("None"), b"t\x04\x00\x00\x00None");
 
         assert_eq!(items[2], PyDict(vec![]));
         assert_eq!(get(&items[3], "cluster_usercount"), Some(&PyInteger(3)));

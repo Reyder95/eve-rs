@@ -122,7 +122,7 @@ pub fn authority_in(folder: &Path) -> Result<Option<String>, String> {
 
     if start == 0 {
         return Err(format!(
-            "{} should have two certificates in it. Delete that folder to make new ones",
+            "{} doesn't contain two certificates. Delete its folder and patch the client again",
             path.display()
         ));
     }

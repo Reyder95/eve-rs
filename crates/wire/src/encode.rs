@@ -3,7 +3,7 @@
 //! Each value is written as an opcode, followed by its data if it has any.
 
 use crate::opcode;
-use crate::packed_row::{self, Column};
+use crate::packed_row::{self, Column, VirtualColumn};
 use crate::shared::{self, SharedDescriptors};
 use crate::string_table;
 use crate::value::PyValue;
@@ -54,7 +54,11 @@ fn encode_value(value: &PyValue, out: &mut Vec<u8>, shared: &mut SharedDescripto
             list,
             dict,
         } => encode_object_ex(*is_ex2, header, list, dict, out, shared),
-        PyValue::PyPackedRow { columns, values } => encode_packed_row(columns, values, out, shared),
+        PyValue::PyPackedRow {
+            columns,
+            virtual_columns,
+            values,
+        } => encode_packed_row(columns, virtual_columns, values, out, shared),
         PyValue::PySubStream(inner) => encode_sub_stream(inner, out),
         PyValue::PyBuffer(bytes) => encode_buffer(bytes, out),
         PyValue::PySubStruct(inner) => {
@@ -241,12 +245,19 @@ fn encode_object_ex(
 
 fn encode_packed_row(
     columns: &[Column],
+    virtual_columns: &[VirtualColumn],
     values: &[PyValue],
     out: &mut Vec<u8>,
     shared: &mut SharedDescriptors,
 ) {
+    let descriptor = if virtual_columns.is_empty() {
+        packed_row::descriptor(columns)
+    } else {
+        packed_row::descriptor_with_virtual_columns(columns, virtual_columns)
+    };
+
     out.push(opcode::PY_PACKED_ROW);
-    encode_value(&packed_row::descriptor(columns), out, shared);
+    encode_value(&descriptor, out, shared);
 
     let fixed = packed_row::pack(columns, values);
     let compressed = zero_compression::compress(&fixed);
@@ -292,6 +303,7 @@ mod tests {
                 name: name.to_string(),
                 db_type,
             }],
+            virtual_columns: vec![],
             values: vec![value],
         }
     }

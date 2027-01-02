@@ -1,4 +1,5 @@
-//! The client's text files: which server it connects to, and which certificates it trusts.
+//! The client's text files: which server it connects to, which certificates it trusts, and which
+//! game files it downloads together.
 
 use std::net::IpAddr;
 
@@ -10,10 +11,15 @@ pub const START_INI: &str = "start.ini";
 /// The two lists of certificates the client trusts. They start out the same.
 pub const TRUST_LISTS: [&str; 2] = ["bin64\\cacert.pem", "bin64\\packages\\certifi\\cacert.pem"];
 
+/// Which game files belong together, so the client can download missing ones ahead of time.
+pub const DEPENDENCIES: &str = "resfiledependencies.yaml";
+
 pub const START_INI_SHA256: &str =
     "f97954837f93412a435dc82e2bdce6e94c9ef43a34113b5d706a81d59c1f4bd0";
 pub const TRUST_LIST_SHA256: &str =
     "54abc073292ab1b3ea95361d7e9fbc0fdf3c2b74777f0a4e2b6ec26670f0a453";
+pub const DEPENDENCIES_SHA256: &str =
+    "97e1e364298d862cb254ac1b31408df2726936aeb67fe6b69b9e742c1b2d6886";
 
 /// `start.ini` with this server in it. Placebo leaves the connection unencrypted, because only
 /// CCP's servers can do the encryption the client normally asks for.
@@ -32,6 +38,14 @@ pub fn trust_list(clean: &[u8], certificate: &str) -> Result<Vec<u8>, String> {
     check_clean(clean, "cacert.pem", TRUST_LIST_SHA256)?;
 
     Ok(with_certificate(clean, certificate))
+}
+
+/// An empty list. The client freezes for over a second while it reads the 13 MB one, shortly after
+/// it starts, and this server has no game files to download.
+pub fn dependencies(clean: &[u8]) -> Result<Vec<u8>, String> {
+    check_clean(clean, DEPENDENCIES, DEPENDENCIES_SHA256)?;
+
+    Ok(b"{}\r\n".to_vec())
 }
 
 fn with_setting(text: &str, name: &str, value: &str) -> Result<String, String> {
@@ -104,6 +118,7 @@ mod tests {
     fn changed_files_are_refused() {
         assert!(start_ini(b"server = me", IpAddr::from([127, 0, 0, 1])).is_err());
         assert!(trust_list(b"mine", "one").is_err());
+        assert!(dependencies(b"{}\r\n").is_err());
     }
 
     /// Run the same way as the one for the programs.
@@ -130,5 +145,8 @@ mod tests {
             assert!(patched.starts_with(&clean), "{path}");
             assert!(patched.ends_with(b"\r\none\r\n"), "{path}");
         }
+
+        let clean = fs::read(folder.join(DEPENDENCIES)).unwrap();
+        assert_eq!(dependencies(&clean).unwrap(), b"{}\r\n");
     }
 }

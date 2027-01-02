@@ -117,7 +117,7 @@ pub fn descriptor(columns: &[Column]) -> PyValue {
 /// each named with the client function that does it, like `stacksize`.
 pub fn descriptor_with_virtual_columns(
     columns: &[Column],
-    virtual_columns: &[(&str, &str)],
+    virtual_columns: &[VirtualColumn],
 ) -> PyValue {
     let mut out_columns = Vec::new();
 
@@ -132,10 +132,10 @@ pub fn descriptor_with_virtual_columns(
 
     let mut out_virtual_columns = Vec::new();
 
-    for (name, function) in virtual_columns {
+    for column in virtual_columns {
         let tuple = vec![
-            PyValue::PyString(name.as_bytes().to_vec()),
-            PyValue::PyToken(function.to_string()),
+            PyValue::PyString(column.name.as_bytes().to_vec()),
+            PyValue::PyToken(column.function.clone()),
         ];
 
         out_virtual_columns.push(PyValue::PyTuple(tuple));
@@ -207,6 +207,45 @@ pub fn columns_from_descriptor(descriptor: &PyValue) -> Option<Vec<Column>> {
     }
 
     Some(out_columns)
+}
+
+/// The descriptor's virtual columns, which is an empty list for most. None if they have an
+/// invalid format.
+pub fn virtual_columns_from_descriptor(descriptor: &PyValue) -> Option<Vec<VirtualColumn>> {
+    let header = match descriptor {
+        PyValue::PyObjectEx { header, .. } => header,
+        _ => return None,
+    };
+
+    let items = match header.as_ref() {
+        PyValue::PyTuple(items) => items,
+        _ => return None,
+    };
+
+    let columns = match items.get(2) {
+        Some(PyValue::PyList(columns)) => columns,
+        Some(_) => return None,
+        None => return Some(Vec::new()),
+    };
+
+    let mut out = Vec::new();
+
+    for column in columns {
+        let parts = match column {
+            PyValue::PyTuple(parts) => parts,
+            _ => return None,
+        };
+
+        match parts.as_slice() {
+            [PyValue::PyString(name), PyValue::PyToken(function)] => out.push(VirtualColumn {
+                name: String::from_utf8_lossy(name).to_string(),
+                function: function.clone(),
+            }),
+            _ => return None,
+        }
+    }
+
+    Some(out)
 }
 
 pub fn layout(columns: &[Column]) -> Vec<usize> {
@@ -297,22 +336,31 @@ pub fn read_fixed(column: &Column, bytes: &[u8]) -> PyValue {
     let db_type = column.db_type;
 
     match db_type {
-        DbType::I1 => PyValue::PyInteger(i8::from_le_bytes([bytes[0]]).into()),
-        DbType::UI1 => PyValue::PyInteger(u8::from_le_bytes([bytes[0]]).into()),
-        DbType::I2 => PyValue::PyInteger(i16::from_le_bytes([bytes[0], bytes[1]]).into()),
-        DbType::UI2 => PyValue::PyInteger(u16::from_le_bytes([bytes[0], bytes[1]]).into()),
-        DbType::I4 => PyValue::PyInteger(i32::from_le_bytes(bytes.try_into().unwrap()).into()),
-        DbType::UI4 => PyValue::PyInteger(u32::from_le_bytes(bytes.try_into().unwrap()).into()),
+        DbType::I1 => PyValue::PyInteger(i8::from_le_bytes(fixed(bytes)).into()),
+        DbType::UI1 => PyValue::PyInteger(u8::from_le_bytes(fixed(bytes)).into()),
+        DbType::I2 => PyValue::PyInteger(i16::from_le_bytes(fixed(bytes)).into()),
+        DbType::UI2 => PyValue::PyInteger(u16::from_le_bytes(fixed(bytes)).into()),
+        DbType::I4 => PyValue::PyInteger(i32::from_le_bytes(fixed(bytes)).into()),
+        DbType::UI4 => PyValue::PyInteger(u32::from_le_bytes(fixed(bytes)).into()),
         DbType::I8 | DbType::UI8 | DbType::FileTime => {
-            PyValue::PyInteger(i64::from_le_bytes(bytes.try_into().unwrap()))
+            PyValue::PyInteger(i64::from_le_bytes(fixed(bytes)))
         }
-        DbType::R4 => PyValue::PyFloat(f32::from_le_bytes(bytes.try_into().unwrap()).into()),
-        DbType::R8 => PyValue::PyFloat(f64::from_le_bytes(bytes.try_into().unwrap())),
-        DbType::Currency => {
-            PyValue::PyFloat(i64::from_le_bytes(bytes.try_into().unwrap()) as f64 / 10000.0)
-        }
+        DbType::R4 => PyValue::PyFloat(f32::from_le_bytes(fixed(bytes)).into()),
+        DbType::R8 => PyValue::PyFloat(f64::from_le_bytes(fixed(bytes))),
+        DbType::Currency => PyValue::PyFloat(i64::from_le_bytes(fixed(bytes)) as f64 / 10000.0),
         DbType::Bool | DbType::Bytes | DbType::Str | DbType::WStr => PyValue::PyNone,
     }
+}
+
+/// The first SIZE bytes. Missing bytes are zero.
+fn fixed<const SIZE: usize>(bytes: &[u8]) -> [u8; SIZE] {
+    let mut out = [0; SIZE];
+
+    for (index, byte) in bytes.iter().take(SIZE).enumerate() {
+        out[index] = *byte;
+    }
+
+    out
 }
 
 pub fn expected_length(columns: &[Column]) -> usize {
@@ -389,6 +437,13 @@ pub fn unpack(columns: &[Column], data: &[u8]) -> Vec<PyValue> {
 pub struct Column {
     pub name: String,
     pub db_type: DbType,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VirtualColumn {
+    pub name: String,
+    /// The client function that works it out from the row.
+    pub function: String,
 }
 
 #[cfg(test)]
@@ -468,7 +523,10 @@ mod tests {
     #[test]
     fn virtual_columns_come_after_the_real_ones() {
         let columns = vec![column("quantity", DbType::I4)];
-        let virtual_columns = [("stacksize", "eve.common.script.sys.eveCfg.StackSize")];
+        let virtual_columns = [VirtualColumn {
+            name: "stacksize".to_string(),
+            function: "eve.common.script.sys.eveCfg.StackSize".to_string(),
+        }];
 
         let value = descriptor_with_virtual_columns(&columns, &virtual_columns);
 
@@ -664,11 +722,13 @@ mod tests {
 
     /// Whole packed rows and their known-good bytes.
     /// (Those write short strings with opcode 0x13; ours uses 0x10. Both mean the same.)
+    #[expect(clippy::too_many_lines, reason = "test data")]
     fn row_examples() -> Vec<(PyValue, Vec<u8>)> {
         vec![
             (
                 PyValue::PyPackedRow {
                     columns: vec![column("typeID", DbType::I4)],
+                    virtual_columns: vec![],
                     values: vec![PyValue::PyInteger(587)],
                 },
                 vec![
@@ -681,6 +741,7 @@ mod tests {
             (
                 PyValue::PyPackedRow {
                     columns: vec![column("typeID", DbType::I4)],
+                    virtual_columns: vec![],
                     values: vec![PyValue::PyNone],
                 },
                 vec![
@@ -699,6 +760,7 @@ mod tests {
                         column("quantity", DbType::I4),
                         column("singleton", DbType::Bool),
                     ],
+                    virtual_columns: vec![],
                     values: vec![
                         PyValue::PyInteger(1000000001),
                         PyValue::PyBool(true),
@@ -725,6 +787,7 @@ mod tests {
                         column("b", DbType::Bool),
                         column("c", DbType::R8),
                     ],
+                    virtual_columns: vec![],
                     values: vec![PyValue::PyNone, PyValue::PyNone, PyValue::PyFloat(1.5)],
                 },
                 vec![
@@ -743,6 +806,7 @@ mod tests {
                         column("y", DbType::I2),
                         column("r", DbType::R4),
                     ],
+                    virtual_columns: vec![],
                     values: vec![
                         PyValue::PyFloat(1234.57),
                         PyValue::PyInteger(200),
@@ -765,6 +829,7 @@ mod tests {
                         column("itemID", DbType::I8),
                         column("itemName", DbType::Str),
                     ],
+                    virtual_columns: vec![],
                     values: vec![PyValue::PyInteger(7), PyValue::PyNone],
                 },
                 vec![
@@ -782,6 +847,7 @@ mod tests {
                         column("when", DbType::FileTime),
                         column("count", DbType::UI2),
                     ],
+                    virtual_columns: vec![],
                     values: vec![
                         PyValue::PyUnicodeString("Ωmega".to_string()),
                         PyValue::PyInteger(132000000000000000),
@@ -814,6 +880,7 @@ mod tests {
                 column("itemID", DbType::I8),
                 column("itemName", DbType::Str),
             ],
+            virtual_columns: vec![],
             values: vec![PyValue::PyInteger(7)],
         };
         let full = PyValue::PyPackedRow {
@@ -821,6 +888,7 @@ mod tests {
                 column("itemID", DbType::I8),
                 column("itemName", DbType::Str),
             ],
+            virtual_columns: vec![],
             values: vec![PyValue::PyInteger(7), PyValue::PyNone],
         };
         assert_eq!(encode(&short), encode(&full));
@@ -867,7 +935,27 @@ mod tests {
         columns.push(column("note", DbType::WStr));
         values.push(PyValue::PyUnicodeString("o7".to_string()));
 
-        let row = PyValue::PyPackedRow { columns, values };
+        let row = PyValue::PyPackedRow {
+            columns,
+            virtual_columns: Vec::new(),
+            values,
+        };
+        assert_eq!(decode(&encode(&row)), Ok(row));
+    }
+
+    #[test]
+    fn a_row_keeps_its_virtual_columns() {
+        let stack_size = VirtualColumn {
+            name: "stacksize".to_string(),
+            function: "eve.common.script.sys.eveCfg.StackSize".to_string(),
+        };
+
+        let row = PyValue::PyPackedRow {
+            columns: vec![column("quantity", DbType::I4)],
+            virtual_columns: vec![stack_size],
+            values: vec![PyValue::PyInteger(-1)],
+        };
+
         assert_eq!(decode(&encode(&row)), Ok(row));
     }
 

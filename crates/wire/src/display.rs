@@ -62,7 +62,9 @@ impl fmt::Display for PyValue {
 
                 write!(f, ")")
             }
-            PyValue::PyPackedRow { columns, values } => {
+            PyValue::PyPackedRow {
+                columns, values, ..
+            } => {
                 write!(f, "Row(")?;
 
                 for (index, column) in columns.iter().enumerate() {
@@ -179,6 +181,7 @@ mod tests {
                     db_type: DbType::Bool,
                 },
             ],
+            virtual_columns: vec![],
             values: vec![PyInteger(587), PyBool(true)],
         };
         assert_eq!(row.to_string(), "Row(typeID=587, flag=True)");

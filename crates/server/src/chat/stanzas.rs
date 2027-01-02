@@ -1,0 +1,285 @@
+//! The messages sent to chat clients.
+//!
+//! Nothing goes between two messages, not even a space: the client stops reading when it gets text
+//! outside of one.
+
+use quick_xml::escape::escape;
+use serde_json::{Value, json};
+
+use super::Member;
+use crate::handshake::GM_ROLES;
+
+/// The name of the chat server. It's only used in the addresses of players and channels, and doesn't
+/// have to exist.
+pub const DOMAIN: &str = "eve-rs";
+
+/// The longest chat line, in characters. The client cuts longer ones.
+const LONGEST_TEXT: usize = 2048;
+
+const SASL: &str = "urn:ietf:params:xml:ns:xmpp-sasl";
+
+/// The answer to a client that opens the document, with what it can do next.
+pub fn opening(signed_in: bool) -> String {
+    let features = if signed_in {
+        "<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/>\
+            <session xmlns='urn:ietf:params:xml:ns:xmpp-session'/>"
+            .to_string()
+    } else {
+        format!("<mechanisms xmlns='{SASL}'><mechanism>PLAIN</mechanism></mechanisms>")
+    };
+
+    format!(
+        "<?xml version='1.0'?><stream:stream from='{DOMAIN}' id='{DOMAIN}' version='1.0' \
+        xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>\
+        <stream:features>{features}</stream:features>"
+    )
+}
+
+pub fn signed_in() -> String {
+    format!("<success xmlns='{SASL}'/>")
+}
+
+pub fn not_signed_in() -> String {
+    format!("<failure xmlns='{SASL}'><not-authorized/></failure>")
+}
+
+/// The player's own address, which the client asks for after signing in.
+pub fn bound(request_id: &str, character_id: i64) -> String {
+    let id = safe(request_id);
+    let address = player(character_id);
+
+    format!(
+        "<iq type='result' id='{id}'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>\
+        <jid>{address}</jid></bind></iq>"
+    )
+}
+
+pub fn done(request_id: &str) -> String {
+    let id = safe(request_id);
+    format!("<iq type='result' id='{id}'/>")
+}
+
+/// The client waits 30 seconds for a request without an answer.
+pub fn not_supported(request_id: &str) -> String {
+    let id = safe(request_id);
+
+    format!(
+        "<iq type='error' id='{id}'><error code='501' type='cancel'>\
+        <feature-not-implemented/></error></iq>"
+    )
+}
+
+/// The player is online. The client's login isn't finished until it gets this.
+pub fn online(character_id: i64) -> String {
+    let address = player(character_id);
+    format!("<presence from='{address}' to='{address}'/>")
+}
+
+/// Someone joined the channel. In Local the server's admin says so, like when they leave.
+pub fn arrived(channel: &str, member: &Member) -> String {
+    if !channel.starts_with("local_") {
+        return present(channel, member);
+    }
+
+    let command = json!({
+        "cmd": "join",
+        "charid": member.character_id,
+        "userdata": {
+            "info": info(member),
+            "corpid": member.corporation_id,
+            "role": role(member),
+            "warfactionid": 0,
+            "allianceid": 0,
+        },
+    });
+
+    from_admin(channel, &command)
+}
+
+/// Someone is in the channel.
+pub fn present(channel: &str, member: &Member) -> String {
+    presence(channel, member, "", "")
+}
+
+/// The answer to a player who joins the channel.
+pub fn joined(channel: &str, member: &Member, request_id: &str) -> String {
+    let id = format!(" id='{}'", safe(request_id));
+    presence(channel, member, &id, "<status code='110'/>")
+}
+
+fn presence(channel: &str, member: &Member, id: &str, status: &str) -> String {
+    let from = in_channel(channel, member.character_id);
+    let corporation_id = member.corporation_id;
+    let address = player(member.character_id);
+    let info = safe(&info(member));
+    let role = role(member);
+
+    format!(
+        "<presence from='{from}'{id}>\
+        <eve_user_data info='{info}' corpid='{corporation_id}' role='{role}' warfactionid='0' \
+        allianceid='0'/>\
+        <x xmlns='http://jabber.org/protocol/muc#user'>\
+        <item affiliation='member' role='participant' jid='{address}'/>{status}</x></presence>"
+    )
+}
+
+/// The same values as an owner row, so the client doesn't have to ask for the name.
+fn info(member: &Member) -> String {
+    let values = json!([
+        member.character_id,
+        member.name,
+        member.type_id,
+        member.gender,
+        null
+    ]);
+
+    values.to_string()
+}
+
+/// The client picks the color of a player's lines by it.
+fn role(member: &Member) -> i64 {
+    if member.gm { GM_ROLES } else { 0 }
+}
+
+pub fn can_not_join(channel: &str, character_id: i64, request_id: &str) -> String {
+    let from = in_channel(&safe(channel), character_id);
+    let id = safe(request_id);
+
+    format!(
+        "<presence from='{from}' id='{id}' type='error'><error code='403' type='auth'>\
+        <forbidden/></error></presence>"
+    )
+}
+
+/// Someone left the channel. In Local the client only believes it from the server's admin.
+pub fn left(channel: &str, character_id: i64) -> String {
+    if !channel.starts_with("local_") {
+        let from = in_channel(channel, character_id);
+        return format!("<presence from='{from}' type='unavailable'/>");
+    }
+
+    from_admin(channel, &json!({ "cmd": "leave", "charid": character_id }))
+}
+
+/// A command for the client, which isn't shown as a chat line.
+fn from_admin(channel: &str, command: &Value) -> String {
+    let command = safe(&command.to_string());
+
+    format!(
+        "<message from='{channel}@conference.{DOMAIN}/admin' type='groupchat'>\
+        <body>{command}</body></message>"
+    )
+}
+
+/// A chat line. The player who wrote it gets it too, with the same ID. Without that, their client
+/// shows that it wasn't delivered.
+pub fn line(channel: &str, character_id: i64, message_id: &str, text: &str) -> String {
+    let from = in_channel(channel, character_id);
+    let id = safe(message_id);
+    let text: String = text.chars().take(LONGEST_TEXT).collect();
+    let text = safe(&text);
+
+    format!("<message from='{from}' type='groupchat' id='{id}'><body>{text}</body></message>")
+}
+
+pub fn can_not_speak(channel: &str, character_id: i64, message_id: &str) -> String {
+    let from = in_channel(&safe(channel), character_id);
+    let id = safe(message_id);
+
+    format!(
+        "<message from='{from}' type='error' id='{id}'><error code='403' type='auth'>\
+        <forbidden/></error></message>"
+    )
+}
+
+fn player(character_id: i64) -> String {
+    format!("{character_id}@{DOMAIN}/eveclient")
+}
+
+fn in_channel(channel: &str, character_id: i64) -> String {
+    format!("{channel}@conference.{DOMAIN}/{character_id}")
+}
+
+/// Text that can go in a message. Some characters aren't allowed in XML even when they're escaped,
+/// and would stop the client of everyone who gets them.
+fn safe(text: &str) -> String {
+    let allowed: String = text.chars().filter(|it| is_allowed(*it)).collect();
+    escape(allowed).into_owned()
+}
+
+fn is_allowed(character: char) -> bool {
+    match character {
+        '\t' | '\n' | '\r' => true,
+        '\u{fffe}' | '\u{ffff}' => false,
+        _ => character >= ' ',
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::tests::bob;
+
+    #[test]
+    fn joining_describes_the_player() {
+        let expected = "<presence from='local_200@conference.eve-rs/1' id='id3'>\
+            <eve_user_data info='[1,&quot;Bob&quot;,1386,0,null]' corpid='5' role='0' \
+            warfactionid='0' allianceid='0'/><x xmlns='http://jabber.org/protocol/muc#user'>\
+            <item affiliation='member' role='participant' jid='1@eve-rs/eveclient'/>\
+            <status code='110'/></x></presence>";
+
+        assert_eq!(joined("local_200", &bob(), "id3"), expected);
+    }
+
+    #[test]
+    fn arriving_is_different_in_local() {
+        let gm = Member { gm: true, ..bob() };
+
+        assert_eq!(arrived("corp_5", &gm), present("corp_5", &gm));
+        assert!(present("corp_5", &gm).contains("role='18014398509486080'"));
+
+        let message = arrived("local_200", &gm);
+        let start = "<message from='local_200@conference.eve-rs/admin' type='groupchat'><body>";
+        let body = message.strip_prefix(start).unwrap();
+        let body = body.strip_suffix("</body></message>").unwrap();
+        let body = quick_xml::escape::unescape(body).unwrap();
+
+        let expected = json!({
+            "cmd": "join",
+            "charid": 1,
+            "userdata": {
+                "info": "[1,\"Bob\",1386,0,null]",
+                "corpid": 5,
+                "role": 18_014_398_509_486_080_i64,
+                "warfactionid": 0,
+                "allianceid": 0,
+            },
+        });
+
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), expected);
+    }
+
+    #[test]
+    fn leaving_is_different_in_local() {
+        let in_corporation = "<presence from='corp_5@conference.eve-rs/1' type='unavailable'/>";
+
+        let in_local = "<message from='local_200@conference.eve-rs/admin' type='groupchat'>\
+            <body>{&quot;cmd&quot;:&quot;leave&quot;,&quot;charid&quot;:1}</body></message>";
+
+        assert_eq!(left("corp_5", 1), in_corporation);
+        assert_eq!(left("local_200", 1), in_local);
+    }
+
+    #[test]
+    fn text_from_players_can_not_break_a_message() {
+        let message = line("local_200", 1, "id'1", "</body>\u{0}\u{b}\u{ffff}é\n");
+
+        let expected = "<message from='local_200@conference.eve-rs/1' type='groupchat' \
+            id='id&apos;1'><body>&lt;/body&gt;é\n</body></message>";
+
+        assert_eq!(message, expected);
+
+        let long = line("local_200", 1, "id1", &"z".repeat(5000));
+        assert_eq!(long.matches('z').count(), LONGEST_TEXT);
+    }
+}

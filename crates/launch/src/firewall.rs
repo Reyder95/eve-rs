@@ -8,6 +8,12 @@
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+use crate::start::CREATE_NO_WINDOW;
+
 /// The client's programs that could reach the internet: the game, and the one that sends crash
 /// reports.
 const PROGRAMS: [&str; 2] = ["bin64\\exefile.exe", "bin64\\eve_crashmon.exe"];
@@ -52,7 +58,7 @@ pub fn block(client_folder: &Path) -> Result<(), String> {
     }
 
     if let Err(error) = run(&as_administrator(&commands.join("; "))) {
-        return Err(format!("the firewall rules weren't added: {error}"));
+        return Err(format!("couldn't add the firewall rules: {error}"));
     }
 
     check(client_folder)
@@ -67,7 +73,7 @@ pub fn unblock(client_folder: &Path) -> Result<bool, String> {
 
     let found = match run(&list) {
         Ok(found) => found,
-        Err(error) => return Err(format!("couldn't ask Windows about its firewall: {error}")),
+        Err(error) => return Err(format!("couldn't read the firewall rules: {error}")),
     };
 
     if found.trim().is_empty() {
@@ -76,24 +82,27 @@ pub fn unblock(client_folder: &Path) -> Result<bool, String> {
 
     match run(&as_administrator(&remove)) {
         Ok(_) => Ok(true),
-        Err(error) => Err(format!("the firewall rules weren't removed: {error}")),
+        Err(error) => Err(format!("couldn't remove the firewall rules: {error}")),
     }
 }
 
 fn ask_windows() -> Result<String, String> {
     match run(QUERY) {
         Ok(report) => Ok(report),
-        Err(error) => Err(format!("couldn't ask Windows about its firewall: {error}")),
+        Err(error) => Err(format!("couldn't read the firewall rules: {error}")),
     }
 }
 
 /// Runs a PowerShell script and gives what it printed.
 fn run(script: &str) -> Result<String, String> {
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output();
+    let mut command = Command::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
 
-    let output = match output {
+    // The launcher has no console, so PowerShell would open a window of its own
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+
+    let output = match command.output() {
         Ok(output) => output,
         Err(error) => return Err(error.to_string()),
     };
@@ -105,13 +114,14 @@ fn run(script: &str) -> Result<String, String> {
     }
 }
 
-/// A script that runs `script` in a second PowerShell, which Windows asks permission for.
+/// A script that runs `script` in a second PowerShell, which Windows asks permission for. Its
+/// window is hidden, so only Windows' question is shown.
 fn as_administrator(script: &str) -> String {
     let script = quoted(&format!("$ErrorActionPreference = 'Stop'; {script}"));
 
     format!(
         "$ErrorActionPreference = 'Stop'; \
-         $second = Start-Process powershell -Verb RunAs -Wait -PassThru \
+         $second = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru \
          -ArgumentList '-NoProfile', '-NonInteractive', '-Command', {script}; \
          exit $second.ExitCode"
     )
@@ -173,8 +183,7 @@ fn check_profiles(report: &str) -> Result<(), String> {
 
         if parts.len() == 3 && parts[0] == "profile" && parts[2] != "True" {
             let reason = format!(
-                "Windows Firewall is off for the {} profile, so its rules do nothing. \
-                 Turn it on in Windows Security",
+                "Windows Firewall is off for the {} profile. Turn it on in Windows Security",
                 parts[1]
             );
 
@@ -211,9 +220,8 @@ fn missing_rule(path: &str, program: &str) -> String {
     let command = add_command(path, program);
 
     format!(
-        "Windows Firewall has no rule, switched on, blocking {path} from reaching outside this \
-         computer, so it could reach CCP's servers. To add one, run this in PowerShell as \
-         administrator:\n  {command}"
+        "Windows Firewall has no active rule blocking {path}, so it could connect to CCP's \
+         servers. To add the rule, run this in PowerShell as administrator:\n  {command}"
     )
 }
 

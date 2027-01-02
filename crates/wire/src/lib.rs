@@ -16,5 +16,5 @@ pub use decode::decode;
 pub use encode::encode;
 pub use error::{DecodeError, FrameError};
 pub use frame::{FrameBuffer, MAX_MESSAGE_SIZE, frame};
-pub use packed_row::{Column, DbType, descriptor_with_virtual_columns};
+pub use packed_row::{Column, DbType, VirtualColumn, descriptor, descriptor_with_virtual_columns};
 pub use value::PyValue;
