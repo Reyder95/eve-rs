@@ -1,5 +1,6 @@
 //! The services the client calls once it's logged in, found by name.
 
+mod access_lists;
 mod agents;
 mod alert;
 mod blueprint_manager;
@@ -14,21 +15,29 @@ mod contracts;
 mod corporation;
 mod corporation_details;
 pub mod dogma;
+mod exploration;
+mod factional_warfare;
 pub mod fitting;
+mod fleets;
+mod industry;
 mod insurance;
 pub mod inventory;
 mod machonet;
+mod mail;
 mod map;
 mod map_filters;
+mod market;
 mod notifications;
 mod population;
 mod project_discovery;
+mod proving_grounds;
 mod raffle;
 mod search;
 mod ship;
 mod skill_bonuses;
 mod slash;
 pub mod station;
+mod store;
 mod subscription;
 mod tutorial;
 mod user;
@@ -55,6 +64,8 @@ pub enum Answer {
     Left,
     /// A bound object for the items in one place. This is the place's ID.
     Inventory(i64),
+    /// A bound object of the same service, for the client to make more calls to.
+    Object,
     /// The player's items changed. The client has to know what changed before it gets the result.
     Changed {
         result: PyValue,
@@ -140,7 +151,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "dogmaIM" => dogma::call(call, caller, server),
         "charFittingMgr" => fitting::saved::call(call, caller, server),
         "corpFittingMgr" => fitting::saved::call(call, caller, server),
-        "blueprintManager" => blueprint_manager::call(call),
+        "blueprintManager" => blueprint_manager::call(call, caller, server),
         "alert" => alert::call(call),
         "raffleProxy" => raffle::call(call),
         "subscriptionMgr" => subscription::call(call, caller),
@@ -153,6 +164,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "structureDirectory" => map::call(call, caller, server),
         "fwWarzoneSolarsystem" => map::call(call, caller, server),
         "dynamicBountyMgr" => map::call(call, caller, server),
+        "RWManager" => map::call(call, caller, server),
         "dungeonInstanceCacheMgr" => map_filters::call(call, server),
         "dynamicResourceCacheMgr" => map_filters::call(call, server),
         "fwVictoryPointMgr" => map_filters::call(call, server),
@@ -175,9 +187,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "standingMgr" => character::standings::call(call),
         "monolithTaskTrackerMgr" => character::achievements::call(call),
         "accessGroupBookmarkMgr" => character::bookmarks::call(call),
-        "crimewatch" => character::crimewatch::call(call),
-        "jumpTimers" => character::crimewatch::call(call),
-        "bountyProxy" => character::crimewatch::call(call),
+        "crimewatch" | "jumpTimers" => character::crimewatch::call(call),
+        "bountyProxy" => character::bounties::call(call),
         "facWarMgr" => character::decorations::call(call),
         "corpRegistry" => corporation::call(call, caller, server),
         "corporationSvc" => corporation::call(call, caller, server),
@@ -186,21 +197,34 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "warRegistry" => corporation::call(call, caller, server),
         "warsInfoMgr" => corporation::call(call, caller, server),
         "itemLocking" => corporation::call(call, caller, server),
+        "voteManager" => corporation::call(call, caller, server),
+        "peaceTreatyMgr" => corporation::call(call, caller, server),
+        "corpRecProxy" => corporation::call(call, caller, server),
+        "allianceRegistry" => corporation::call(call, caller, server),
+        "fwCharacterEnlistmentMgr" => factional_warfare::call(call),
+        "pvpFilamentMgr" => proving_grounds::call(call),
+        "scanMgr" | "dungeonExplorationMgr" => exploration::call(call),
         "agentMgr" => agents::call(call),
-        "station" => station::call(call, caller, server),
-        "stationSvc" => station::call(call, caller, server),
+        "station" | "stationSvc" | "corpStationMgr" => station::call(call, caller, server),
         "ship" => ship::call(call, caller, server),
         "fighterMgr" => ship::call(call, caller, server),
         "shipKillCounter" => ship::call(call, caller, server),
         "shipCosmeticsMgr" => ship::call(call, caller, server),
-        "contractProxy" => contracts::call(call),
+        "contractProxy" => contracts::call(call, caller, server),
         "notificationMgr" => notifications::call(call),
-        "calendarProxy" => calendar::call(call),
+        "calendarProxy" | "calendarMgr" => calendar::call(call),
+        "mailMgr" | "mailingListsMgr" => mail::call(call),
+        "ownerGroupManager" => access_lists::call(call),
+        "fleetObjectHandler" | "fleetProxy" => fleets::call(call),
+        "industryManager" | "industryMonitor" => industry::call(call),
+        "facilityManager" | "characterMiningLedger" => industry::call(call),
+        "storeManager" | "FastCheckoutService" => store::call(call),
         "account" => wallet::call(call, caller, server),
         "LPSvc" => wallet::call(call, caller, server),
         "rewardMgr" => wallet::call(call, caller, server),
-        "marketProxy" => wallet::call(call, caller, server),
-        "search" => search::call(call, server),
+        "LPStoreMgr" => wallet::call(call, caller, server),
+        "marketProxy" => market::call(call),
+        "search" | "lookupSvc" => search::call(call, server),
         "slash" => slash::call(call, caller, server),
         "XmppChatMgr" => xmpp_chat_mgr::call(call, caller, server),
         "chatAuthenticationService" => xmpp_chat_mgr::call(call, caller, server),

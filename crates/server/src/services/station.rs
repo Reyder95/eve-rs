@@ -6,13 +6,17 @@ use crate::client::Server;
 use crate::guests::{Event, Guest};
 use crate::packet::Call;
 use crate::services::fitting::ammo_info::Notice;
-use crate::services::{Answer, Caller};
+use crate::services::{Answer, Caller, map};
 
-/// Answers for `station` and `stationSvc`.
+/// Answers for `station`, `stationSvc` and `corpStationMgr`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
+        // Whether the station's owner likes the character enough to let them use a service. Only
+        // an error stops them
+        "DoStandingCheckForStationService" => Answer::Result(PyValue::PyNone),
         "GetGuests" => guests(caller, server),
         "GetStationItemBits" => station_details(caller, server),
+        "GetStation" => map::station(call, &server.game_data),
         // The solar systems held by alliances, for the map
         "GetAllianceSystems" => Answer::Result(PyValue::PyList(vec![])),
         _ => Answer::Unhandled,
@@ -88,5 +92,12 @@ mod tests {
             answer_in_game("stationSvc", "GetStationItemBits"),
             "(5, 2000, 6, 100)"
         );
+    }
+
+    #[test]
+    fn everyone_can_use_the_stations_services() {
+        let check = answer_in_game("corpStationMgr", "DoStandingCheckForStationService");
+
+        assert_eq!(check, "None");
     }
 }

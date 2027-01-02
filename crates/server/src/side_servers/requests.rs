@@ -5,6 +5,7 @@
 
 use super::protobuf::{Fields, Message};
 use super::skill_plans;
+use crate::accounts;
 use crate::client::Server;
 
 const OK: u64 = 200;
@@ -17,6 +18,9 @@ pub const SERVER_ERROR: u64 = 500;
 const TYPE_PREFIX: &str = "type.evetech.net/";
 
 const INSURGENCY_STAGES: u64 = 5;
+
+/// 2100-01-01, in seconds since 1970. An Omega account is subscribed for good.
+const SUBSCRIPTION_END: u64 = 4_102_444_800;
 
 /// A request, taken out of its envelope.
 #[derive(Debug, PartialEq)]
@@ -79,6 +83,11 @@ impl Request {
                 Some(skin) => Answer::Done(skin),
                 None => Answer::Unhandled,
             },
+            "eve_public.user.license.api.GetRequest" => self.omega_license(server),
+            // Whether the subscription renews itself
+            "eve_public.payment.schedule.api.GetActiveByTypeRequest" => Answer::Failed(NOT_FOUND),
+            // What Omega costs. An empty answer means it isn't for sale
+            "eve_public.store.offer.api.GetAllByTagRequest" => nothing(),
             "eve_public.plex.vault.api.BalanceRequest" => Answer::Done(plex_balance()),
             // The wallet's PLEX tabs. An empty answer means no transactions
             "eve_public.plex.vault.transaction.api.GetAllLoggedForUserRequest" => nothing(),
@@ -90,6 +99,17 @@ impl Request {
             // The SKINs made by players that the character has. A ship's SKINs tab waits for this.
             // An empty answer means none
             "eve_public.cosmetic.ship.skin.thirdparty.license.api.GetOwnedRequest" => nothing(),
+            // SKINR, where players design SKINs and sell them. An empty answer means no designs, no
+            // room to save any, nothing in production and nothing for sale
+            "eve_public.cosmetic.ship.skin.thirdparty.draft.api.GetAllSavedRequest" => nothing(),
+            "eve_public.cosmetic.ship.skin.thirdparty.draft.api.GetSaveCapacityRequest" => {
+                nothing()
+            }
+            "eve_public.cosmetic.ship.skin.thirdparty.sequencing.job.api.GetAllActiveRequest" => {
+                nothing()
+            }
+            "eve_public.cosmetic.market.skin.listing.api.GetAllRequest" => nothing(),
+            "eve_public.cosmetic.market.skin.listing.api.GetAllOwnedRequest" => nothing(),
             // One of the map's filters. An empty answer means no solar systems
             "eve_public.sovereignty.skyhook.api.GetSolarSystemsWithTheftVulnerableSkyhooksRequest" => {
                 nothing()
@@ -114,6 +134,13 @@ impl Request {
             "eve_public.corporationgoal.api.GetMineWithRewardsRequest" => nothing(),
             "eve_public.dailygoal.api.GetAllWithRewardsRequest" => nothing(),
             "eve_public.campaign.api.GetAllRequest" => nothing(),
+            // The Opportunities window. An empty answer means none
+            "eve_public.dailygoal.api.GetAllCurrentRequest" => nothing(),
+            "eve_public.freelance.project.api.GetAllCommittedRequest" => nothing(),
+            "eve_public.freelance.project.api.GetAllUnredeemedRequest" => nothing(),
+            "eve_public.freelance.project.api.GetAllBroadcastedRequest" => nothing(),
+            // The character's Mercenary Dens, in the Planetary Industry window
+            "eve_public.sovereignty.mercenaryden.api.GetAllOwnedRequest" => nothing(),
             _ => Answer::Unhandled,
         }
     }
@@ -133,6 +160,30 @@ impl Request {
             .number(3, status)
             .bytes(5, &payload.finish())
             .finish()
+    }
+
+    /// When the account's Omega subscription ends. The client shows a button to buy Omega if the
+    /// account doesn't have it, or if this isn't answered.
+    fn omega_license(&self, server: &Server) -> Answer {
+        let omega = accounts::is_omega(&server.lock_database(), self.character_id as i64);
+
+        match omega {
+            Ok(true) => {
+                let end = Message::new().number(1, SUBSCRIPTION_END).finish();
+                let license = Message::new().bytes(2, &end).finish();
+
+                Answer::Done(Message::new().bytes(1, &license).finish())
+            }
+            Ok(false) => Answer::Failed(NOT_FOUND),
+            Err(error) => {
+                println!(
+                    "Couldn't load the clone grade of {}: {error}",
+                    self.character_id
+                );
+
+                Answer::Unhandled
+            }
+        }
     }
 
     /// The SKIN on a ship. SKINs aren't built yet, so every ship has none. The client asks
@@ -201,7 +252,7 @@ fn nothing() -> Answer {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::services::tests::server;
+    use crate::services::tests::{bob_in_game, server};
 
     /// A request as the client sends it, from character 90000001.
     pub fn envelope(name: &str, body: &[u8]) -> Vec<u8> {
@@ -243,6 +294,24 @@ pub mod tests {
         assert_eq!(state.message(1).unwrap().number(1), 90000001);
         assert_eq!(state.message(2).unwrap().number(1), 1_000_000_000_001);
         assert_eq!(state.message(3).unwrap().number(3), 1);
+    }
+
+    #[test]
+    fn only_omega_accounts_have_a_license() {
+        let (server, _) = bob_in_game();
+        let request = envelope("eve_public.user.license.api.GetRequest", b"");
+        let request = Request::read(&request).unwrap();
+
+        let Answer::Done(body) = request.decide(&server) else {
+            panic!("expected a license");
+        };
+
+        let license = Fields::read(&body).unwrap().message(1).unwrap();
+        assert_eq!(license.message(2).unwrap().number(1), SUBSCRIPTION_END);
+
+        let alpha = "UPDATE accounts SET omega = 0";
+        server.lock_database().execute(alpha, []).unwrap();
+        assert_eq!(request.decide(&server), Answer::Failed(NOT_FOUND));
     }
 
     #[test]
@@ -319,6 +388,17 @@ pub mod tests {
             "eve_public.dailygoal.api.GetAllWithRewards",
             "eve_public.campaign.api.GetAll",
             "eve_public.cosmetic.ship.skin.thirdparty.license.api.GetOwned",
+            "eve_public.cosmetic.ship.skin.thirdparty.draft.api.GetAllSaved",
+            "eve_public.cosmetic.ship.skin.thirdparty.draft.api.GetSaveCapacity",
+            "eve_public.cosmetic.ship.skin.thirdparty.sequencing.job.api.GetAllActive",
+            "eve_public.cosmetic.market.skin.listing.api.GetAll",
+            "eve_public.cosmetic.market.skin.listing.api.GetAllOwned",
+            "eve_public.store.offer.api.GetAllByTag",
+            "eve_public.dailygoal.api.GetAllCurrent",
+            "eve_public.freelance.project.api.GetAllCommitted",
+            "eve_public.freelance.project.api.GetAllUnredeemed",
+            "eve_public.freelance.project.api.GetAllBroadcasted",
+            "eve_public.sovereignty.mercenaryden.api.GetAllOwned",
         ];
 
         for name in names {

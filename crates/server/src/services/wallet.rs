@@ -16,18 +16,16 @@ const LOYALTY_COLUMNS: &[(&str, DbType)] =
 /// character's.
 const CORPORATION_WALLET: i64 = 1;
 
-/// Answers for `account`, `LPSvc` and `rewardMgr`, and the part of `marketProxy` that's about
-/// money.
+/// Answers for `account`, `LPSvc`, `LPStoreMgr` and `rewardMgr`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetCashBalance" => balance(call, caller, server),
         "GetTransactions" => Answer::Result(PyValue::PyList(Vec::new())),
-        // The character's trades on the market
-        "CharGetTransactions" => Answer::Result(PyValue::PyList(Vec::new())),
         "GetAllMyCharacterWalletLPBalances" => Answer::Result(empty_table(LOYALTY_COLUMNS)),
+        // What a corporation sells for its loyalty points
+        "GetAvailableOffersFromCorp" => Answer::Result(PyValue::PyList(Vec::new())),
         // The loyalty points earned in incursions
         "GetRewardLPLogs" => Answer::Result(PyValue::PyList(Vec::new())),
-        "GetCharEscrow" => Answer::Result(no_escrow()),
         _ => Answer::Unhandled,
     }
 }
@@ -126,6 +124,9 @@ mod tests {
         assert_eq!(answer_in_game("account", "GetTransactions"), "[]");
         assert_eq!(answer_in_game("marketProxy", "CharGetTransactions"), "[]");
         assert_eq!(answer_in_game("rewardMgr", "GetRewardLPLogs"), "[]");
+
+        let offers = answer_in_game("LPStoreMgr", "GetAvailableOffersFromCorp");
+        assert_eq!(offers, "[]");
 
         let points = answer_in_game("LPSvc", "GetAllMyCharacterWalletLPBalances");
 

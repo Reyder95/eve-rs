@@ -1,13 +1,15 @@
 //! The map: the stations in it, and what changes about it while the server runs.
 
-use static_data::StaticData;
+use static_data::{StaticData, Station};
 use wire::{DbType, PyValue};
 
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::character_details::{find_location, integer_or_none};
 use crate::services::map_filters;
-use crate::services::values::{empty_indexed_table, empty_table, rowset};
+use crate::services::values::{
+    empty_indexed_table, empty_table, integer_at, key_val, rowset, text,
+};
 use crate::services::{Answer, Caller};
 
 const STATION_COLUMNS: &[&str] = &[
@@ -31,8 +33,8 @@ const MODIFIED_SYSTEM_COLUMNS: &[(&str, DbType)] = &[
     ("modifiedSecurity", DbType::R8),
 ];
 
-/// Answers for `map`, `securityMgr`, `structureDirectory`, `dynamicBountyMgr` and
-/// `fwWarzoneSolarsystem`.
+/// Answers for `map`, `securityMgr`, `structureDirectory`, `dynamicBountyMgr`,
+/// `fwWarzoneSolarsystem` and `RWManager`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetStationInfo" => Answer::Result(stations(&server.game_data)),
@@ -44,6 +46,13 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         }
         // Structures are built by players, and there aren't any
         "GetMyDockableStructures" => Answer::Result(PyValue::PyList(vec![])),
+        "GetMyCharacterStructures" => Answer::Result(PyValue::PyDict(vec![])),
+        "GetMyCorporationStructures" => Answer::Result(PyValue::PyDict(vec![])),
+        // The ones in a solar system. The client can't list what's in the system without it
+        "GetStructureMapData" => Answer::Result(PyValue::PyList(vec![])),
+        "GetStructureInfo" => Answer::Result(PyValue::PyNone),
+        // Whether the solar system has Resource Wars sites
+        "solarsystem_contains_rw_instances" => Answer::Result(PyValue::PyBool(false)),
         // How much of the usual bounties NPCs pay in the solar system, and whether that changes.
         // 1 is all of it
         "GetOutputForClientSolarSystem" => Answer::Result(PyValue::PyTuple(vec![
@@ -70,22 +79,43 @@ fn stations(game_data: &StaticData) -> PyValue {
     let mut rows = Vec::new();
 
     for id in ids {
-        let station = &game_data.stations[&id];
-        let location = find_location(id, game_data);
-
-        rows.push(vec![
-            PyValue::PyInteger(id),
-            PyValue::PyInteger(station.solar_system_id),
-            PyValue::PyInteger(station.operation_id),
-            PyValue::PyInteger(station.type_id),
-            PyValue::PyInteger(station.owner_id),
-            PyValue::PyInteger(STATION_SERVICES),
-            integer_or_none(location.constellation_id),
-            integer_or_none(location.region_id),
-        ]);
+        rows.push(station_values(&game_data.stations[&id], game_data));
     }
 
     rowset(STATION_COLUMNS, rows)
+}
+
+/// One station: (station). None if it doesn't exist.
+pub fn station(call: &Call, game_data: &StaticData) -> Answer {
+    let Some(id) = integer_at(&call.args, 0) else {
+        return Answer::Unhandled;
+    };
+
+    let Some(station) = game_data.stations.get(&id) else {
+        return Answer::Result(PyValue::PyNone);
+    };
+
+    let values = station_values(station, game_data);
+    let mut fields: Vec<_> = STATION_COLUMNS.iter().copied().zip(values).collect();
+
+    fields.push(("stationName", text(&station.name)));
+    Answer::Result(key_val(fields))
+}
+
+/// A value for each of the station columns.
+fn station_values(station: &Station, game_data: &StaticData) -> Vec<PyValue> {
+    let location = find_location(station.id, game_data);
+
+    vec![
+        PyValue::PyInteger(station.id),
+        PyValue::PyInteger(station.solar_system_id),
+        PyValue::PyInteger(station.operation_id),
+        PyValue::PyInteger(station.type_id),
+        PyValue::PyInteger(station.owner_id),
+        PyValue::PyInteger(STATION_SERVICES),
+        integer_or_none(location.constellation_id),
+        integer_or_none(location.region_id),
+    ]
 }
 
 /// The solar system the character is in, and who holds it in Factional Warfare. Nobody does yet.
@@ -103,7 +133,32 @@ fn occupation(caller: &Caller, server: &Server) -> Answer {
 
 #[cfg(test)]
 mod tests {
-    use crate::services::tests::answer_in_game;
+    use super::*;
+    use crate::services::tests::{answer_in_game, call_to, game_data};
+
+    #[test]
+    fn one_station_has_its_place_and_name() {
+        let ask = |args| {
+            let call = Call {
+                args: PyValue::PyTuple(args),
+                ..call_to("stationSvc", "GetStation")
+            };
+
+            station(&call, &game_data())
+        };
+
+        let Answer::Result(found) = ask(vec![PyValue::PyInteger(2000)]) else {
+            panic!("expected a result");
+        };
+
+        let found = found.to_string();
+        assert!(found.starts_with("util.KeyVal({b\"stationID\": 2000, b\"solarSystemID\": 200, "));
+        assert!(found.contains("b\"regionID\": 1, b\"stationName\": "));
+
+        let missing = ask(vec![PyValue::PyInteger(1)]);
+        assert_eq!(missing, Answer::Result(PyValue::PyNone));
+        assert_eq!(ask(vec![]), Answer::Unhandled);
+    }
 
     // Shaped like the recording's #213
     #[test]
@@ -140,8 +195,21 @@ mod tests {
     }
 
     #[test]
-    fn there_are_no_incursions() {
+    fn there_are_no_incursions_or_resource_wars() {
+        let sites = answer_in_game("RWManager", "solarsystem_contains_rw_instances");
+
         assert_eq!(answer_in_game("map", "GetIncursionGlobalReport"), "[]");
+        assert_eq!(sites, "False");
+    }
+
+    #[test]
+    fn there_are_no_structures() {
+        let in_system = answer_in_game("structureDirectory", "GetStructureMapData");
+        assert_eq!(in_system, "[]");
+
+        for method in ["GetMyCharacterStructures", "GetMyCorporationStructures"] {
+            assert_eq!(answer_in_game("structureDirectory", method), "{}");
+        }
     }
 
     #[test]

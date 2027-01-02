@@ -146,6 +146,26 @@ pub fn entries(value: &PyValue) -> &[(PyValue, PyValue)] {
     }
 }
 
+/// What's in a list, a tuple or a set.
+pub fn elements(value: &PyValue) -> &[PyValue] {
+    match value {
+        PyValue::PyList(items) | PyValue::PyTuple(items) => items,
+        // A set is its class, then a tuple with the list it's made from
+        PyValue::PyObjectEx { header, .. } => match header.as_ref() {
+            PyValue::PyTuple(parts) => match parts.as_slice() {
+                [PyValue::PyToken(class), PyValue::PyTuple(arguments)]
+                    if class == "__builtin__.set" =>
+                {
+                    arguments.first().map_or(&[], elements)
+                }
+                _ => &[],
+            },
+            _ => &[],
+        },
+        _ => &[],
+    }
+}
+
 /// One of a call's named arguments, or a field of an object.
 pub fn named<'a>(value: &'a PyValue, name: &str) -> Option<&'a PyValue> {
     let name = text(name);

@@ -58,6 +58,10 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
 
             Answer::Result(contacts)
         }
+        // The labels for contacts
+        "GetLabels" => Answer::Result(PyValue::PyDict(vec![])),
+        // The Notepad's notes and folders, which can't be saved yet
+        "GetOwnerNoteLabels" => Answer::Result(PyValue::PyList(vec![])),
         // Which contacts are in the game
         "GetInitialState" => Answer::Result(empty_table(ONLINE_COLUMNS)),
         _ => Answer::Unhandled,

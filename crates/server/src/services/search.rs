@@ -1,4 +1,4 @@
-//! The `search` service: finds characters, corporations, places and items by name.
+//! The `search` and `lookupSvc` services: find characters, corporations, places and items by name.
 
 use static_data::StaticData;
 use wire::PyValue;
@@ -50,6 +50,9 @@ pub fn call(call: &Call, server: &Server) -> Answer {
     match call.method.as_str() {
         "Query" => by_kind(call, server),
         "QuickQuery" => all_together(call, server),
+        // The ones the player can declare war on. NPC corporations can't be, and there are no
+        // others yet
+        "LookupWarableCorporationsOrAlliances" => Answer::Result(PyValue::PyList(vec![])),
         _ => Answer::Unhandled,
     }
 }

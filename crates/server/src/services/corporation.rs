@@ -32,7 +32,8 @@ const SHARE_COLUMNS: &[&str] = &["corporationID", "shares"];
 const TITLES: i64 = 16;
 
 /// Answers for `corpRegistry`, `corporationSvc`, `corpmgr`, `officeManager`, `warRegistry`,
-/// `warsInfoMgr` and `itemLocking`.
+/// `warsInfoMgr`, `peaceTreatyMgr`, `itemLocking`, `voteManager`, `corpRecProxy` and
+/// `allianceRegistry`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetPublicInfo" => corporation_details::public_info(call, server),
@@ -40,6 +41,10 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetCorporation" => corporation_details::own_corporation_row(caller, server),
         // What an NPC corporation buys and sells on the market. Nothing yet
         "GetCorpInfo" => Answer::Result(PyValue::PyList(vec![])),
+        "GetCorporationIDForCharacter" => match asked_about(call, server) {
+            Ok(character) => Answer::Result(PyValue::PyInteger(character.corporation_id)),
+            Err(answer) => *answer,
+        },
         "GetInfoWindowDataForChar" => membership(call, server),
         "GetEmployementRecordAndCharacterTransfers" => employment(call, server),
         // Corporations award medals
@@ -51,8 +56,28 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetMyCorporationsOffices" => Answer::Result(empty_table(OFFICE_COLUMNS)),
         // Where the corporation has offices or items
         "GetAssetInventory" => Answer::Result(PyValue::PyList(vec![])),
+        // The labels for the corporation's contacts
+        "GetLabels" => Answer::Result(PyValue::PyDict(vec![])),
+        // The fights its members won and lost
+        "GetRecentKills" => Answer::Result(PyValue::PyList(vec![])),
+        "GetRecentLosses" => Answer::Result(PyValue::PyList(vec![])),
+        // Only shareholders and directors can, and an NPC corporation has neither
+        "CanViewVotes" => Answer::Result(PyValue::PyBool(false)),
         "GetWars" => Answer::Result(PyValue::PyDict(vec![])),
         "GetWarsByOwnerID" => Answer::Result(PyValue::PyList(vec![])),
+        "GetWarsByOwners" => Answer::Result(PyValue::PyDict(vec![])),
+        // Offers to surrender, or to join a war as an ally
+        "GetNegotiations" => Answer::Result(PyValue::PyList(vec![])),
+        // The ones the corporation has to keep, then the ones others have to keep with it
+        "GetPeaceTreatiesForSession" => {
+            Answer::Result(PyValue::PyTuple(vec![PyValue::PyList(vec![]); 2]))
+        }
+        // The largest alliances
+        "GetRankedAlliances" => Answer::Result(PyValue::PyList(vec![])),
+        // Ads to recruit players: the ones a search finds, then the ones of a corporation
+        "SearchCorpAds" => Answer::Result(PyValue::PyList(vec![])),
+        "GetRecruitmentAdsByCorpID" => Answer::Result(PyValue::PyList(vec![])),
+        "GetRecruitmentAdsForCorporation" => Answer::Result(PyValue::PyList(vec![])),
         // Nobody owns shares yet
         "GetSharesByShareholder" => Answer::Result(rowset(SHARE_COLUMNS, vec![])),
         // To join other corporations
@@ -160,6 +185,9 @@ mod tests {
 
         assert!(answer.starts_with(start), "{answer}");
         assert!(answer.ends_with("b\"title16\": None})"), "{answer}");
+
+        let corporation = ask_about_bob("corpmgr", "GetCorporationIDForCharacter");
+        assert_eq!(corporation, "5");
     }
 
     #[test]
@@ -191,6 +219,25 @@ mod tests {
 
         assert_eq!(answer_in_game("itemLocking", "GetItemsByLocation"), "{}");
         assert_eq!(locations, "ObjectEx1((__builtin__.set, ([],)))");
+    }
+
+    #[test]
+    fn there_are_no_fights_or_votes() {
+        assert_eq!(answer_in_game("corpRegistry", "GetRecentKills"), "[]");
+        assert_eq!(answer_in_game("corpRegistry", "GetRecentLosses"), "[]");
+        assert_eq!(answer_in_game("voteManager", "CanViewVotes"), "False");
+    }
+
+    #[test]
+    fn there_are_no_alliances_ads_or_treaties() {
+        let alliances = answer_in_game("allianceRegistry", "GetRankedAlliances");
+        let treaties = answer_in_game("peaceTreatyMgr", "GetPeaceTreatiesForSession");
+
+        assert_eq!(alliances, "[]");
+        assert_eq!(treaties, "([], [])");
+        assert_eq!(answer_in_game("corpRecProxy", "SearchCorpAds"), "[]");
+        assert_eq!(answer_in_game("warRegistry", "GetNegotiations"), "[]");
+        assert_eq!(answer_in_game("warsInfoMgr", "GetWarsByOwners"), "{}");
     }
 
     #[test]

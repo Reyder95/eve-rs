@@ -7,7 +7,7 @@ mod parking;
 pub mod places;
 mod repackaging;
 pub mod rows;
-mod stacking;
+pub mod stacking;
 mod trash;
 
 use wire::PyValue;
@@ -60,6 +60,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "SetLabel" => naming::set_label(call, character, server),
         "TrashItems" => trash::trash_items(call, character, server),
         "RepackageItems" => repackaging::repackage_items(call, character, server),
+        "DepositPlexToVault" => Answer::Refused("The PLEX Vault isn't available yet.".to_string()),
         _ => Answer::Unhandled,
     }
 }
@@ -155,13 +156,16 @@ fn list_by_flags(call: &Call, character: &Character, server: &Server) -> Answer 
     Answer::Result(PyValue::PyList(rows))
 }
 
-/// Everything of the character's in a ship, for the View Contents window: (ship, station). Unlike
-/// the other lists, this one shows loaded ammo.
+/// For the View Contents window: (ship, station).
 fn contents(call: &Call, character: &Character, server: &Server) -> Answer {
-    let Some(ship_id) = integer_at(&call.args, 0) else {
-        return Answer::Unhandled;
-    };
+    match integer_at(&call.args, 0) {
+        Some(ship_id) => items_in(ship_id, character, server),
+        None => Answer::Unhandled,
+    }
+}
 
+/// Everything of the character's in a ship. Unlike the other lists, this one shows loaded ammo.
+pub fn items_in(ship_id: i64, character: &Character, server: &Server) -> Answer {
     match items::in_location(&server.lock_database(), ship_id, character.id) {
         Ok(items) => {
             let rows = items.iter().map(|item| item_row(item, &server.game_data));
@@ -242,7 +246,7 @@ fn turret_slots(call: &Call, character: &Character, server: &Server) -> Answer {
     Answer::Result(PyValue::PyInteger(slots))
 }
 
-fn couldnt_load(id: i64, error: rusqlite::Error) -> Answer {
+pub fn couldnt_load(id: i64, error: rusqlite::Error) -> Answer {
     println!("Couldn't load the items of {id}: {error}");
     Answer::Refused("The server couldn't load these items.".to_string())
 }

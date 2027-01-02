@@ -20,6 +20,10 @@ const NOTIFICATION_COLUMNS: &[(&str, DbType)] = &[
 pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
         "GetAllNotifications" => Answer::Result(empty_table(NOTIFICATION_COLUMNS)),
+        // The ones the player hasn't read
+        "GetUnprocessed" => Answer::Result(empty_table(NOTIFICATION_COLUMNS)),
+        // One kind of notification, such as the ones about contacts
+        "GetByGroupID" => Answer::Result(empty_table(NOTIFICATION_COLUMNS)),
         _ => Answer::Unhandled,
     }
 }
@@ -39,6 +43,12 @@ mod tests {
 
         assert_eq!(
             answer_in_game("notificationMgr", "GetAllNotifications"),
+            recorded
+        );
+
+        assert_eq!(answer_in_game("notificationMgr", "GetByGroupID"), recorded);
+        assert_eq!(
+            answer_in_game("notificationMgr", "GetUnprocessed"),
             recorded
         );
     }

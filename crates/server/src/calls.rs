@@ -429,6 +429,10 @@ impl Client {
                 println!("Connection {number} opened the inventory of {place_id}");
                 Ok(self.objects.add(&call.service, Some(place_id)))
             }
+            Answer::Object => {
+                println!("Connection {number} bound {}", call.service);
+                Ok(self.objects.add(&call.service, None))
+            }
             Answer::Entered(character) => {
                 println!(
                     "Connection {number} entered the game as {} ({})",

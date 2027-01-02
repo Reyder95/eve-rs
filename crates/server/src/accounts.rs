@@ -125,6 +125,15 @@ pub fn is_gm(database: &Connection, character_id: i64) -> rusqlite::Result<bool>
     )
 }
 
+/// Whether the character belongs to an Omega account.
+pub fn is_omega(database: &Connection, character_id: i64) -> rusqlite::Result<bool> {
+    database.query_row(
+        "SELECT omega FROM accounts WHERE id = (SELECT account_id FROM characters WHERE id = ?1)",
+        [character_id],
+        |row| row.get(0),
+    )
+}
+
 /// Finds the account and checks its password, or makes a new account, as the config says.
 pub fn log_in(
     database: &Connection,

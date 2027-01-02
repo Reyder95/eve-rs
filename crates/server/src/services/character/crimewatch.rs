@@ -13,7 +13,7 @@ const TIMERS: [i64; 5] = [100, 200, 400, 300, 500];
 /// How much the client keeps the player from committing crimes. This is the recording's.
 const SAFETY_LEVEL: i64 = 2;
 
-/// Answers for `crimewatch`, `jumpTimers` and `bountyProxy`.
+/// Answers for `crimewatch` and `jumpTimers`.
 pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
         "GetClientStates" => Answer::Result(client_states()),
@@ -22,7 +22,6 @@ pub fn call(call: &Call) -> Answer {
         "GetCharacterSecurityStatus" => Answer::Result(PyValue::PyFloat(0.0)),
         // What changed the security status
         "GetSecurityStatusTransactions" => Answer::Result(PyValue::PyList(vec![])),
-        "GetMyKillRights" => Answer::Result(PyValue::PyList(vec![])),
         "GetTimers" => Answer::Result(PyValue::PyTuple(vec![
             PyValue::PyNone,
             PyValue::PyNone,
@@ -71,13 +70,11 @@ mod tests {
     }
 
     #[test]
-    fn there_are_no_crimes_or_kill_rights() {
+    fn there_are_no_crimes() {
         let crimes = answer_in_game("crimewatch", "GetSecurityStatusTransactions");
-
         let status = answer_in_game("crimewatch", "GetCharacterSecurityStatus");
 
         assert_eq!(crimes, "[]");
         assert_eq!(status, "0.0");
-        assert_eq!(answer_in_game("bountyProxy", "GetMyKillRights"), "[]");
     }
 }

@@ -5,8 +5,11 @@ use wire::PyValue;
 use crate::packet::Call;
 use crate::services::Answer;
 
+/// Answers for `calendarProxy` and `calendarMgr`.
 pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
+        // The events the character has accepted or declined
+        "GetResponsesForCharacter" => Answer::Result(PyValue::PyList(vec![])),
         // The events in one month. The recording has them in a list, followed by two Nones
         "GetEventList" => Answer::Result(PyValue::PyTuple(vec![
             PyValue::PyList(vec![]),
@@ -27,5 +30,8 @@ mod tests {
             answer_in_game("calendarProxy", "GetEventList"),
             "([], None, None)"
         );
+
+        let responses = answer_in_game("calendarMgr", "GetResponsesForCharacter");
+        assert_eq!(responses, "[]");
     }
 }

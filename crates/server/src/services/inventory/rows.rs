@@ -8,7 +8,7 @@ use crate::services::character_details::integer_or_none;
 use crate::services::values::{columns, text};
 
 /// The quantity the client expects for an assembled item.
-const ASSEMBLED: i64 = -1;
+pub const ASSEMBLED: i64 = -1;
 
 /// The client's numbers for the columns a change can be about.
 const LOCATION_COLUMN: i64 = 3;

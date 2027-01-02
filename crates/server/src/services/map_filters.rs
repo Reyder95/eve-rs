@@ -71,9 +71,12 @@ pub fn call(call: &Call, server: &Server) -> Answer {
 
         // The character's planetary colonies
         "GetPlanetsForChar" => Answer::Result(PyValue::PyList(vec![])),
+        // What the colonies launched into space
+        "GetMyLaunchesDetails" => Answer::Result(PyValue::PyList(vec![])),
 
         // Events, such as convoys
         "get_active_tales_by_template" => Answer::Result(PyValue::PyList(vec![])),
+        "GetGlobalWorldEventTales" => Answer::Result(PyValue::PyList(vec![])),
 
         "GetDBSMapData" => Answer::Result(PyValue::PyDict(vec![])),
         "GetDynamicResourceSettings" => Answer::Result(bounty_settings()),
@@ -160,6 +163,9 @@ mod tests {
         let settings = answer_in_game("dynamicResourceCacheMgr", "GetDynamicResourceSettings");
 
         assert_eq!(answer_in_game("map", "GetHistory"), history);
+        assert_eq!(answer_in_game("planetMgr", "GetMyLaunchesDetails"), "[]");
+        assert_eq!(answer_in_game("taleMgr", "GetGlobalWorldEventTales"), "[]");
+
         let warzones = answer_in_game("fwWarzoneSolarsystem", "GetAllWarzonesOccupationStates");
         let insurgencies = answer_in_game("insurgencySolarsystem", "GetAllVisibleCampaigns");
 

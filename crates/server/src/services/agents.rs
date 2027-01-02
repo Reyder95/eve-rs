@@ -28,6 +28,10 @@ pub fn call(call: &Call) -> Answer {
             PyValue::PyList(vec![]),
             PyValue::PyList(vec![]),
         ])),
+        // How far the character is in each epic arc, by its ID
+        "GetMyEpicArcStatus" => Answer::Result(PyValue::PyDict(vec![])),
+        // The texts of their missions, by the kind of text
+        "GetMessagesForEpicArcMissions" => Answer::Result(PyValue::PyDict(vec![])),
         _ => Answer::Unhandled,
     }
 }
@@ -48,5 +52,9 @@ mod tests {
             answer_in_game("agentMgr", "GetMyJournalDetails"),
             "([], [])"
         );
+        assert_eq!(answer_in_game("agentMgr", "GetMyEpicArcStatus"), "{}");
+
+        let texts = answer_in_game("agentMgr", "GetMessagesForEpicArcMissions");
+        assert_eq!(texts, "{}");
     }
 }
