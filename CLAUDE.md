@@ -31,6 +31,9 @@ Write idiomatic Rust, and keep it readable.
 - Borrow instead of cloning where it's simple to.
 - Split an iterator chain into named steps, or use a loop, once it's hard to follow.
 - Put a blank line before and after a statement that spans several lines.
+- List all `pub mod` lines first, then the `mod` lines, with a blank line between the two groups.
+  Without the blank line, `cargo fmt` mixes them again. Existing lists change in the cleanup at the
+  end of Phase 2.
 - Use plain, full names: `seen_before`, not `known`.
 - Follow clippy's suggestions.
 - Older code uses `match` for nearly everything. Update it when working on it, not all at once.

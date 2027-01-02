@@ -28,7 +28,7 @@ mod mail;
 mod map;
 mod map_filters;
 mod market;
-mod notifications;
+pub mod notifications;
 mod population;
 mod project_discovery;
 mod proving_grounds;
@@ -220,7 +220,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "shipKillCounter" => ship::call(call, caller, server),
         "shipCosmeticsMgr" => ship::call(call, caller, server),
         "contractProxy" => contracts::call(call, caller, server),
-        "notificationMgr" => notifications::call(call),
+        "notificationMgr" => notifications::call(call, caller, server),
         "calendarProxy" | "calendarMgr" => calendar::call(call),
         "mailMgr" | "mailingListsMgr" => mail::call(call),
         "ownerGroupManager" => access_lists::call(call),

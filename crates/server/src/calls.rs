@@ -24,7 +24,7 @@ use crate::services::inventory::naming::name_notice;
 use crate::services::inventory::rows::change_notices;
 use crate::services::station::guest_notice;
 use crate::services::wallet::balance_notice;
-use crate::services::{self, Answer, Caller};
+use crate::services::{self, Answer, Caller, notifications};
 use crate::session;
 
 /// A logged-in client.
@@ -46,14 +46,15 @@ pub struct Client {
     /// Who arrives in the character's station and who leaves it. None while no character is
     /// selected.
     station_events: Option<UnboundedReceiver<guests::Event>>,
-    /// Which contacts enter and leave the game. None while no character is selected.
-    contact_events: Option<UnboundedReceiver<presence::Event>>,
+    /// Which contacts enter and leave the game, and new notifications. None while no character is
+    /// selected.
+    character_events: Option<UnboundedReceiver<presence::Event>>,
 }
 
 /// Something that happened outside of the client's own calls.
 pub enum Event {
     Station(guests::Event),
-    Contact(presence::Event),
+    Character(presence::Event),
 }
 
 /// Waits for the next event, or forever if there won't be one.
@@ -81,7 +82,7 @@ impl Client {
             training_ends: None,
             trained_notice_due: false,
             station_events: None,
-            contact_events: None,
+            character_events: None,
         }
     }
 
@@ -277,7 +278,7 @@ impl Client {
         };
 
         let entered = server.presence.enter(character_id, self.number);
-        self.contact_events = Some(entered.events);
+        self.character_events = Some(entered.events);
 
         if entered.is_new {
             tell_watchers(
@@ -288,12 +289,11 @@ impl Client {
         }
     }
 
-    /// Waits until something happens in the station or to a contact, or forever without a
-    /// character.
+    /// Waits until there's something to tell the client, or forever without a character.
     pub async fn next_event(&mut self) -> Event {
         tokio::select! {
             event = next(&mut self.station_events) => Event::Station(event),
-            event = next(&mut self.contact_events) => Event::Contact(event),
+            event = next(&mut self.character_events) => Event::Character(event),
         }
     }
 
@@ -301,13 +301,16 @@ impl Client {
     pub fn tell_event(&mut self, event: &Event) -> Vec<PyValue> {
         match event {
             Event::Station(event) => self.notify_station_event(event),
-            Event::Contact(event) => {
-                let (name, id) = match event {
-                    presence::Event::LoggedOn(id) => ("OnContactLoggedOn", *id),
-                    presence::Event::LoggedOff(id) => ("OnContactLoggedOff", *id),
+            Event::Character(event) => {
+                let contact = |id| PyValue::PyTuple(vec![PyValue::PyInteger(id)]);
+
+                let (name, args) = match event {
+                    presence::Event::LoggedOn(id) => ("OnContactLoggedOn", contact(*id)),
+                    presence::Event::LoggedOff(id) => ("OnContactLoggedOff", contact(*id)),
+                    presence::Event::Notified(notification) => notifications::notice(notification),
                 };
 
-                self.notify(name, PyValue::PyTuple(vec![PyValue::PyInteger(id)]));
+                self.notify(name, args);
             }
         }
 
@@ -440,7 +443,7 @@ impl Client {
     pub fn leave_game(&mut self, server: &Server) {
         self.training_ends = None;
         self.station_events = None;
-        self.contact_events = None;
+        self.character_events = None;
 
         let character = match self.caller.character.take() {
             Some(character) => character,

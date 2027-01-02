@@ -18,7 +18,7 @@ Setup
   - Don't save this to somewhere like Program Files.
 
 2. Run Patch.bat and give it your client's folder. 
-  - It changes six of the client's files, keeping the originals as .original.
+  - It changes seven of the client's files, keeping the originals as .original.
   - Adds two Windows Firewall rules that keep the client off the internet.
     - Windows asks for permission to add the rules.
 

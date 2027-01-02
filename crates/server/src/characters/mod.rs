@@ -7,6 +7,7 @@ pub mod fittings;
 pub mod names;
 pub mod notepad;
 pub mod notes;
+pub mod notifications;
 pub mod plan_milestones;
 pub mod portraits;
 pub mod saved;

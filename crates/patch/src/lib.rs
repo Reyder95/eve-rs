@@ -1,6 +1,6 @@
-//! What has to change in a clean client of build 3724492 for it to talk to this server.
+//! What changes in a clean client of build 3724492 so it works with this server.
 //!
-//! Six files change: three programs, and three text files. `program` and `text` work out the new
+//! Seven files change: three programs, and four text files. `program` and `text` work out the new
 //! contents, and only `files` touches the client. `setup` runs every step of patching a client.
 
 pub mod certificates;

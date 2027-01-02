@@ -29,6 +29,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetAvailableOffersFromCorp" => Answer::Result(PyValue::PyList(Vec::new())),
         // The loyalty points earned in incursions
         "GetRewardLPLogs" => Answer::Result(PyValue::PyList(Vec::new())),
+        // What strangers pay to contact the character. None is no price
+        "GetDefaultContactCost" => Answer::Result(PyValue::PyNone),
         _ => Answer::Unhandled,
     }
 }

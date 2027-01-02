@@ -1,20 +1,25 @@
 //! Who is in the game, wherever they are. Players who watch each other are told when one of them
-//! enters or leaves.
+//! enters or leaves, and everyone is told about their new notifications.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
+use crate::characters::notifications::Notification;
+
 /// The characters in the game, by ID. They're removed when they leave it.
 #[derive(Default)]
 pub struct Presence(Mutex<HashMap<i64, Present>>);
 
-/// What happened to a contact, by its ID.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// What a character in the game is told.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    /// A contact entered the game.
     LoggedOn(i64),
+    /// A contact left it.
     LoggedOff(i64),
+    Notified(Notification),
 }
 
 struct Present {
@@ -24,7 +29,7 @@ struct Present {
 
 /// A character that entered the game.
 pub struct Entered {
-    /// What happens to its contacts from now on.
+    /// What it's told from now on.
     pub events: UnboundedReceiver<Event>,
     /// False if an older connection was still playing the character.
     pub is_new: bool,
@@ -65,13 +70,13 @@ impl Presence {
     }
 
     /// Tells the ones of these characters that are in the game.
-    pub fn tell(&self, character_ids: &[i64], event: Event) {
+    pub fn tell(&self, character_ids: &[i64], event: &Event) {
         let characters = self.lock();
 
         for id in character_ids {
             if let Some(present) = characters.get(id) {
                 // Fails when that client is disconnecting
-                let _ = present.events.send(event);
+                let _ = present.events.send(event.clone());
             }
         }
     }
@@ -94,7 +99,7 @@ mod tests {
         let mut bob = presence.enter(1, 10);
         let mut ann = presence.enter(2, 11);
 
-        presence.tell(&[1, 3], Event::LoggedOn(2));
+        presence.tell(&[1, 3], &Event::LoggedOn(2));
 
         assert_eq!(bob.events.try_recv(), Ok(Event::LoggedOn(2)));
         assert!(ann.events.try_recv().is_err());

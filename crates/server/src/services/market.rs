@@ -5,7 +5,7 @@ use wire::{DbType, PyValue};
 
 use crate::packet::Call;
 use crate::services::Answer;
-use crate::services::values::{argument, elements, empty_table, key_val, rowset};
+use crate::services::values::{argument, columns, elements, empty_table, rowset};
 use crate::services::wallet::no_escrow;
 
 const ORDER_COLUMNS: &[(&str, DbType)] = &[
@@ -59,6 +59,9 @@ const HISTORY_COLUMNS: &[(&str, DbType)] = &[
     ("orders", DbType::I4),
 ];
 
+const PRICE_COLUMNS: &[(&str, DbType)] =
+    &[("adjustedPrice", DbType::R8), ("averagePrice", DbType::R8)];
+
 /// Answers for `marketProxy`.
 pub fn call(call: &Call) -> Answer {
     match call.method.as_str() {
@@ -94,7 +97,8 @@ pub fn average_price(item_type: &ItemType) -> Option<f64> {
 }
 
 /// The price of every type that has one, by its ID. The client works out the cost of industry jobs
-/// from the adjusted price, and shows the average one.
+/// from the adjusted price, and shows the average one. There are thousands, and the client gets
+/// them while it loads the station, so they're rows. Objects take it much longer to unpack.
 pub fn average_prices(game_data: &StaticData) -> PyValue {
     let mut prices: Vec<(i64, f64)> = game_data
         .types
@@ -104,13 +108,16 @@ pub fn average_prices(game_data: &StaticData) -> PyValue {
 
     prices.sort_by_key(|(type_id, _)| *type_id);
 
-    let prices = prices.into_iter().map(|(type_id, price)| {
-        let price = key_val(vec![
-            ("adjustedPrice", PyValue::PyFloat(price)),
-            ("averagePrice", PyValue::PyFloat(price)),
-        ]);
+    let columns = columns(PRICE_COLUMNS);
 
-        (PyValue::PyInteger(type_id), price)
+    let prices = prices.into_iter().map(|(type_id, price)| {
+        let row = PyValue::PyPackedRow {
+            columns: columns.clone(),
+            virtual_columns: Vec::new(),
+            values: vec![PyValue::PyFloat(price), PyValue::PyFloat(price)],
+        };
+
+        (PyValue::PyInteger(type_id), row)
     });
 
     PyValue::PyDict(prices.collect())
@@ -150,11 +157,20 @@ mod tests {
         game_data.types.get_mut(&101).unwrap().base_price = 0.0;
         game_data.types.get_mut(&102).unwrap().published = false;
 
-        let dinghy = "util.KeyVal({b\"adjustedPrice\": 250.0, b\"averagePrice\": 250.0})";
-        let sailing = "util.KeyVal({b\"adjustedPrice\": 2.0, b\"averagePrice\": 2.0})";
-        let expected = format!("{{100: {dinghy}, 103: {sailing}}}");
+        let row = |price| PyValue::PyPackedRow {
+            columns: columns(PRICE_COLUMNS),
+            virtual_columns: Vec::new(),
+            values: vec![PyValue::PyFloat(price), PyValue::PyFloat(price)],
+        };
 
-        assert_eq!(average_prices(&game_data).to_string(), expected);
+        let expected = PyValue::PyDict(vec![
+            (PyValue::PyInteger(100), row(250.0)),
+            (PyValue::PyInteger(103), row(2.0)),
+        ]);
+
+        let prices = average_prices(&game_data);
+        assert_eq!(prices, expected);
+        assert_eq!(wire::decode(&wire::encode(&prices)).unwrap(), prices);
     }
 
     #[test]

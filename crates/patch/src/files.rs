@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 
 use crate::program::PROGRAMS;
 use crate::sha256;
-use crate::text::{self, START_INI, START_INI_SHA256, TRUST_LIST_SHA256, TRUST_LISTS};
+use crate::text::{
+    self, DEPENDENCIES, DEPENDENCIES_SHA256, START_INI, START_INI_SHA256, TRUST_LIST_SHA256,
+    TRUST_LISTS,
+};
 
 /// One of the files that change.
 #[derive(Debug, Clone, Copy)]
@@ -39,10 +42,16 @@ pub struct Change {
 }
 
 pub fn all() -> Vec<ClientFile> {
-    let mut files = vec![ClientFile {
-        path: START_INI,
-        clean_sha256: START_INI_SHA256,
-    }];
+    let mut files = vec![
+        ClientFile {
+            path: START_INI,
+            clean_sha256: START_INI_SHA256,
+        },
+        ClientFile {
+            path: DEPENDENCIES,
+            clean_sha256: DEPENDENCIES_SHA256,
+        },
+    ];
 
     for path in TRUST_LISTS {
         files.push(ClientFile {
@@ -205,6 +214,10 @@ fn patched(
 ) -> Result<Vec<u8>, String> {
     if file.path == START_INI {
         return text::start_ini(clean, server);
+    }
+
+    if file.path == DEPENDENCIES {
+        return text::dependencies(clean);
     }
 
     if TRUST_LISTS.contains(&file.path) {

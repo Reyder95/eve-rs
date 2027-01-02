@@ -206,6 +206,18 @@ pub const MIGRATIONS: &[&str] = &[
         blocked_id INTEGER NOT NULL,
         PRIMARY KEY (character_id, blocked_id)
     );",
+    // 22. Each character's notifications. The client remembers them by id, so one is never given
+    // out twice.
+    "CREATE TABLE notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        receiver_id INTEGER NOT NULL REFERENCES characters (id),
+        type_id INTEGER NOT NULL,
+        sender_id INTEGER NOT NULL,
+        created INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        read INTEGER NOT NULL CHECK (read IN (0, 1))
+    );
+    CREATE INDEX notifications_by_receiver ON notifications (receiver_id);",
 ];
 
 #[derive(Debug)]

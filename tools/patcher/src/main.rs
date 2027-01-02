@@ -211,7 +211,7 @@ fn undo_client(client: &Path) -> Result<(), String> {
 
 fn confirmed() -> Result<bool, String> {
     println!();
-    println!("Files:    Six client files are changed. The originals are saved as .original");
+    println!("Files:    Seven client files are changed. The originals are saved as .original");
     println!("Firewall: Two Windows Firewall rules block the client's external connections");
     println!("Undo:     Run the patcher with --undo to restore the client");
     println!();

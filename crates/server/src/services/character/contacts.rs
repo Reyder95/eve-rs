@@ -3,6 +3,7 @@
 //!
 //! Two characters only see whether the other is in the game while they watch each other.
 
+use serde_json::json;
 use static_data::StaticData;
 use wire::{DbType, PyValue};
 
@@ -11,7 +12,7 @@ use crate::client::Server;
 use crate::packet::Call;
 use crate::presence::Event;
 use crate::services::values::{argument, elements, integer_at, key_val, table, text_at};
-use crate::services::{Answer, Caller};
+use crate::services::{Answer, Caller, notifications};
 
 const CONTACT_COLUMNS: &[(&str, DbType)] = &[
     ("contactID", DbType::I4),
@@ -29,6 +30,9 @@ const STANDINGS: [i64; 5] = [-10, -5, 0, 5, 10];
 
 /// In characters.
 const MAX_LABEL: usize = 100;
+
+/// The longest message the client lets a player send to a contact, in characters.
+const MAX_MESSAGE: usize = 120;
 
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     let Some(character) = &caller.character else {
@@ -75,7 +79,7 @@ pub fn tell_watchers(character_id: i64, event: Event, server: &Server) {
         .filter_map(|(id, watches_back)| watches_back.then_some(id))
         .collect();
 
-    server.presence.tell(&watchers, event);
+    server.presence.tell(&watchers, &event);
 }
 
 fn refused(reason: &str) -> Answer {
@@ -139,7 +143,7 @@ fn list(character_id: i64, server: &Server) -> rusqlite::Result<Answer> {
 }
 
 /// Adds or changes a contact: (ID, standing, whether it's watched, whether to send it a
-/// notification, a message for that). There are no notifications yet, so none is sent.
+/// notification, a message for that).
 fn save(call: &Call, character_id: i64, server: &Server) -> rusqlite::Result<Answer> {
     let Some(contact_id) = integer_at(&call.args, 0) else {
         return Ok(Answer::Unhandled);
@@ -153,10 +157,11 @@ fn save(call: &Call, character_id: i64, server: &Server) -> rusqlite::Result<Ans
         return Ok(refused("You can't add yourself as a contact."));
     }
 
-    let wants_to_watch = matches!(
-        argument(&call.args, 2),
-        Some(PyValue::PyBool(true) | PyValue::PyInteger(1))
-    );
+    let message = text_at(&call.args, 4).unwrap_or_default();
+
+    if message.chars().count() > MAX_MESSAGE {
+        return Ok(refused("This message is too long."));
+    }
 
     let database = server.lock_database();
     let is_character = saved::find(&database, contact_id)?.is_some();
@@ -165,7 +170,7 @@ fn save(call: &Call, character_id: i64, server: &Server) -> rusqlite::Result<Ans
         return Ok(refused("This contact doesn't exist."));
     }
 
-    let watched = wants_to_watch && is_character;
+    let watched = is_ticked(call, 2) && is_character;
     let before = contacts::watch_each_other(&database, character_id, contact_id)?;
 
     if !contacts::save(&database, character_id, contact_id, standing, watched)? {
@@ -177,14 +182,47 @@ fn save(call: &Call, character_id: i64, server: &Server) -> rusqlite::Result<Ans
     match (before, after) {
         (false, true) => server
             .presence
-            .tell(&[contact_id], Event::LoggedOn(character_id)),
+            .tell(&[contact_id], &Event::LoggedOn(character_id)),
         (true, false) => server
             .presence
-            .tell(&[contact_id], Event::LoggedOff(character_id)),
+            .tell(&[contact_id], &Event::LoggedOff(character_id)),
         _ => {}
     }
 
+    let is_blocked = contacts::blocked(&database, contact_id)?.contains(&character_id);
+
+    if is_ticked(call, 3) && is_character && !is_blocked {
+        let type_id = match call.method.as_str() {
+            "AddContact" => notifications::CONTACT_ADDED,
+            _ => notifications::CONTACT_CHANGED,
+        };
+
+        // The client can't read a notification with control characters
+        let data = json!({
+            "level": standing,
+            "message": message.replace(char::is_control, " "),
+        });
+
+        let presence = &server.presence;
+        notifications::send(
+            &database,
+            presence,
+            contact_id,
+            type_id,
+            character_id,
+            &data,
+        )?;
+    }
+
     Ok(done())
+}
+
+/// Whether a checkbox in the client's window is on.
+fn is_ticked(call: &Call, index: usize) -> bool {
+    matches!(
+        argument(&call.args, index),
+        Some(PyValue::PyBool(true) | PyValue::PyInteger(1))
+    )
 }
 
 /// Whether it's a corporation or a faction.
@@ -228,7 +266,7 @@ fn remove(call: &Call, character_id: i64, server: &Server) -> rusqlite::Result<A
 
     server
         .presence
-        .tell(&watchers, Event::LoggedOff(character_id));
+        .tell(&watchers, &Event::LoggedOff(character_id));
 
     Ok(done())
 }
@@ -487,6 +525,47 @@ mod tests {
 
         assert_eq!(ask("DeleteContacts", vec![both]), done());
         assert_eq!(find(), vec![]);
+    }
+
+    #[test]
+    fn a_contact_is_notified_unless_it_blocked_the_character() {
+        let (server, bob, ann) = bob_and_ann();
+        let (bob_id, ann_id) = (id_of(&bob), id_of(&ann));
+        let mut anns_events = server.presence.enter(ann_id, 1).events;
+
+        let save = |method| {
+            let message = "Crêpes?\n\"Yes\"".to_string();
+
+            let args = vec![
+                number(ann_id),
+                number(5),
+                PyValue::PyBool(false),
+                PyValue::PyBool(true),
+                PyValue::PyUnicodeString(message),
+            ];
+
+            assert_eq!(ask(method, args, &bob, &server), done());
+        };
+
+        let mut next = || match anns_events.try_recv() {
+            Ok(Event::Notified(notification)) => Some(notification),
+            _ => None,
+        };
+
+        save("AddContact");
+        let added = next().unwrap();
+        assert_eq!(added.type_id, notifications::CONTACT_ADDED);
+        assert_eq!(added.sender_id, bob_id);
+
+        let data = r#"{"level":5,"message":"Crêpes? \"Yes\""}"#;
+        assert_eq!(added.data, data);
+
+        save("EditContact");
+        assert_eq!(next().unwrap().type_id, notifications::CONTACT_CHANGED);
+
+        ask("BlockOwners", vec![list_of(&[bob_id])], &ann, &server);
+        save("EditContact");
+        assert_eq!(next(), None);
     }
 
     #[test]
