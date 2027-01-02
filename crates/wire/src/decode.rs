@@ -86,6 +86,7 @@ fn decode_value(reader: &mut Reader) -> Result<PyValue, DecodeError> {
     result
 }
 
+#[expect(clippy::too_many_lines, reason = "one match with a case per opcode")]
 fn decode_by_opcode(reader: &mut Reader) -> Result<PyValue, DecodeError> {
     let raw = reader.read_u8()?;
     let code = raw & opcode::OPCODE_MASK;

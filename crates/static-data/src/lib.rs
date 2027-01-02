@@ -235,6 +235,7 @@ mod tests {
         folder.join(STATIC_FILE)
     }
 
+    #[expect(clippy::too_many_lines, reason = "test data")]
     fn sample() -> StaticData {
         let category = Category {
             id: 1,

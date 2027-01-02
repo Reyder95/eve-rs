@@ -336,22 +336,31 @@ pub fn read_fixed(column: &Column, bytes: &[u8]) -> PyValue {
     let db_type = column.db_type;
 
     match db_type {
-        DbType::I1 => PyValue::PyInteger(i8::from_le_bytes([bytes[0]]).into()),
-        DbType::UI1 => PyValue::PyInteger(u8::from_le_bytes([bytes[0]]).into()),
-        DbType::I2 => PyValue::PyInteger(i16::from_le_bytes([bytes[0], bytes[1]]).into()),
-        DbType::UI2 => PyValue::PyInteger(u16::from_le_bytes([bytes[0], bytes[1]]).into()),
-        DbType::I4 => PyValue::PyInteger(i32::from_le_bytes(bytes.try_into().unwrap()).into()),
-        DbType::UI4 => PyValue::PyInteger(u32::from_le_bytes(bytes.try_into().unwrap()).into()),
+        DbType::I1 => PyValue::PyInteger(i8::from_le_bytes(fixed(bytes)).into()),
+        DbType::UI1 => PyValue::PyInteger(u8::from_le_bytes(fixed(bytes)).into()),
+        DbType::I2 => PyValue::PyInteger(i16::from_le_bytes(fixed(bytes)).into()),
+        DbType::UI2 => PyValue::PyInteger(u16::from_le_bytes(fixed(bytes)).into()),
+        DbType::I4 => PyValue::PyInteger(i32::from_le_bytes(fixed(bytes)).into()),
+        DbType::UI4 => PyValue::PyInteger(u32::from_le_bytes(fixed(bytes)).into()),
         DbType::I8 | DbType::UI8 | DbType::FileTime => {
-            PyValue::PyInteger(i64::from_le_bytes(bytes.try_into().unwrap()))
+            PyValue::PyInteger(i64::from_le_bytes(fixed(bytes)))
         }
-        DbType::R4 => PyValue::PyFloat(f32::from_le_bytes(bytes.try_into().unwrap()).into()),
-        DbType::R8 => PyValue::PyFloat(f64::from_le_bytes(bytes.try_into().unwrap())),
-        DbType::Currency => {
-            PyValue::PyFloat(i64::from_le_bytes(bytes.try_into().unwrap()) as f64 / 10000.0)
-        }
+        DbType::R4 => PyValue::PyFloat(f32::from_le_bytes(fixed(bytes)).into()),
+        DbType::R8 => PyValue::PyFloat(f64::from_le_bytes(fixed(bytes))),
+        DbType::Currency => PyValue::PyFloat(i64::from_le_bytes(fixed(bytes)) as f64 / 10000.0),
         DbType::Bool | DbType::Bytes | DbType::Str | DbType::WStr => PyValue::PyNone,
     }
+}
+
+/// The first SIZE bytes. Missing bytes are zero.
+fn fixed<const SIZE: usize>(bytes: &[u8]) -> [u8; SIZE] {
+    let mut out = [0; SIZE];
+
+    for (index, byte) in bytes.iter().take(SIZE).enumerate() {
+        out[index] = *byte;
+    }
+
+    out
 }
 
 pub fn expected_length(columns: &[Column]) -> usize {
@@ -713,6 +722,7 @@ mod tests {
 
     /// Whole packed rows and their known-good bytes.
     /// (Those write short strings with opcode 0x13; ours uses 0x10. Both mean the same.)
+    #[expect(clippy::too_many_lines, reason = "test data")]
     fn row_examples() -> Vec<(PyValue, Vec<u8>)> {
         vec![
             (

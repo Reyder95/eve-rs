@@ -6,3 +6,11 @@ members = ["crates/config", "crates/dogma", "crates/launch", "crates/launcher", 
 unsafe_code = "forbid"
 # The Windows linker complains that it can't find vswhere.exe, then works without it
 linker_messages = "allow"
+
+# clippy.toml allows unwrap, expect and panic in tests
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+await_holding_lock = "deny"
+too_many_lines = "warn"
