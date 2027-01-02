@@ -185,7 +185,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "userSvc" => user::call(call, caller, server),
         "populationCap" => population::call(call, caller, server),
         "charMgr" => character::manager::call(call, caller, server),
-        "onlineStatus" => character::manager::call(call, caller, server),
+        "onlineStatus" => character::contacts::call(call, caller, server),
         "structureAssetSafety" => character::assets::safety(call),
         "home_station" => character::home_station::call(call, caller, server),
         "jumpCloneSvc" => character::jump_clones::call(call),
@@ -266,6 +266,7 @@ pub mod tests {
     use crate::guests::Guests;
     use crate::launcher::codes::LoginCodes;
     use crate::players::Players;
+    use crate::presence::Presence;
 
     pub const ACCOUNT_ID: i64 = 1;
 
@@ -482,6 +483,7 @@ pub mod tests {
             login_codes: LoginCodes::default(),
             players: Players::default(),
             guests: Guests::default(),
+            presence: Presence::default(),
             chat: Chat::default(),
         }
     }

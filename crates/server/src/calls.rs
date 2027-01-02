@@ -9,11 +9,13 @@ use crate::characters::wallet::to_isk;
 use crate::characters::{saved, skills};
 use crate::client::{Server, shown};
 use crate::clock;
-use crate::guests::{Event, Guest};
+use crate::guests::{self, Guest};
 use crate::handshake::{NODE_ID, Session};
 use crate::items::Change;
 use crate::packet::{self, Call, Packet};
+use crate::presence;
 use crate::services::blueprint_manager;
+use crate::services::character::contacts::tell_watchers;
 use crate::services::character::skill_history::trained_while_away;
 use crate::services::character::skill_queue::notices;
 use crate::services::fitting::ammo_info;
@@ -43,7 +45,27 @@ pub struct Client {
     trained_notice_due: bool,
     /// Who arrives in the character's station and who leaves it. None while no character is
     /// selected.
-    station_events: Option<UnboundedReceiver<Event>>,
+    station_events: Option<UnboundedReceiver<guests::Event>>,
+    /// Which contacts enter and leave the game. None while no character is selected.
+    contact_events: Option<UnboundedReceiver<presence::Event>>,
+}
+
+/// Something that happened outside of the client's own calls.
+pub enum Event {
+    Station(guests::Event),
+    Contact(presence::Event),
+}
+
+/// Waits for the next event, or forever if there won't be one.
+async fn next<T>(events: &mut Option<UnboundedReceiver<T>>) -> T {
+    if let Some(events) = events
+        && let Some(event) = events.recv().await
+    {
+        return event;
+    }
+
+    // Either no character is selected, or a newer connection is playing it
+    std::future::pending().await
 }
 
 impl Client {
@@ -59,6 +81,7 @@ impl Client {
             training_ends: None,
             trained_notice_due: false,
             station_events: None,
+            contact_events: None,
         }
     }
 
@@ -247,27 +270,51 @@ impl Client {
         self.station_events = Some(events);
     }
 
-    /// Waits until someone arrives in the station or leaves it, or forever without a character.
-    pub async fn next_station_event(&mut self) -> Event {
-        let events = match &mut self.station_events {
-            Some(events) => events,
-            None => return std::future::pending().await,
+    /// Adds the character to everyone who's in the game, and tells its contacts.
+    fn enter_presence(&mut self, server: &Server) {
+        let Some(character_id) = self.character_id() else {
+            return;
         };
 
-        match events.recv().await {
-            Some(event) => event,
-            // A newer connection is playing the character
-            None => std::future::pending().await,
+        let entered = server.presence.enter(character_id, self.number);
+        self.contact_events = Some(entered.events);
+
+        if entered.is_new {
+            tell_watchers(
+                character_id,
+                presence::Event::LoggedOn(character_id),
+                server,
+            );
         }
     }
 
-    /// What to tell the client about the guests of its station.
-    pub fn tell_station_event(&mut self, event: &Event) -> Vec<PyValue> {
-        self.notify_station_event(event);
+    /// Waits until something happens in the station or to a contact, or forever without a
+    /// character.
+    pub async fn next_event(&mut self) -> Event {
+        tokio::select! {
+            event = next(&mut self.station_events) => Event::Station(event),
+            event = next(&mut self.contact_events) => Event::Contact(event),
+        }
+    }
+
+    /// What to tell the client about it.
+    pub fn tell_event(&mut self, event: &Event) -> Vec<PyValue> {
+        match event {
+            Event::Station(event) => self.notify_station_event(event),
+            Event::Contact(event) => {
+                let (name, id) = match event {
+                    presence::Event::LoggedOn(id) => ("OnContactLoggedOn", *id),
+                    presence::Event::LoggedOff(id) => ("OnContactLoggedOff", *id),
+                };
+
+                self.notify(name, PyValue::PyTuple(vec![PyValue::PyInteger(id)]));
+            }
+        }
+
         std::mem::take(&mut self.notifications)
     }
 
-    fn notify_station_event(&mut self, event: &Event) {
+    fn notify_station_event(&mut self, event: &guests::Event) {
         let (name, args) = guest_notice(event);
         self.notify(name, args);
     }
@@ -393,6 +440,7 @@ impl Client {
     pub fn leave_game(&mut self, server: &Server) {
         self.training_ends = None;
         self.station_events = None;
+        self.contact_events = None;
 
         let character = match self.caller.character.take() {
             Some(character) => character,
@@ -402,6 +450,14 @@ impl Client {
         let station_id = character.station_id;
         server.guests.leave(station_id, character.id, self.number);
         server.chat.disconnect(character.id);
+
+        if server.presence.leave(character.id, self.number) {
+            tell_watchers(
+                character.id,
+                presence::Event::LoggedOff(character.id),
+                server,
+            );
+        }
 
         let now = clock::unix_seconds();
         let saved = saved::set_left(&server.lock_database(), character.id, now);
@@ -461,6 +517,7 @@ impl Client {
                 self.update_ship_stats(server);
                 self.trained_notice_due = true;
                 self.enter_station(server);
+                self.enter_presence(server);
 
                 Ok(PyValue::PyNone)
             }
@@ -640,6 +697,7 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::characters::contacts;
     use crate::items;
     use crate::packet::tests::{call_to_object, call_to_service, fields, packet};
     use crate::services::fitting::tests::bob_with_a_strong_cannon;
@@ -981,6 +1039,40 @@ mod tests {
 
         let list = fields(&messages[1])[4].to_string();
         assert!(!list.contains(&ann.to_string()), "{list}");
+    }
+
+    #[tokio::test]
+    async fn players_who_watch_each_other_are_told_who_is_in_the_game() {
+        let server = server();
+        let bob = create_character(&server.lock_database(), ACCOUNT_ID, "Bob");
+        let ann = create_character(&server.lock_database(), ACCOUNT_ID, "Ann");
+
+        for (one, other) in [(bob, ann), (ann, bob)] {
+            contacts::save(&server.lock_database(), one, other, 5, true).unwrap();
+        }
+
+        let mut bobs_client = Client::new(1, session(), caller());
+        let mut anns_client = Client::new(2, session(), caller());
+
+        let pick_bob = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(bob)]);
+        let pick_ann = call_to_service("charUnboundMgr", "SelectCharacterID", vec![number(ann)]);
+
+        bobs_client.answer(&pick_bob, &server);
+        bobs_client.station_events = None;
+
+        anns_client.answer(&pick_ann, &server);
+        anns_client.leave_game(&server);
+
+        for name in ["OnContactLoggedOn", "OnContactLoggedOff"] {
+            let event = bobs_client.next_event().await;
+            let messages = bobs_client.tell_event(&event);
+
+            assert_eq!(messages.len(), 1);
+            assert!(messages[0].to_string().contains(name), "{}", messages[0]);
+
+            let arguments = notified(&messages[0]);
+            assert!(arguments.contains(&format!("({ann},)")), "{arguments}");
+        }
     }
 
     #[test]

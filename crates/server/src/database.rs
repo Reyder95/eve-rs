@@ -184,6 +184,28 @@ pub const MIGRATIONS: &[&str] = &[
         text TEXT NOT NULL
     );
     CREATE INDEX notepad_by_character ON notepad (character_id);",
+    // 21. Each character's contacts, the labels for them, and who the character blocked. A label's
+    // id is a power of 2, and a contact's labels are the sum of theirs.
+    "CREATE TABLE contacts (
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        contact_id INTEGER NOT NULL,
+        standing INTEGER NOT NULL CHECK (standing BETWEEN -10 AND 10),
+        watched INTEGER NOT NULL CHECK (watched IN (0, 1)),
+        labels INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (character_id, contact_id)
+    );
+    CREATE TABLE contact_labels (
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        color INTEGER,
+        PRIMARY KEY (character_id, id)
+    );
+    CREATE TABLE blocked (
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        blocked_id INTEGER NOT NULL,
+        PRIMARY KEY (character_id, blocked_id)
+    );",
 ];
 
 #[derive(Debug)]

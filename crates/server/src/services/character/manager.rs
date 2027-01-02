@@ -1,15 +1,15 @@
-//! The character's settings and contacts.
+//! The character's settings and details.
 
-use wire::{DbType, PyValue};
+use wire::PyValue;
 
 use crate::characters::biography;
 use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
-use crate::services::character::{asked_about, assets, home_station, notepad, notes};
+use crate::services::character::{asked_about, assets, contacts, home_station, notepad, notes};
 use crate::services::character_details::character_type;
-use crate::services::values::{empty_table, key_val, rowset, text, text_at};
+use crate::services::values::{key_val, rowset, text, text_at};
 use crate::services::{Answer, Caller, wallet};
 
 /// Python bytecode the client runs before it sends CCP statistics about the player's settings.
@@ -18,18 +18,7 @@ const SETTINGS_STATISTICS: &[u8] = b"c\0\0\0\0\0\0\0\0\x01\0\0\0C\0\0\0s\x04\0\0
     (\x01\0\0\0N(\0\0\0\0(\0\0\0\0(\0\0\0\0(\0\0\0\0\
     s\x08\0\0\0<string>t\x01\0\0\0f\x01\0\0\0s\0\0\0\0";
 
-const CONTACT_COLUMNS: &[(&str, DbType)] = &[
-    ("contactID", DbType::I4),
-    ("inWatchlist", DbType::Bool),
-    ("relationshipID", DbType::R8),
-    ("labelMask", DbType::I8),
-];
-
-const BLOCKED_COLUMNS: &[(&str, DbType)] = &[("senderID", DbType::I4)];
-
-const ONLINE_COLUMNS: &[(&str, DbType)] = &[("contactID", DbType::I4), ("online", DbType::Bool)];
-
-/// Answers for `charMgr` and `onlineStatus`.
+/// Answers for `charMgr`.
 pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
     match call.method.as_str() {
         "GetPublicInfo" => public_info(call, server),
@@ -50,21 +39,9 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
             let code = PyValue::PyBuffer(SETTINGS_STATISTICS.to_vec());
             Answer::Result(PyValue::PyTuple(vec![code, PyValue::PyInteger(0)]))
         }
-        "GetContactList" => {
-            let contacts = key_val(vec![
-                ("addresses", empty_table(CONTACT_COLUMNS)),
-                ("blocked", empty_table(BLOCKED_COLUMNS)),
-            ]);
-
-            Answer::Result(contacts)
-        }
-        // The labels for contacts
-        "GetLabels" => Answer::Result(PyValue::PyDict(vec![])),
         "GetOwnerNoteLabels" | "GetOwnerNote" | "AddOwnerNote" | "EditOwnerNote"
         | "RemoveOwnerNote" => notepad::call(call, caller, server),
-        // Which contacts are in the game
-        "GetInitialState" => Answer::Result(empty_table(ONLINE_COLUMNS)),
-        _ => Answer::Unhandled,
+        _ => contacts::call(call, caller, server),
     }
 }
 
@@ -349,23 +326,5 @@ mod tests {
         let recorded = r#"(buffer(b"c\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00C\x00\x00\x00s\x04\x00\x00\x00i\x00\x00S(\x01\x00\x00\x00N(\x00\x00\x00\x00(\x00\x00\x00\x00(\x00\x00\x00\x00(\x00\x00\x00\x00s\x08\x00\x00\x00<string>t\x01\x00\x00\x00f\x01\x00\x00\x00s\x00\x00\x00\x00"), 0)"#;
 
         assert_eq!(answer, recorded);
-    }
-
-    // The recording's #169 and #170, without their one contact
-    #[test]
-    fn there_are_no_contacts() {
-        let contacts = "util.KeyVal({b\"addresses\": \
-            ObjectEx2(((carbon.common.script.sys.crowset.CRowset,), \
-            {b\"header\": ObjectEx1((blue.DBRowDescriptor, (((b\"contactID\", 3), \
-            (b\"inWatchlist\", 11), (b\"relationshipID\", 5), (b\"labelMask\", 20)),)))})), \
-            b\"blocked\": ObjectEx2(((carbon.common.script.sys.crowset.CRowset,), \
-            {b\"header\": ObjectEx1((blue.DBRowDescriptor, (((b\"senderID\", 3),),)))}))})";
-
-        let online = "ObjectEx2(((carbon.common.script.sys.crowset.CRowset,), \
-            {b\"header\": ObjectEx1((blue.DBRowDescriptor, (((b\"contactID\", 3), \
-            (b\"online\", 11)),)))}))";
-
-        assert_eq!(answer_in_game("charMgr", "GetContactList"), contacts);
-        assert_eq!(answer_in_game("onlineStatus", "GetInitialState"), online);
     }
 }

@@ -1,6 +1,7 @@
 //! Characters: who's in the game.
 
 pub mod biography;
+pub mod contacts;
 pub mod creation;
 pub mod fittings;
 pub mod names;

@@ -20,6 +20,7 @@ mod listen;
 mod packet;
 mod password_reset;
 mod players;
+mod presence;
 mod random;
 mod services;
 mod session;
@@ -47,6 +48,7 @@ use crate::launcher::codes::LoginCodes;
 use crate::launcher::server_id;
 use crate::listen::listen;
 use crate::players::Players;
+use crate::presence::Presence;
 use crate::side_servers::{flags, gateway, images, proxy, tls};
 
 const USAGE: &str = "Usage: server [--config <folder>] [--data <folder>] [--certificates <folder>]
@@ -262,6 +264,7 @@ async fn main() {
         login_codes: LoginCodes::default(),
         players: Players::default(),
         guests: Guests::default(),
+        presence: Presence::default(),
         chat: Chat::default(),
     });
 
