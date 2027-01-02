@@ -165,6 +165,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "populationCap" => population::call(call, caller, server),
         "charMgr" => character::manager::call(call, caller, server),
         "onlineStatus" => character::manager::call(call, caller, server),
+        "structureAssetSafety" => character::assets::safety(call),
         "home_station" => character::home_station::call(call, caller, server),
         "jumpCloneSvc" => character::jump_clones::call(call),
         "paperDollServer" => character::appearance::call(call, server),

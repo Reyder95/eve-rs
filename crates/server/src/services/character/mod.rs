@@ -5,6 +5,7 @@
 
 pub mod achievements;
 pub mod appearance;
+pub mod assets;
 pub mod bookmarks;
 pub mod crimewatch;
 pub mod decorations;

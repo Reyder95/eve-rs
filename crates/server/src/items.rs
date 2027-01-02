@@ -241,6 +241,14 @@ pub fn in_location(
     Ok(items)
 }
 
+/// Everything this owner has, wherever it is.
+pub fn owned_by(database: &Connection, owner_id: i64) -> rusqlite::Result<Vec<Item>> {
+    let query = format!("SELECT {COLUMNS} FROM items WHERE owner_id = ?1 ORDER BY id");
+    let mut query = database.prepare(&query)?;
+
+    query.query_map([owner_id], read_item)?.collect()
+}
+
 /// This owner's items of one type, in one place with one flag.
 pub fn of_type(
     database: &Connection,
