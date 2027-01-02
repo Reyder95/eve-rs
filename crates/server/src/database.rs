@@ -175,6 +175,15 @@ pub const MIGRATIONS: &[&str] = &[
         character_id INTEGER PRIMARY KEY REFERENCES characters (id),
         picture BLOB NOT NULL
     );",
+    // 20. What each character keeps in the Notepad: notes, and the list of folders. An id is never
+    // given out twice.
+    "CREATE TABLE notepad (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        character_id INTEGER NOT NULL REFERENCES characters (id),
+        label TEXT NOT NULL,
+        text TEXT NOT NULL
+    );
+    CREATE INDEX notepad_by_character ON notepad (character_id);",
 ];
 
 #[derive(Debug)]

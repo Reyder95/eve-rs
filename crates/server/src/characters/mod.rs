@@ -4,6 +4,7 @@ pub mod biography;
 pub mod creation;
 pub mod fittings;
 pub mod names;
+pub mod notepad;
 pub mod notes;
 pub mod plan_milestones;
 pub mod portraits;

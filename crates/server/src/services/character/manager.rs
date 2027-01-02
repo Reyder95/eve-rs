@@ -7,7 +7,7 @@ use crate::characters::saved::Character;
 use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
-use crate::services::character::{asked_about, assets, home_station, notes};
+use crate::services::character::{asked_about, assets, home_station, notepad, notes};
 use crate::services::character_details::character_type;
 use crate::services::values::{empty_table, key_val, rowset, text, text_at};
 use crate::services::{Answer, Caller, wallet};
@@ -60,8 +60,8 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         }
         // The labels for contacts
         "GetLabels" => Answer::Result(PyValue::PyDict(vec![])),
-        // The Notepad's notes and folders, which can't be saved yet
-        "GetOwnerNoteLabels" => Answer::Result(PyValue::PyList(vec![])),
+        "GetOwnerNoteLabels" | "GetOwnerNote" | "AddOwnerNote" | "EditOwnerNote"
+        | "RemoveOwnerNote" => notepad::call(call, caller, server),
         // Which contacts are in the game
         "GetInitialState" => Answer::Result(empty_table(ONLINE_COLUMNS)),
         _ => Answer::Unhandled,
