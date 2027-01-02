@@ -218,6 +218,14 @@ pub const MIGRATIONS: &[&str] = &[
         read INTEGER NOT NULL CHECK (read IN (0, 1))
     );
     CREATE INDEX notifications_by_receiver ON notifications (receiver_id);",
+    // 23. The chat channels players create. The client remembers them by id, so one is never given
+    // out twice.
+    "CREATE TABLE chat_channels (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_id INTEGER NOT NULL REFERENCES characters (id),
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE
+    );
+    CREATE INDEX chat_channels_by_owner ON chat_channels (owner_id);",
 ];
 
 #[derive(Debug)]

@@ -3,7 +3,8 @@
 
 use wire::PyValue;
 
-use crate::chat;
+use crate::chat::player_channels::{Created, MOST_OWNED};
+use crate::chat::{self, player_channels};
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::values::{integer_at, text, text_at};
@@ -20,7 +21,36 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetAuthenticationToken" => create_code(caller, server),
         "CreatePrivateChannel" => open_private(call, caller, server),
         "AddCharacterToChannel" => invite(call, caller, server),
+        "CreatePlayerOwnedChannel" => create_channel(call, caller, server),
         _ => Answer::Unhandled,
+    }
+}
+
+/// Creates a channel for the player: (name). Gives what the client calls it, and the client joins
+/// it then.
+fn create_channel(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let (Some(character), Some(name)) = (&caller.character, text_at(&call.args, 0)) else {
+        return Answer::Unhandled;
+    };
+
+    let name = name.trim();
+
+    if !player_channels::is_valid_name(name) {
+        return Answer::Refused("This name can't be used for a channel.".to_string());
+    }
+
+    match player_channels::create(&server.lock_database(), character.id, name) {
+        Ok(Created::Channel(id)) => Answer::Result(text(&player_channels::channel(id))),
+        Ok(Created::NameTaken) => {
+            Answer::Refused("A channel with this name already exists.".to_string())
+        }
+        Ok(Created::TooMany) => Answer::Refused(format!(
+            "You own {MOST_OWNED} channels, which is the most allowed. Delete one to create another."
+        )),
+        Err(error) => {
+            println!("Couldn't save a channel of {}: {error}", character.id);
+            Answer::Refused("The channel couldn't be created.".to_string())
+        }
     }
 }
 
@@ -117,6 +147,24 @@ mod tests {
 
         let without_one = call_to("XmppChatMgr", "CreatePrivateChannel");
         assert_eq!(call(&without_one, &caller, &server), Answer::Unhandled);
+    }
+
+    #[test]
+    fn channels_need_a_name_of_their_own() {
+        let (server, caller) = bob_in_game();
+
+        let create = |name: &str| {
+            let create = Call {
+                args: PyValue::PyTuple(vec![text(name)]),
+                ..call_to("XmppChatMgr", "CreatePlayerOwnedChannel")
+            };
+
+            call(&create, &caller, &server)
+        };
+
+        assert_eq!(create(" Boats "), Answer::Result(text("player_1")));
+        assert!(matches!(create("boats"), Answer::Refused(_)));
+        assert!(matches!(create(" "), Answer::Refused(_)));
     }
 
     #[test]

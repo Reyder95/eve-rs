@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::private::{self, Conversations};
-use super::{Speaker, stanzas};
+use super::{Speaker, player_channels, stanzas};
 
 type Room = BTreeMap<i64, Speaker>;
 
@@ -102,13 +102,25 @@ impl Rooms {
             .open(channel, character_id, opened_with)
     }
 
+    /// Gives false if the player can't be invited, or is already in the channel.
     pub fn invite(&self, channel: &str, from: i64, to: i64) -> bool {
-        self.lock().conversations.invite(channel, from, to)
+        let mut channels = self.lock();
+
+        if player_channels::id(channel).is_some() {
+            return channels.is_in(channel, from) && !channels.is_in(channel, to);
+        }
+
+        channels.conversations.invite(channel, from, to)
     }
 
     /// Gives false if there was nothing to decline.
     pub fn decline(&self, channel: &str, character_id: i64, to: i64) -> bool {
         let mut channels = self.lock();
+
+        if player_channels::id(channel).is_some() {
+            return channels.is_in(channel, to) && !channels.is_in(channel, character_id);
+        }
+
         let declined = channels.conversations.decline(channel, character_id, to);
 
         if declined && !channels.conversations.is_open(channel) {
@@ -118,14 +130,29 @@ impl Rooms {
         declined
     }
 
-    /// How many players are in a private conversation. None if the character isn't one of them.
+    /// How many players are in a channel. None if it's a private conversation that the character
+    /// isn't in.
     pub fn occupants(&self, channel: &str, character_id: i64) -> Option<usize> {
         let channels = self.lock();
+        let is_member = channels.conversations.has_member(channel, character_id);
 
-        channels
-            .conversations
-            .has_member(channel, character_id)
-            .then(|| channels.rooms.get(channel).map_or(0, Room::len))
+        if private::is_private(channel) && !is_member {
+            return None;
+        }
+
+        Some(channels.rooms.get(channel).map_or(0, Room::len))
+    }
+
+    /// Takes everyone out of a deleted channel. The client closes a channel when it's told that its
+    /// own player left.
+    pub fn remove(&self, channel: &str) {
+        let Some(room) = self.lock().rooms.remove(channel) else {
+            return;
+        };
+
+        for (character_id, speaker) in &room {
+            speaker.outbox.send(stanzas::left(channel, *character_id));
+        }
     }
 
     /// Leaves a channel because the player closed it. A private conversation then needs a new
@@ -176,6 +203,14 @@ impl Rooms {
             Ok(channels) => channels,
             Err(poisoned) => poisoned.into_inner(),
         }
+    }
+}
+
+impl Channels {
+    fn is_in(&self, channel: &str, character_id: i64) -> bool {
+        self.rooms
+            .get(channel)
+            .is_some_and(|room| room.contains_key(&character_id))
     }
 }
 

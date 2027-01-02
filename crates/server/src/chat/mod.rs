@@ -4,8 +4,11 @@
 //! client asks for another each time it connects.
 
 pub mod connection;
+pub mod player_channels;
+
 mod outbox;
 mod private;
+mod queries;
 mod reader;
 mod rooms;
 mod stanzas;
@@ -101,7 +104,7 @@ impl Chat {
         Ok(opened.then_some(channel))
     }
 
-    /// Invites a player to a private conversation that `from` is in.
+    /// Invites a player to a private conversation or a player's channel that `from` is in.
     pub fn invite(&self, channel: &str, from: i64, to: i64) {
         let invited = lock(&self.speakers).get(&to).cloned();
 

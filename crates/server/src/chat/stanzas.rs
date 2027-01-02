@@ -7,6 +7,7 @@ use quick_xml::escape::escape;
 use serde_json::{Value, json};
 
 use super::Member;
+use super::player_channels::{self, PlayerChannel};
 use crate::handshake::GM_ROLES;
 
 /// The name of the chat server. It's only used in the addresses of players and channels, and doesn't
@@ -19,6 +20,9 @@ const LONGEST_TEXT: usize = 2048;
 const SASL: &str = "urn:ietf:params:xml:ns:xmpp-sasl";
 const MUC_USER: &str = "http://jabber.org/protocol/muc#user";
 pub const DISCO_INFO: &str = "http://jabber.org/protocol/disco#info";
+pub const DISCO_ITEMS: &str = "http://jabber.org/protocol/disco#items";
+pub const MUC_ADMIN: &str = "http://jabber.org/protocol/muc#admin";
+pub const MUC_OWNER: &str = "http://jabber.org/protocol/muc#owner";
 
 /// The answer to a client that opens the document, with what it can do next.
 pub fn opening(signed_in: bool) -> String {
@@ -153,6 +157,18 @@ pub fn can_not_join(channel: &str, character_id: i64, request_id: &str) -> Strin
     )
 }
 
+/// The channel doesn't exist, like one that was deleted. The client closes its window without a
+/// message, but keeps it in the list of channels until the player picks Forget Channel.
+pub fn no_such_channel(channel: &str, character_id: i64, request_id: &str) -> String {
+    let from = in_channel(&safe(channel), character_id);
+    let id = safe(request_id);
+
+    format!(
+        "<presence from='{from}' id='{id}' type='error'><error code='404' type='cancel'>\
+        <item-not-found/></error></presence>"
+    )
+}
+
 /// Someone left the channel. In Local the client only believes it from the server's admin.
 pub fn left(channel: &str, character_id: i64) -> String {
     if !channel.starts_with("local_") {
@@ -223,6 +239,55 @@ pub fn occupants(channel: &str, request_id: &str, count: usize) -> String {
         "<iq type='result' id='{id}' from='{channel}@conference.{DOMAIN}'>\
         <query xmlns='{DISCO_INFO}'><x xmlns='jabber:x:data' type='result'>\
         <field var='muc#roominfo_occupants'><value>{count}</value></field></x></query></iq>"
+    )
+}
+
+/// The name players see for a channel.
+pub fn channel_name(request_id: &str, name: &str) -> String {
+    let id = safe(request_id);
+    let name = safe(name);
+
+    format!(
+        "<iq type='result' id='{id}' from='conference.{DOMAIN}'><query xmlns='{DISCO_INFO}'>\
+        <identity category='conference' type='text' name='{name}'/></query></iq>"
+    )
+}
+
+/// A list of channels. The client shows the ones a player owns separately.
+pub fn channels(request_id: &str, channels: &[PlayerChannel], character_id: i64) -> String {
+    let id = safe(request_id);
+
+    let items: String = channels
+        .iter()
+        .map(|it| {
+            let channel = player_channels::channel(it.id);
+            let name = safe(&it.name);
+            let rights = if it.owner_id == character_id {
+                "owner"
+            } else {
+                "none"
+            };
+
+            format!("<item jid='{channel}@conference.{DOMAIN}' name='{name}' node='{rights}'/>")
+        })
+        .collect();
+
+    format!(
+        "<iq type='result' id='{id}' from='conference.{DOMAIN}'>\
+        <query xmlns='{DISCO_ITEMS}'>{items}</query></iq>"
+    )
+}
+
+/// The players with some right in a channel: one, or nobody.
+pub fn players(channel: &str, request_id: &str, character_id: Option<i64>) -> String {
+    let channel = safe(channel);
+    let id = safe(request_id);
+
+    let item = character_id.map_or(String::new(), |it| format!("<item jid='{}'/>", player(it)));
+
+    format!(
+        "<iq type='result' id='{id}' from='{channel}@conference.{DOMAIN}'>\
+        <query xmlns='{MUC_ADMIN}'>{item}</query></iq>"
     )
 }
 
