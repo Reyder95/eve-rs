@@ -13,6 +13,7 @@ use crate::packet::Call;
 use crate::services::Answer;
 use crate::services::fitting::slots::Slot;
 use crate::services::fitting::{ammo, find_ship, fit, modules};
+use crate::services::inventory::containers::is_container;
 use crate::services::inventory::moving::move_quantity;
 use crate::services::inventory::places::{
     Problem, find_place, how_many_fit, is_ship, refusal, type_of, unit_volume,
@@ -249,7 +250,7 @@ fn load_cargo(
     for item in items::of_type(database, type_id, character.id, station_id, HANGAR_FLAG)? {
         let item_type = type_of(&item, game_data)?;
 
-        if item.assembled && is_ship(item_type, game_data) {
+        if item.assembled && (is_ship(item_type, game_data) || is_container(item_type)) {
             continue;
         }
 

@@ -3,10 +3,13 @@
 use static_data::{StaticData, Station};
 use wire::PyValue;
 
+use crate::characters::saved::Character;
 use crate::client::Server;
-use crate::items::HANGAR_FLAG;
+use crate::items::{self, HANGAR_FLAG};
 use crate::packet::Call;
 use crate::services::character_details::find_location;
+use crate::services::inventory::containers::is_container;
+use crate::services::inventory::couldnt_load;
 use crate::services::values::{argument, elements, instance, integer_at, key_val, text};
 use crate::services::{Answer, Caller};
 
@@ -115,7 +118,7 @@ fn facility(station: &Station) -> PyValue {
 }
 
 /// Where a job in a station can take its materials from and put its product: (station, owner). That's
-/// only the character's hangar until containers exist.
+/// the character's hangar and the containers in it.
 fn locations(call: &Call, caller: &Caller, server: &Server) -> Answer {
     let (Some(character), Some(station_id), Some(owner_id)) = (
         &caller.character,
@@ -131,9 +134,29 @@ fn locations(call: &Call, caller: &Caller, server: &Server) -> Answer {
         return Answer::Result(PyValue::PyList(vec![]));
     };
 
-    let hangar = vec![
-        (text("itemID"), PyValue::PyInteger(station.id)),
-        (text("typeID"), PyValue::PyInteger(station.type_id)),
+    let items = match items::in_location(&server.lock_database(), station.id, character.id) {
+        Ok(items) => items,
+        Err(error) => return couldnt_load(station.id, error),
+    };
+
+    let mut locations = vec![location(station.id, station.type_id, station, character)];
+
+    for item in items {
+        let item_type = server.game_data.types.get(&item.type_id);
+
+        if item.assembled && item_type.is_some_and(is_container) {
+            locations.push(location(item.id, item.type_id, station, character));
+        }
+    }
+
+    Answer::Result(PyValue::PyList(locations))
+}
+
+/// The hangar of the station, or a container in it.
+fn location(id: i64, type_id: i64, station: &Station, character: &Character) -> PyValue {
+    let fields = vec![
+        (text("itemID"), PyValue::PyInteger(id)),
+        (text("typeID"), PyValue::PyInteger(type_id)),
         (text("ownerID"), PyValue::PyInteger(character.id)),
         (text("flagID"), PyValue::PyInteger(HANGAR_FLAG)),
         (
@@ -144,8 +167,7 @@ fn locations(call: &Call, caller: &Caller, server: &Server) -> Answer {
         (text("canTake"), PyValue::PyBool(true)),
     ];
 
-    let hangar = instance("industry.Location", vec![], hangar);
-    Answer::Result(PyValue::PyList(vec![hangar]))
+    instance("industry.Location", vec![], fields)
 }
 
 /// The highest cost of each kind of job in any solar system, which the client compares the others
@@ -158,6 +180,7 @@ fn activity_modifiers() -> PyValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::inventory::containers::tests::bob_with_crate;
     use crate::services::tests::{answer_in_game, bob_in_game, call_to};
 
     fn ask(method: &str, args: Vec<PyValue>) -> Answer {
@@ -240,6 +263,29 @@ mod tests {
         );
 
         assert_eq!(others, Answer::Result(PyValue::PyList(vec![])));
+    }
+
+    #[test]
+    fn materials_can_come_from_a_container() {
+        let (server, caller, _, crate_id) = bob_with_crate(1);
+        let bob = caller.character.as_ref().unwrap().id;
+
+        let call = Call {
+            args: PyValue::PyTuple(vec![PyValue::PyInteger(2000), PyValue::PyInteger(bob)]),
+            ..call_to("facilityManager", "GetFacilityLocations")
+        };
+
+        let Answer::Result(places) = super::call(&call, &caller, &server) else {
+            panic!("expected a result");
+        };
+
+        // The hangar and the crate, but not the ship or the rope
+        assert_eq!(elements(&places).len(), 2);
+        assert!(
+            places
+                .to_string()
+                .contains(&format!("b\"itemID\": {crate_id}"))
+        );
     }
 
     #[test]

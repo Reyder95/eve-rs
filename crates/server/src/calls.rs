@@ -942,7 +942,7 @@ mod tests {
         assert_eq!(fields(&refused[0])[0], number(15));
 
         let refusal = fields(&refused[0])[4].to_string();
-        assert!(refusal.contains("NotEnoughCargoSpace"), "{refusal}");
+        assert!(refusal.contains("NotEnoughSpecialBaySpace"), "{refusal}");
 
         items::change_quantity(&server.lock_database(), &rope, 3).unwrap();
         let moved = client.answer(&add, &server);

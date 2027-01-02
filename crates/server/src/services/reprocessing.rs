@@ -379,9 +379,7 @@ fn check_can_reprocess(
     {
         Ok(())
     } else {
-        Err(refused(
-            "There are items in this ship. Take them out first.",
-        ))
+        Err(refused("There are items inside. Take them out first."))
     }
 }
 
@@ -666,7 +664,7 @@ mod tests {
             (ship, rig, cargo)
         };
 
-        let refused = refused_with("There are items in this ship. Take them out first.");
+        let refused = refused_with("There are items inside. Take them out first.");
         assert_eq!(to_hangar(&[ship], &caller, &server), refused);
 
         items::remove(&server.lock_database(), &cargo).unwrap();

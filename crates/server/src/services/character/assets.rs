@@ -1,13 +1,14 @@
 //! The Personal Assets window: what the character has in every station. What's inside their ships
 //! isn't part of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use wire::{DbType, PyValue};
 
 use crate::client::Server;
 use crate::items::{self, Item};
 use crate::packet::Call;
+use crate::services::inventory::containers::is_container;
 use crate::services::inventory::rows::item_row;
 use crate::services::values::{integer_at, table};
 use crate::services::{Answer, Caller};
@@ -63,13 +64,30 @@ pub fn items_in_station(call: &Call, caller: &Caller, server: &Server) -> Answer
     }
 }
 
-/// What the window's search looks through. It should also have what's in containers, which don't
-/// exist yet.
+/// What the window's search looks through: what's in the stations, and in the containers there.
 pub fn items_in_all_stations(caller: &Caller, server: &Server) -> Answer {
-    match in_stations(caller, server) {
-        Ok(items) => rows(&items, server),
-        Err(answer) => *answer,
-    }
+    let mut items = match owned(caller, server) {
+        Ok(items) => items,
+        Err(answer) => return *answer,
+    };
+
+    let stations = &server.game_data.stations;
+
+    let containers: HashSet<i64> = items
+        .iter()
+        .filter(|item| stations.contains_key(&item.location_id))
+        .filter(|item| {
+            let item_type = server.game_data.types.get(&item.type_id);
+            item_type.is_some_and(is_container)
+        })
+        .map(|item| item.id)
+        .collect();
+
+    items.retain(|item| {
+        stations.contains_key(&item.location_id) || containers.contains(&item.location_id)
+    });
+
+    rows(&items, server)
 }
 
 /// Answers for `structureAssetSafety`, the window's Asset Safety tab: what was saved from destroyed
@@ -84,15 +102,20 @@ pub fn safety(call: &Call) -> Answer {
 
 /// The character's items that are directly in a station. The error is what to answer without them.
 fn in_stations(caller: &Caller, server: &Server) -> Result<Vec<Item>, Box<Answer>> {
+    let mut items = owned(caller, server)?;
+
+    items.retain(|item| server.game_data.stations.contains_key(&item.location_id));
+    Ok(items)
+}
+
+/// Everything the character has. The error is what to answer without it.
+fn owned(caller: &Caller, server: &Server) -> Result<Vec<Item>, Box<Answer>> {
     let Some(character) = &caller.character else {
         return Err(Box::new(Answer::Unhandled));
     };
 
     match items::owned_by(&server.lock_database(), character.id) {
-        Ok(mut items) => {
-            items.retain(|item| server.game_data.stations.contains_key(&item.location_id));
-            Ok(items)
-        }
+        Ok(items) => Ok(items),
         Err(error) => {
             println!("Couldn't load the items of {}: {error}", character.name);
 
@@ -110,7 +133,8 @@ fn rows(items: &[Item], server: &Server) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::{CARGO_FLAG, HANGAR_FLAG};
+    use crate::items::{CARGO_FLAG, CONTAINER_FLAG, HANGAR_FLAG};
+    use crate::services::inventory::containers::tests::bob_with_crate;
     use crate::services::tests::{
         ACCOUNT_ID, answer_in_game, bob_in_game, call_to, create_character,
     };
@@ -193,6 +217,29 @@ mod tests {
     #[test]
     fn the_search_covers_every_station_but_not_ships() {
         assert_eq!(count(&ask("ListIncludingContainers", vec![])), 3);
+    }
+
+    #[test]
+    fn the_search_covers_containers() {
+        let (server, caller, _, crate_id) = bob_with_crate(1);
+        let bob = caller.character.as_ref().unwrap().id;
+
+        items::create_stack(
+            &server.lock_database(),
+            ROPE,
+            bob,
+            crate_id,
+            CONTAINER_FLAG,
+            5,
+        )
+        .unwrap();
+
+        let Answer::Result(found) = items_in_all_stations(&caller, &server) else {
+            panic!("expected a result");
+        };
+
+        // The ship, the rope, the crate, and the rope in the crate
+        assert_eq!(count(&found), 4);
     }
 
     #[test]

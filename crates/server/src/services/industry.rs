@@ -76,8 +76,11 @@ fn materials(
     let items = items::in_location(&server.lock_database(), location_id, character_id)?;
     let mut counts = BTreeMap::new();
 
+    // For a container, the flag is where the container is
+    let in_container = !server.game_data.stations.contains_key(&location_id);
+
     for item in items {
-        if item.flag_id == flag_id && !item.assembled {
+        if (in_container || item.flag_id == flag_id) && !item.assembled {
             *counts.entry(item.type_id).or_insert(0) += item.quantity;
         }
     }
@@ -88,7 +91,7 @@ fn materials(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::{CARGO_FLAG, HANGAR_FLAG};
+    use crate::items::{CARGO_FLAG, CONTAINER_FLAG, HANGAR_FLAG};
     use crate::services::tests::{answer_in_game, bob_in_game, call_to};
     use crate::services::values::{instance, text};
 
@@ -146,6 +149,32 @@ mod tests {
         let hangar = instance("industry.job.Location", vec![], hangar);
 
         assert_eq!(answer(&job(hangar), &caller, &server), "(1, {101: 42})");
+    }
+
+    #[test]
+    fn a_job_can_use_what_is_in_a_container() {
+        let (server, caller) = bob_in_game();
+        let bob = caller.character.as_ref().unwrap().id;
+        let container_id = 1_000_000_000_100;
+
+        items::create_stack(
+            &server.lock_database(),
+            101,
+            bob,
+            container_id,
+            CONTAINER_FLAG,
+            6,
+        )
+        .unwrap();
+
+        let container = vec![
+            (text("itemID"), PyValue::PyInteger(container_id)),
+            (text("flagID"), PyValue::PyInteger(HANGAR_FLAG)),
+        ];
+
+        let container = instance("industry.job.Location", vec![], container);
+
+        assert_eq!(answer(&job(container), &caller, &server), "(1, {101: 6})");
     }
 
     #[test]

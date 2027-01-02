@@ -1,14 +1,16 @@
 //! Inventory: what items are and where they are.
 
-mod bays;
+pub mod containers;
 pub mod moving;
 pub mod naming;
-mod parking;
 pub mod places;
-mod repackaging;
 pub mod rows;
 pub mod stacking;
 pub mod trash;
+
+mod bays;
+mod parking;
+mod repackaging;
 
 use wire::PyValue;
 
@@ -61,7 +63,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "TrashItems" => trash::trash_items(call, character, server),
         "RepackageItems" => repackaging::repackage_items(call, character, server),
         "DepositPlexToVault" => Answer::Refused("The PLEX Vault isn't available yet.".to_string()),
-        _ => Answer::Unhandled,
+        _ => containers::call(call, character, server),
     }
 }
 

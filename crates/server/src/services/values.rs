@@ -236,14 +236,15 @@ pub fn question(name: &str) -> PyValue {
     client_error(name, Vec::new())
 }
 
-/// The client's own error for a full cargo hold.
+/// The client's own error for items that don't fit. The client then asks how many to move. With
+/// `NotEnoughCargoSpace` it only asks for cargo holds, not for containers or fleet hangars.
 pub fn no_space_error(available: f64, volume: f64) -> PyValue {
     let values = vec![
         (text("available"), PyValue::PyFloat(available)),
         (text("volume"), PyValue::PyFloat(volume)),
     ];
 
-    client_error("NotEnoughCargoSpace", values)
+    client_error("NotEnoughSpecialBaySpace", values)
 }
 
 /// One of the client's own errors, with the values that go in its text.

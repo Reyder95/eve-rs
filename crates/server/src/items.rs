@@ -8,6 +8,12 @@ pub const HANGAR_FLAG: i64 = 4;
 /// The flag of what's in a ship's cargo hold.
 pub const CARGO_FLAG: i64 = 5;
 
+/// The flag of what's in a container.
+pub const CONTAINER_FLAG: i64 = 0;
+
+/// The flag of what's in an audit log container, where items can also be locked.
+pub const UNLOCKED_FLAG: i64 = 64;
+
 /// The flag of the character flying a ship.
 pub const PILOT_FLAG: i64 = 57;
 
@@ -130,6 +136,41 @@ pub fn assemble(database: &Connection, item: &Item) -> rusqlite::Result<Change> 
             ..item.clone()
         },
     })
+}
+
+/// Assembles one packaged item where it is, and returns its ID. One that comes off a stack is a new
+/// item.
+pub fn assemble_one(
+    database: &Connection,
+    item: &Item,
+    changes: &mut Vec<Change>,
+) -> rusqlite::Result<i64> {
+    if item.quantity == 1 {
+        record(changes, assemble(database, item)?);
+        return Ok(item.id);
+    }
+
+    let rest = change_quantity(database, item, item.quantity - 1)?;
+
+    let part = create_stack(
+        database,
+        item.type_id,
+        item.owner_id,
+        item.location_id,
+        item.flag_id,
+        1,
+    )?;
+
+    let assembled = assemble(database, &part)?;
+
+    record(changes, rest);
+
+    changes.push(Change {
+        before: None,
+        after: assembled.after,
+    });
+
+    Ok(part.id)
 }
 
 /// Puts a module online or offline.

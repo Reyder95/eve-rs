@@ -1,6 +1,7 @@
 //! Packaging assembled items, so they can be stacked again.
 
 use rusqlite::Connection;
+use static_data::StaticData;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
@@ -8,7 +9,8 @@ use crate::client::Server;
 use crate::items::{self, Change, HANGAR_FLAG};
 use crate::packet::Call;
 use crate::services::Answer;
-use crate::services::inventory::places::{Problem, changed, find_item, refused};
+use crate::services::inventory::containers::is_container;
+use crate::services::inventory::places::{Problem, changed, find_item, refused, type_of};
 use crate::services::inventory::trash::remove_contents;
 use crate::services::values::{argument, integer_at, named};
 
@@ -27,14 +29,14 @@ pub fn repackage_items(call: &Call, character: &Character, server: &Server) -> A
     let mut database = server.lock_database();
 
     if !agreed {
-        match has_contents(&database, character, &ids) {
+        match loses_contents(&database, &server.game_data, character, &ids) {
             Ok(true) => return Answer::Question(LOSE_CONTENTS),
             Ok(false) => {}
             Err(problem) => return changed(Err(problem)),
         }
     }
 
-    changed(repackage(&mut database, character, &ids))
+    changed(repackage(&mut database, &server.game_data, character, &ids))
 }
 
 /// The IDs of all the items, whichever station they're listed under. None if the arguments
@@ -62,14 +64,20 @@ fn ids_by_station(args: &PyValue) -> Option<Vec<i64>> {
     Some(ids)
 }
 
-/// Whether there's something inside any of the items.
-fn has_contents(
+/// Whether there's something inside any of the items, apart from containers.
+fn loses_contents(
     database: &Connection,
+    game_data: &StaticData,
     character: &Character,
     ids: &[i64],
 ) -> Result<bool, Problem> {
     for id in ids {
         let item = find_item(database, character, *id)?;
+
+        if is_container(type_of(&item, game_data)?) {
+            continue;
+        }
+
         let contents = items::in_location(database, item.id, character.id)?;
 
         if !contents.is_empty() {
@@ -80,9 +88,11 @@ fn has_contents(
     Ok(false)
 }
 
-/// What's inside the items is destroyed. When one of them can't be packaged, none of them are.
+/// What's in a container goes to the hangar, and what's inside the other items is destroyed. When
+/// one of them can't be packaged, none of them are.
 fn repackage(
     database: &mut Connection,
+    game_data: &StaticData,
     character: &Character,
     ids: &[i64],
 ) -> Result<Vec<Change>, Problem> {
@@ -104,7 +114,18 @@ fn repackage(
             return Err(refused("Items can only be repackaged in the hangar."));
         }
 
-        remove_contents(&transaction, character, item.id, &mut changes)?;
+        if is_container(type_of(&item, game_data)?) {
+            for content in items::in_location(&transaction, item.id, character.id)? {
+                let station_id = character.station_id;
+                let moved =
+                    items::change_location(&transaction, &content, station_id, HANGAR_FLAG)?;
+
+                changes.push(moved);
+            }
+        } else {
+            remove_contents(&transaction, character, item.id, &mut changes)?;
+        }
+
         changes.push(items::repackage(&transaction, &item)?);
     }
 
@@ -115,7 +136,8 @@ fn repackage(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::CARGO_FLAG;
+    use crate::items::{CARGO_FLAG, CONTAINER_FLAG};
+    use crate::services::inventory::containers::tests::bob_with_crate;
     use crate::services::inventory::moving::tests::{
         SHIP_ID, STATION_ID, ask, bob, bob_with_rope, changes, give_rope, number, refused_with,
         saved,
@@ -183,6 +205,22 @@ mod tests {
         for id in [inner_ship, cargo.id, inner_cargo.id] {
             assert_eq!(items::find(&server.lock_database(), id).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn what_is_in_a_container_goes_to_the_hangar() {
+        let (server, caller, _, crate_id) = bob_with_crate(1);
+        let inside = give_rope(&server, bob(&caller).id, crate_id, CONTAINER_FLAG, 2);
+
+        let answer = ask(&repackage_call(&[crate_id], false), &caller, &server);
+        assert_eq!(changes(answer).len(), 2);
+        assert!(!saved(&server, crate_id).assembled);
+
+        let inside = saved(&server, inside.id);
+        assert_eq!(
+            (inside.location_id, inside.flag_id, inside.quantity),
+            (STATION_ID, HANGAR_FLAG, 2)
+        );
     }
 
     #[test]

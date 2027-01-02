@@ -103,33 +103,7 @@ fn assemble(
         let item = find_item(&transaction, character, *id)?;
         check_can_assemble(&item, character, game_data)?;
 
-        if item.quantity == 1 {
-            let change = items::assemble(&transaction, &item)?;
-
-            ships.push(item.id);
-            items::record(&mut changes, change);
-            continue;
-        }
-
-        let stack = items::change_quantity(&transaction, &item, item.quantity - 1)?;
-        let ship = items::create_stack(
-            &transaction,
-            item.type_id,
-            item.owner_id,
-            item.location_id,
-            item.flag_id,
-            1,
-        )?;
-
-        let assembled = items::assemble(&transaction, &ship)?;
-
-        ships.push(ship.id);
-        items::record(&mut changes, stack);
-
-        changes.push(Change {
-            before: None,
-            after: assembled.after,
-        });
+        ships.push(items::assemble_one(&transaction, &item, &mut changes)?);
     }
 
     if ships.len() == 1 && !name.is_empty() {

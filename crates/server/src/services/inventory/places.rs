@@ -10,6 +10,7 @@ use crate::characters::skills;
 use crate::items::{self, Change, Item};
 use crate::services::dogma::{type_attributes, value};
 use crate::services::inventory::bays::{self, FRIGATE_ESCAPE_BAY_FLAG, Kind};
+use crate::services::inventory::containers::{contents_flag, is_container};
 use crate::services::values::argument;
 use crate::services::{Answer, fitting};
 
@@ -101,8 +102,14 @@ impl Place {
         item.location_id == self.id && item.flag_id == self.flag_id
     }
 
-    /// Refuses items that don't belong in the bay, such as minerals in a fuel bay.
+    /// Refuses items that don't belong there, such as minerals in a fuel bay.
     pub fn check_takes(&self, item_type: &ItemType, game_data: &StaticData) -> Result<(), Problem> {
+        let in_container = matches!(self.flag_id, items::CONTAINER_FLAG | items::UNLOCKED_FLAG);
+
+        if in_container && is_container(item_type) {
+            return Err(refused("Containers can't be put in other containers."));
+        }
+
         let Some(bay) = bays::find(self.flag_id) else {
             return Ok(());
         };
@@ -140,6 +147,10 @@ pub fn find_place(
 
     let ship = find_item(database, character, place_id)?;
     let ship_type = type_of(&ship, game_data)?;
+
+    if is_container(ship_type) {
+        return inside_container(&ship, ship_type, flag);
+    }
 
     if !ship.assembled || !is_ship(ship_type, game_data) {
         return Err(refused("Items can't be put there yet."));
@@ -187,6 +198,28 @@ pub fn find_place(
     })
 }
 
+fn inside_container(
+    container: &Item,
+    container_type: &ItemType,
+    flag: i64,
+) -> Result<Place, Problem> {
+    if !container.assembled {
+        return Err(refused("This container has to be assembled first."));
+    }
+
+    let contents_flag = contents_flag(container_type);
+
+    if flag != NO_FLAG && flag != contents_flag {
+        return Err(refused("Items can't be put there yet."));
+    }
+
+    Ok(Place {
+        id: container.id,
+        flag_id: contents_flag,
+        capacity: Some(container_type.capacity),
+    })
+}
+
 /// The size of a ship's cargo hold or bay, from its attribute and its size without any bonuses.
 /// Skills and modules only count for the ship the character is in. The client shows the others
 /// without them.
@@ -209,7 +242,8 @@ fn capacity(
     Ok(stats.ship.get(&capacity_id).copied().unwrap_or(size))
 }
 
-/// An item of the character's that they can reach: in their station, or in a ship there.
+/// An item of the character's that they can reach: in their station, or in a ship or container
+/// there.
 pub fn find_item(database: &Connection, character: &Character, id: i64) -> Result<Item, Problem> {
     let item = match items::find(database, id)? {
         Some(item) => item,
@@ -220,16 +254,22 @@ pub fn find_item(database: &Connection, character: &Character, id: i64) -> Resul
         return Err(refused("This item belongs to someone else."));
     }
 
-    if item.location_id == character.station_id {
-        return Ok(item);
+    let mut location_id = item.location_id;
+
+    // The deepest an item can be is in a container in a ship, or in a ship in another one's bay
+    for _ in 0..2 {
+        if location_id == character.station_id {
+            break;
+        }
+
+        let Some(holder) = items::find(database, location_id)? else {
+            break;
+        };
+
+        location_id = holder.location_id;
     }
 
-    let in_station = match items::find(database, item.location_id)? {
-        Some(holder) => holder.location_id == character.station_id,
-        None => false,
-    };
-
-    if in_station {
+    if location_id == character.station_id {
         Ok(item)
     } else {
         Err(refused("This item is somewhere else."))
@@ -251,12 +291,17 @@ pub fn check_room(
 
     if added_volume > 0.0 && left < -VOLUME_ROUNDING {
         return Err(Problem::NoSpace {
-            available: left + added_volume,
-            volume: added_volume,
+            available: rounded((left + added_volume).max(0.0)),
+            volume: rounded(added_volume),
         });
     }
 
     Ok(())
+}
+
+/// A volume without the tiny remainder that adding up volumes can leave.
+fn rounded(volume: f64) -> f64 {
+    (volume * 1_000_000.0).round() / 1_000_000.0
 }
 
 /// In cubic metres. None for a hangar, which has no limit.

@@ -2,13 +2,13 @@
 
 use wire::PyValue;
 
-use crate::characters::{saved, ships};
+use crate::characters::saved;
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::Answer;
 use crate::services::character_details::{owner_columns, owner_row};
 use crate::services::corporation_details::station_systems;
-use crate::services::inventory::naming::location_values;
+use crate::services::inventory::naming::{find_name, location_values};
 use crate::services::market::average_prices;
 use crate::services::values::{set, text};
 
@@ -64,8 +64,8 @@ fn owners(call: &Call, server: &Server) -> Answer {
     ]))
 }
 
-/// Names for a list of places, laid out like the owners. A ship is a place, since things can be
-/// in it. The client has the names of stations and solar systems itself.
+/// Names for a list of places, laid out like the owners. Ships and containers are places, since
+/// things can be in them. The client has the names of stations and solar systems itself.
 fn locations(call: &Call, server: &Server) -> Answer {
     let ids = match first_list(&call.args) {
         Some(ids) => ids,
@@ -87,10 +87,10 @@ fn locations(call: &Call, server: &Server) -> Answer {
             continue;
         }
 
-        match ships::find_name(&database, &server.game_data, id) {
+        match find_name(&database, &server.game_data, id) {
             Ok(Some(name)) => rows.push(PyValue::PyTuple(location_values(id, &name))),
             Ok(None) => println!("The client asked for the name of place {id}, which is unknown"),
-            Err(error) => println!("Couldn't load the name of ship {id}: {error}"),
+            Err(error) => println!("Couldn't load the name of place {id}: {error}"),
         }
     }
 

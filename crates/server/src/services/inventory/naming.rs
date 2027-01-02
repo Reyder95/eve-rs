@@ -1,21 +1,23 @@
-//! The names players give their ships.
+//! The names players give their ships and containers.
 
 use rusqlite::Connection;
 use static_data::StaticData;
 use wire::PyValue;
 
 use crate::characters::saved::Character;
+use crate::characters::ships;
 use crate::client::Server;
 use crate::items;
 use crate::packet::Call;
 use crate::services::Answer;
+use crate::services::inventory::containers::is_container;
 use crate::services::inventory::places::{Problem, find_item, is_ship, refusal, refused, type_of};
 use crate::services::values::{integer_at, text, text_at};
 
 /// In characters. The client's window for it has the same limit.
 const LONGEST_NAME: usize = 100;
 
-/// Renames a ship: (the ship, its new name).
+/// Renames a ship or container: (the item, its new name).
 pub fn set_label(call: &Call, character: &Character, server: &Server) -> Answer {
     let id = match integer_at(&call.args, 0) {
         Some(id) => id,
@@ -47,21 +49,43 @@ fn rename(
     id: i64,
     name: &str,
 ) -> Result<String, Problem> {
-    let ship = find_item(database, character, id)?;
-    let ship_type = type_of(&ship, game_data)?;
+    let item = find_item(database, character, id)?;
+    let item_type = type_of(&item, game_data)?;
 
-    if !ship.assembled || !is_ship(ship_type, game_data) {
-        return Err(refused("Only assembled ships can be renamed."));
+    if !item.assembled || !(is_ship(item_type, game_data) || is_container(item_type)) {
+        return Err(refused(
+            "Only assembled ships and containers can be renamed.",
+        ));
     }
 
     let name = clean_name(name)?;
 
     if name.is_empty() {
-        return Err(refused("A ship's name can't be empty."));
+        return Err(refused("A name can't be empty."));
     }
 
     items::rename(database, id, &name)?;
     Ok(name)
+}
+
+/// The name of an item that other items can be in. Without one of its own, a container is called
+/// after its type. None if the item doesn't exist.
+pub fn find_name(
+    database: &Connection,
+    game_data: &StaticData,
+    id: i64,
+) -> rusqlite::Result<Option<String>> {
+    let Some(item) = items::find(database, id)? else {
+        return Ok(None);
+    };
+
+    match game_data.types.get(&item.type_id) {
+        Some(item_type) if is_container(item_type) => {
+            let name = items::find_name(database, id)?;
+            Ok(Some(name.unwrap_or_else(|| item_type.name.clone())))
+        }
+        _ => ships::find_name(database, game_data, id),
+    }
 }
 
 /// The name without line breaks, or spaces around it. It can be empty.
@@ -69,7 +93,7 @@ pub fn clean_name(name: &str) -> Result<String, Problem> {
     let name = name.replace(['\r', '\n'], " ").trim().to_string();
 
     if name.chars().count() > LONGEST_NAME {
-        let reason = format!("A ship's name can't be longer than {LONGEST_NAME} characters.");
+        let reason = format!("A name can't be longer than {LONGEST_NAME} characters.");
         return Err(Problem::Refused(reason));
     }
 
@@ -83,7 +107,7 @@ pub fn name_notice(id: i64, name: &str) -> PyValue {
     PyValue::PyTuple(vec![text("evelocations"), values])
 }
 
-/// A ship's name the way the client keeps it, as a place. Ships don't say which solar system
+/// An item's name the way the client keeps it, as a place. Items don't say which solar system
 /// they're in, or where.
 pub fn location_values(id: i64, name: &str) -> Vec<PyValue> {
     vec![
@@ -101,8 +125,8 @@ pub fn location_values(id: i64, name: &str) -> Vec<PyValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::characters::ships;
     use crate::items::HANGAR_FLAG;
+    use crate::services::inventory::containers::tests::bob_with_crate;
     use crate::services::inventory::moving::tests::{
         SHIP_ID, STATION_ID, ask, bob, bob_with_rope, number, refused_with,
     };
@@ -119,7 +143,7 @@ mod tests {
 
     fn saved_name(server: &Server, id: i64) -> String {
         let database = server.lock_database();
-        let name = ships::find_name(&database, &server.game_data, id).unwrap();
+        let name = find_name(&database, &server.game_data, id).unwrap();
 
         name.unwrap()
     }
@@ -139,6 +163,15 @@ mod tests {
 
         assert_eq!(answer, expected);
         assert_eq!(saved_name(&server, SHIP_ID), "Søren's boat");
+    }
+
+    #[test]
+    fn a_container_is_called_after_its_type_until_it_is_renamed() {
+        let (server, caller, _, crate_id) = bob_with_crate(1);
+        assert_eq!(saved_name(&server, crate_id), "Crate");
+
+        ask(&rename_call(crate_id, "Spare Rope"), &caller, &server);
+        assert_eq!(saved_name(&server, crate_id), "Spare Rope");
     }
 
     #[test]
@@ -166,13 +199,17 @@ mod tests {
         let too_long = "é".repeat(LONGEST_NAME + 1);
 
         let cases = [
-            (rope.id, "Ropey", "Only assembled ships can be renamed."),
+            (
+                rope.id,
+                "Ropey",
+                "Only assembled ships and containers can be renamed.",
+            ),
             (someone_elses, "Mine", "This item belongs to someone else."),
-            (SHIP_ID, " \n ", "A ship's name can't be empty."),
+            (SHIP_ID, " \n ", "A name can't be empty."),
             (
                 SHIP_ID,
                 &too_long,
-                "A ship's name can't be longer than 100 characters.",
+                "A name can't be longer than 100 characters.",
             ),
         ];
 
