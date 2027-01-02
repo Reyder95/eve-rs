@@ -7,7 +7,8 @@ use quick_xml::escape::escape;
 use serde_json::{Value, json};
 
 use super::Member;
-use super::player_channels::{self, PlayerChannel};
+use super::player_channels::rights::Standing;
+use super::player_channels::{self, Access, PlayerChannel};
 use crate::handshake::GM_ROLES;
 
 /// The name of the chat server. It's only used in the addresses of players and channels, and doesn't
@@ -23,6 +24,15 @@ pub const DISCO_INFO: &str = "http://jabber.org/protocol/disco#info";
 pub const DISCO_ITEMS: &str = "http://jabber.org/protocol/disco#items";
 pub const MUC_ADMIN: &str = "http://jabber.org/protocol/muc#admin";
 pub const MUC_OWNER: &str = "http://jabber.org/protocol/muc#owner";
+pub const RESTRICTION: &str = "urn:xmpp:expiring_record";
+pub const RESTRICTED: &str = "urn:xmpp:expiring_record#search";
+
+/// The fields of a channel's settings. A channel where members can't speak by default is moderated.
+pub const ROOM_NAME: &str = "muc#roomconfig_roomname";
+pub const HAS_PASSWORD: &str = "muc#roomconfig_passwordprotectedroom";
+pub const PASSWORD: &str = "muc#roomconfig_roomsecret";
+pub const MEMBERS_ONLY: &str = "muc#roomconfig_membersonly";
+pub const MEMBERS_SPEAK: &str = "members_by_default";
 
 /// The answer to a client that opens the document, with what it can do next.
 pub fn opening(signed_in: bool) -> String {
@@ -75,6 +85,13 @@ pub fn not_supported(request_id: &str) -> String {
     )
 }
 
+/// The player can't do that, or the channel doesn't allow it.
+pub fn refused(request_id: &str) -> String {
+    let id = safe(request_id);
+
+    format!("<iq type='error' id='{id}'><error code='403' type='auth'><forbidden/></error></iq>")
+}
+
 /// The player is online. The client's login isn't finished until it gets this.
 pub fn online(character_id: i64) -> String {
     let address = player(character_id);
@@ -82,9 +99,9 @@ pub fn online(character_id: i64) -> String {
 }
 
 /// Someone joined the channel. In Local the server's admin says so, like when they leave.
-pub fn arrived(channel: &str, member: &Member) -> String {
+pub fn arrived(channel: &str, member: &Member, standing: &Standing) -> String {
     if !channel.starts_with("local_") {
-        return present(channel, member);
+        return present(channel, member, standing);
     }
 
     let command = json!({
@@ -102,30 +119,37 @@ pub fn arrived(channel: &str, member: &Member) -> String {
     from_admin(channel, &command)
 }
 
-/// Someone is in the channel.
-pub fn present(channel: &str, member: &Member) -> String {
-    presence(channel, member, "", "")
+/// Someone is in the channel, or what they can do in it changed.
+pub fn present(channel: &str, member: &Member, standing: &Standing) -> String {
+    presence(channel, member, standing, "", "")
 }
 
 /// The answer to a player who joins the channel.
-pub fn joined(channel: &str, member: &Member, request_id: &str) -> String {
+pub fn joined(channel: &str, member: &Member, standing: &Standing, request_id: &str) -> String {
     let id = format!(" id='{}'", safe(request_id));
-    presence(channel, member, &id, "<status code='110'/>")
+    presence(channel, member, standing, &id, "<status code='110'/>")
 }
 
-fn presence(channel: &str, member: &Member, id: &str, status: &str) -> String {
+fn presence(channel: &str, member: &Member, standing: &Standing, id: &str, status: &str) -> String {
     let from = in_channel(channel, member.character_id);
     let corporation_id = member.corporation_id;
     let address = player(member.character_id);
     let info = safe(&info(member));
     let role = role(member);
 
+    let (channel_role, reason) = match standing {
+        Standing::Owner | Standing::Operator => ("moderator", String::new()),
+        Standing::Listener(reason) => ("visitor", format!("<reason>{}</reason>", safe(reason))),
+        Standing::Speaker | Standing::ShutOut => ("participant", String::new()),
+    };
+
     format!(
         "<presence from='{from}'{id}>\
         <eve_user_data info='{info}' corpid='{corporation_id}' role='{role}' warfactionid='0' \
         allianceid='0'/>\
         <x xmlns='{MUC_USER}'>\
-        <item affiliation='member' role='participant' jid='{address}'/>{status}</x></presence>"
+        <item affiliation='member' role='{channel_role}' jid='{address}'>{reason}</item>\
+        {status}</x></presence>"
     )
 }
 
@@ -154,6 +178,29 @@ pub fn can_not_join(channel: &str, character_id: i64, request_id: &str) -> Strin
     format!(
         "<presence from='{from}' id='{id}' type='error'><error code='403' type='auth'>\
         <forbidden/></error></presence>"
+    )
+}
+
+/// The player is banned from a player's channel, or isn't a member. The client of a GM becomes an
+/// owner of the channel then and tries again, which it only does for this code.
+pub fn shut_out(channel: &str, character_id: i64, request_id: &str) -> String {
+    let from = in_channel(&safe(channel), character_id);
+    let id = safe(request_id);
+
+    format!(
+        "<presence from='{from}' id='{id}' type='error'><error code='407' type='auth'>\
+        <registration-required/></error></presence>"
+    )
+}
+
+/// The password is missing or wrong. The client asks the player for it and tries again.
+pub fn needs_password(channel: &str, character_id: i64, request_id: &str) -> String {
+    let from = in_channel(&safe(channel), character_id);
+    let id = safe(request_id);
+
+    format!(
+        "<presence from='{from}' id='{id}' type='error'><error code='401' type='auth'>\
+        <not-authorized/></error></presence>"
     )
 }
 
@@ -210,13 +257,36 @@ pub fn can_not_speak(channel: &str, character_id: i64, message_id: &str) -> Stri
     )
 }
 
-/// Someone invites the player to the channel.
-pub fn invited(channel: &str, from: i64) -> String {
+/// The channel's message of the day.
+pub fn message_of_the_day(channel: &str, text: &str) -> String {
+    let text = safe(text);
+
+    format!(
+        "<message from='{channel}@conference.{DOMAIN}/admin' type='groupchat'>\
+        <subject>{text}</subject></message>"
+    )
+}
+
+/// Tells the client to load the name of the channel again.
+pub fn settings_changed(channel: &str) -> String {
+    format!(
+        "<message from='{channel}@conference.{DOMAIN}/admin' type='groupchat'>\
+        <x xmlns='{MUC_USER}'><status code='104'/></x></message>"
+    )
+}
+
+/// Someone invites the player to the channel. The client remembers the password, and joins with it
+/// instead of asking the player.
+pub fn invited(channel: &str, from: i64, password: Option<&str>) -> String {
     let from = player(from);
+
+    let password = password.map_or(String::new(), |it| {
+        format!("<password>{}</password>", safe(it))
+    });
 
     format!(
         "<message from='{channel}@conference.{DOMAIN}'><x xmlns='{MUC_USER}'>\
-        <invite from='{from}'/></x></message>"
+        <invite from='{from}'/>{password}</x></message>"
     )
 }
 
@@ -253,20 +323,42 @@ pub fn channel_name(request_id: &str, name: &str) -> String {
     )
 }
 
-/// A list of channels. The client shows the ones a player owns separately.
-pub fn channels(request_id: &str, channels: &[PlayerChannel], character_id: i64) -> String {
+/// What an owner can change about a channel. The password itself isn't included.
+pub fn settings(channel: &PlayerChannel, request_id: &str) -> String {
+    let id = safe(request_id);
+    let from = player_channels::channel(channel.id);
+    let name = safe(&channel.name);
+
+    let fields: String = [
+        (HAS_PASSWORD, channel.password.is_some()),
+        (MEMBERS_ONLY, channel.access == Access::MembersOnly),
+        (MEMBERS_SPEAK, channel.access != Access::Moderated),
+    ]
+    .iter()
+    .map(|(field, value)| {
+        let value = i64::from(*value);
+        format!("<field var='{field}' type='boolean'><value>{value}</value></field>")
+    })
+    .collect();
+
+    format!(
+        "<iq type='result' id='{id}' from='{from}@conference.{DOMAIN}'>\
+        <query xmlns='{MUC_OWNER}'><x xmlns='jabber:x:data' type='form'>\
+        <field var='{ROOM_NAME}' type='text-single'><value>{name}</value></field>\
+        {fields}</x></query></iq>"
+    )
+}
+
+/// A list of channels, and whether the player owns them. The client shows those separately.
+pub fn channels(request_id: &str, channels: &[(PlayerChannel, bool)]) -> String {
     let id = safe(request_id);
 
     let items: String = channels
         .iter()
-        .map(|it| {
+        .map(|(it, owned)| {
             let channel = player_channels::channel(it.id);
             let name = safe(&it.name);
-            let rights = if it.owner_id == character_id {
-                "owner"
-            } else {
-                "none"
-            };
+            let rights = if *owned { "owner" } else { "none" };
 
             format!("<item jid='{channel}@conference.{DOMAIN}' name='{name}' node='{rights}'/>")
         })
@@ -278,16 +370,19 @@ pub fn channels(request_id: &str, channels: &[PlayerChannel], character_id: i64)
     )
 }
 
-/// The players with some right in a channel: one, or nobody.
-pub fn players(channel: &str, request_id: &str, character_id: Option<i64>) -> String {
+/// The characters and corporations with some right in a channel.
+pub fn players(channel: &str, request_id: &str, ids: &[i64]) -> String {
     let channel = safe(channel);
     let id = safe(request_id);
 
-    let item = character_id.map_or(String::new(), |it| format!("<item jid='{}'/>", player(it)));
+    let items: String = ids
+        .iter()
+        .map(|it| format!("<item jid='{}'/>", player(*it)))
+        .collect();
 
     format!(
         "<iq type='result' id='{id}' from='{channel}@conference.{DOMAIN}'>\
-        <query xmlns='{MUC_ADMIN}'>{item}</query></iq>"
+        <query xmlns='{MUC_ADMIN}'>{items}</query></iq>"
     )
 }
 
@@ -324,20 +419,33 @@ mod tests {
         let expected = "<presence from='local_200@conference.eve-rs/1' id='id3'>\
             <eve_user_data info='[1,&quot;Bob&quot;,1386,0,null]' corpid='5' role='0' \
             warfactionid='0' allianceid='0'/><x xmlns='http://jabber.org/protocol/muc#user'>\
-            <item affiliation='member' role='participant' jid='1@eve-rs/eveclient'/>\
+            <item affiliation='member' role='participant' jid='1@eve-rs/eveclient'></item>\
             <status code='110'/></x></presence>";
 
-        assert_eq!(joined("local_200", &bob(), "id3"), expected);
+        let speaker = Standing::Speaker;
+        assert_eq!(joined("local_200", &bob(), &speaker, "id3"), expected);
+
+        let muted = present(
+            "player_1",
+            &bob(),
+            &Standing::Listener("<loud>".to_string()),
+        );
+        assert!(muted.contains("role='visitor'"));
+        assert!(muted.contains("<reason>&lt;loud&gt;</reason>"));
+
+        let operator = present("player_1", &bob(), &Standing::Operator);
+        assert!(operator.contains("role='moderator'"));
     }
 
     #[test]
     fn arriving_is_different_in_local() {
         let gm = Member { gm: true, ..bob() };
+        let in_corporation = arrived("corp_5", &gm, &Standing::Speaker);
 
-        assert_eq!(arrived("corp_5", &gm), present("corp_5", &gm));
-        assert!(present("corp_5", &gm).contains("role='18014398509486080'"));
+        assert_eq!(in_corporation, present("corp_5", &gm, &Standing::Speaker));
+        assert!(in_corporation.contains("role='18014398509486080'"));
 
-        let message = arrived("local_200", &gm);
+        let message = arrived("local_200", &gm, &Standing::Speaker);
         let start = "<message from='local_200@conference.eve-rs/admin' type='groupchat'><body>";
         let body = message.strip_prefix(start).unwrap();
         let body = body.strip_suffix("</body></message>").unwrap();

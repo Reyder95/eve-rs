@@ -7,7 +7,8 @@ use crate::characters::saved;
 use crate::client::Server;
 use crate::packet::Call;
 use crate::services::Answer;
-use crate::services::values::{argument, integer_named, named, text_at};
+use crate::services::character_details::character_type;
+use crate::services::values::{argument, integer_named, key_val, named, text, text_at};
 
 /// The kinds of result, by the client's numbers. Agents, alliances, factions and structures don't
 /// exist yet.
@@ -18,6 +19,9 @@ const SOLAR_SYSTEM: i64 = 7;
 const REGION: i64 = 8;
 const STATION: i64 = 9;
 const ITEM_TYPE: i64 = 10;
+
+/// The item type of every corporation.
+const CORPORATION_TYPE: i64 = 2;
 
 /// The most results of one kind. The client says there are too many from this number on.
 const MOST_RESULTS: usize = 500;
@@ -53,8 +57,49 @@ pub fn call(call: &Call, server: &Server) -> Answer {
         // The ones the player can declare war on. NPC corporations can't be, and there are no
         // others yet
         "LookupWarableCorporationsOrAlliances" => Answer::Result(PyValue::PyList(vec![])),
+        "LookupOwners" => owners(call, server),
         _ => Answer::Unhandled,
     }
+}
+
+/// The characters and corporations with a name, for windows where the player picks one.
+fn owners(call: &Call, server: &Server) -> Answer {
+    let Some(typed) = text_at(&call.args, 0) else {
+        return Answer::Unhandled;
+    };
+
+    let search = Search::new(&typed, Rule::WordStarts);
+
+    let owner = |id: i64, name: &str, type_id: i64| {
+        key_val(vec![
+            ("ownerID", PyValue::PyInteger(id)),
+            ("ownerName", text(name)),
+            ("typeID", PyValue::PyInteger(type_id)),
+        ])
+    };
+
+    let mut owners = Vec::new();
+    let character_ids = find(CHARACTER, &search, server);
+    let database = server.lock_database();
+
+    for id in character_ids {
+        match saved::find(&database, id) {
+            Ok(Some(character)) => {
+                let type_id = character_type(character.bloodline_id);
+                owners.push(owner(id, &character.name, type_id));
+            }
+            Ok(None) => {}
+            Err(error) => println!("Couldn't load character {id}: {error}"),
+        }
+    }
+
+    for id in find(CORPORATION, &search, server) {
+        if let Some(corporation) = server.game_data.corporations.get(&id) {
+            owners.push(owner(id, &corporation.name, CORPORATION_TYPE));
+        }
+    }
+
+    Answer::Result(PyValue::PyList(owners))
 }
 
 /// A list of IDs for each kind. The client sorts them by name.
@@ -302,7 +347,6 @@ impl Search {
 mod tests {
     use super::*;
     use crate::services::tests::{ACCOUNT_ID, call_to, create_character, server};
-    use crate::services::values::text;
 
     fn ask(server: &Server, method: &str, typed: &str, kinds: Vec<i64>) -> Answer {
         let call = Call {
@@ -364,6 +408,33 @@ mod tests {
 
         let without_npcs = super::call(&call, &server);
         assert_eq!(without_npcs, Answer::Result(id_list(vec![bob])));
+    }
+
+    #[test]
+    fn owners_have_a_name_and_a_type() {
+        let server = server();
+        create_character(&server.lock_database(), ACCOUNT_ID, "Boat Bob");
+
+        let lookup = |args| {
+            let call = Call {
+                args: PyValue::PyTuple(args),
+                ..call_to("lookupSvc", "LookupOwners")
+            };
+
+            super::call(&call, &server)
+        };
+
+        let Answer::Result(PyValue::PyList(found)) = lookup(vec![text("boat")]) else {
+            panic!("there's no list");
+        };
+
+        assert_eq!(found.len(), 2);
+        assert!(found[0].to_string().contains("b\"Boat Bob\""));
+        assert!(found[1].to_string().contains("b\"Boat Club\""));
+
+        let nobody = lookup(vec![text("nobody")]);
+        assert_eq!(nobody, Answer::Result(PyValue::PyList(vec![])));
+        assert_eq!(lookup(vec![]), Answer::Unhandled);
     }
 
     #[test]

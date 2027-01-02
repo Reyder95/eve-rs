@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use rusqlite::Connection;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::Receiver;
@@ -13,8 +14,10 @@ use tokio::time::timeout;
 use tokio_rustls::TlsAcceptor;
 
 use super::outbox::Outbox;
+use super::player_channels::password;
+use super::player_channels::rights::Standing;
 use super::reader::{Element, Received, StanzaReader};
-use super::{DOMAIN, Speaker, channels, player_channels, private, queries, stanzas};
+use super::{DOMAIN, Speaker, channels, management, player_channels, private, queries, stanzas};
 use crate::accounts;
 use crate::characters::saved::{self, Character};
 use crate::client::Server;
@@ -185,12 +188,14 @@ impl Session<'_> {
 
         let id = stanza.attribute("id");
         let request = stanza.children.first().map_or("", |it| it.name.as_str());
+        let member = &player.speaker.member;
 
         let answer = match request {
             "bind" => stanzas::bound(id, player.character.id),
             "session" => stanzas::done(id),
             "query"
-                if let Some(answer) = queries::answer(stanza, player.character.id, self.server) =>
+                if let Some(answer) =
+                    queries::answer(stanza, &player.joined, member, self.server) =>
             {
                 answer
             }
@@ -224,7 +229,14 @@ impl Session<'_> {
             return;
         }
 
-        if let Err(refused) = player.join(channel, stanza.attribute("id"), self.server) {
+        let password = stanza
+            .child("x")
+            .and_then(|it| it.child("password"))
+            .map_or("", |it| it.text.as_str());
+
+        let id = stanza.attribute("id");
+
+        if let Err(refused) = player.join(channel, id, password, self.server) {
             println!("Chat: {} can't join that channel", player.character.name);
             self.outbox.send(refused);
             return;
@@ -248,7 +260,26 @@ impl Session<'_> {
         {
             let id = stanza.attribute("id");
             let rooms = &self.server.chat.rooms;
+
+            if rooms.is_listener(channel, player.character.id) {
+                management::recheck(channel, &player.speaker.member, self.server);
+            }
+
             rooms.speak(channel, &player.speaker, id, &body.text);
+            return;
+        }
+
+        if let Some(channel) = channel
+            && let Some(subject) = stanza.child("subject")
+        {
+            let member = &player.speaker.member;
+
+            if !management::set_message(channel, &subject.text, member, self.server) {
+                let id = stanza.attribute("id");
+                let refused = stanzas::can_not_speak(channel, member.character_id, id);
+                self.outbox.send(refused);
+            }
+
             return;
         }
 
@@ -269,7 +300,7 @@ impl Session<'_> {
         if let Some(invite) = about.child("invite")
             && let Some(to) = character_in(invite.attribute("to"))
         {
-            chat.invite(channel, from, to);
+            management::invite(channel, from, to, self.server);
             return true;
         }
 
@@ -308,27 +339,19 @@ impl Session<'_> {
 
 impl Player {
     /// Gives the answer for the client if the player can't join.
-    fn join(&self, channel: &str, request_id: &str, server: &Server) -> Result<(), String> {
-        let character = &self.character;
-        let rooms = &server.chat.rooms;
-
-        if let Some(id) = player_channels::id(channel) {
-            // Locked until the player is in, so the channel isn't deleted in between
-            let database = server.lock_database();
-
-            let exists = player_channels::find(&database, id).unwrap_or_else(|error| {
-                println!("Chat: couldn't load {channel}: {error}");
-                None
-            });
-
-            if exists.is_none() {
-                return Err(stanzas::no_such_channel(channel, character.id, request_id));
-            }
-
-            rooms.join(channel, &self.speaker, request_id);
-            return Ok(());
+    fn join(
+        &self,
+        channel: &str,
+        request_id: &str,
+        password: &str,
+        server: &Server,
+    ) -> Result<(), String> {
+        if player_channels::id(channel).is_some() {
+            return self.join_player_channel(channel, request_id, password, server);
         }
 
+        let character = &self.character;
+        let rooms = &server.chat.rooms;
         let always_in = channels(character, &server.game_data);
         let allowed = private::is_private(channel) || always_in.iter().any(|it| it == channel);
 
@@ -337,6 +360,75 @@ impl Player {
         }
 
         Err(stanzas::can_not_join(channel, character.id, request_id))
+    }
+
+    /// Like `join`, for a channel that a player created.
+    fn join_player_channel(
+        &self,
+        name: &str,
+        request_id: &str,
+        password: &str,
+        server: &Server,
+    ) -> Result<(), String> {
+        let member = &self.speaker.member;
+        let rooms = &server.chat.rooms;
+        let already_in = rooms.is_in(name, &self.speaker);
+
+        let find = |database: &Connection| {
+            management::find(database, name, member).ok_or_else(|| {
+                // Until then the client doesn't let the player create a channel with that name
+                let text = "This channel no longer exists. Right-click it in Chat Channels and \
+                    pick Forget Channel to remove it.";
+
+                management::tell(&[member.character_id], text.to_string(), server);
+                stanzas::no_such_channel(name, member.character_id, request_id)
+            })
+        };
+
+        // Checked while the database isn't locked, since it takes a while
+        let (before, _) = find(&server.lock_database())?;
+        let saved = before.password;
+
+        let password_is_right = saved.as_ref().is_none_or(|saved| {
+            let invite_key = password::invite_key(saved, member.character_id);
+
+            !password.is_empty() && (password == invite_key || password::matches(saved, password))
+        });
+
+        // Locked until the player is in, so the channel doesn't change in between
+        let database = server.lock_database();
+        let (channel, standing) = find(&database)?;
+
+        if standing == Standing::ShutOut {
+            return Err(stanzas::shut_out(name, member.character_id, request_id));
+        }
+
+        let skips_password = already_in || standing.is_operator() || channel.password.is_none();
+
+        if !skips_password && !(password_is_right && channel.password == saved) {
+            // The client of a GM has an error when it's asked for a password. When it can't join,
+            // it becomes an owner and tries again
+            if member.gm {
+                return Err(stanzas::shut_out(name, member.character_id, request_id));
+            }
+
+            return Err(stanzas::needs_password(
+                name,
+                member.character_id,
+                request_id,
+            ));
+        }
+
+        // Changes what the others see too, if the player is already in
+        rooms.set_standing(name, member.character_id, standing.clone());
+        rooms.join_as(standing, name, &self.speaker, request_id);
+
+        if !already_in && !channel.message.is_empty() {
+            let message = stanzas::message_of_the_day(name, &channel.message);
+            self.speaker.outbox.send(message);
+        }
+
+        Ok(())
     }
 }
 
@@ -367,8 +459,8 @@ pub(super) fn channel_name(address: &str) -> Option<&str> {
     }
 }
 
-/// The character in an address like `90000001@eve-rs`.
-fn character_in(address: &str) -> Option<i64> {
+/// The character or corporation in an address like `90000001@eve-rs`.
+pub(super) fn character_in(address: &str) -> Option<i64> {
     let (character_id, _) = address.split_once('@')?;
     character_id.parse().ok()
 }
@@ -377,6 +469,7 @@ fn character_in(address: &str) -> Option<i64> {
 mod tests {
     use super::*;
     use crate::handshake::GM_ROLES;
+    use crate::presence::Event;
     use crate::services::tests::{ACCOUNT_ID, create_character, server};
     use tokio::io::{AsyncReadExt, DuplexStream};
 
@@ -689,6 +782,355 @@ mod tests {
             .await;
         ann.answer("decline", "player_1", bob_id, "rejected").await;
         bob.expect("<decline").await;
+    }
+
+    const BOATS: &str = "player_1@conference.eve-rs";
+
+    /// Bob, who created a channel, and Ann. Both are in it.
+    async fn bob_and_ann_in_boats(server: &Arc<Server>) -> (Client, Client) {
+        let mut bob = Client::sign_in(server, "Bob").await;
+        let mut ann = Client::sign_in(server, "Ann").await;
+        player_channels::create(&server.lock_database(), bob.id, "Boats").unwrap();
+
+        bob.join("player_1").await;
+        bob.expect("role='moderator'").await;
+        ann.join("player_1").await;
+        ann.expect("role='participant'").await;
+        (bob, ann)
+    }
+
+    fn settings(fields: &[(&str, &str)]) -> String {
+        let fields: String = fields
+            .iter()
+            .map(|(field, value)| format!("<field var='{field}'><value>{value}</value></field>"))
+            .collect();
+
+        format!(
+            "<query xmlns='http://jabber.org/protocol/muc#owner'>\
+            <x xmlns='jabber:x:data' type='submit'>{fields}</x></query>"
+        )
+    }
+
+    fn rights(affiliation: &str, id: i64) -> String {
+        format!(
+            "<query xmlns='http://jabber.org/protocol/muc#admin'>\
+            <item affiliation='{affiliation}' jid='{id}@eve-rs'/></query>"
+        )
+    }
+
+    fn role(role: &str, id: i64) -> String {
+        format!(
+            "<query xmlns='http://jabber.org/protocol/muc#admin'>\
+            <item nick='{id}' role='{role}'><reason>loud</reason></item></query>"
+        )
+    }
+
+    fn restriction(action: &str, category: &str, duration: &str, id: i64) -> String {
+        format!(
+            "<query xmlns='urn:xmpp:expiring_record' jid='{id}@eve-rs' room='{BOATS}' \
+            duration='{duration}' action='{action}' category='{category}'/>"
+        )
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_changes_the_settings() {
+        let server = Arc::new(server());
+        let (mut bob, mut ann) = bob_and_ann_in_boats(&server).await;
+        let ask = "<query xmlns='http://jabber.org/protocol/muc#owner'/>";
+        let ships = settings(&[("muc#roomconfig_roomname", "Ships")]);
+        let mut events = server.presence.enter(ann.id, 1).events;
+
+        ann.ask("get", BOATS, ask).await;
+        ann.expect("code='403'").await;
+        ann.ask("set", BOATS, &ships).await;
+        ann.expect("code='403'").await;
+
+        bob.ask("get", BOATS, ask).await;
+        bob.expect("muc#roomconfig_membersonly' type='boolean'><value>0<")
+            .await;
+
+        bob.ask("set", BOATS, &ships).await;
+        bob.expect("type='result' id='id5'").await;
+        ann.expect("<status code='104'/>").await;
+
+        // Ann's list of channels has the new name
+        assert_eq!(events.recv().await, Some(Event::ChannelRenamed));
+        let mine = "<query xmlns='http://jabber.org/protocol/disco#items' node='forme'/>";
+        ann.ask("get", "conference.eve-rs", mine).await;
+        ann.expect("name='Ships' node='none'").await;
+
+        // A name that's taken, and one that isn't allowed
+        player_channels::create(&server.lock_database(), ann.id, "Boats").unwrap();
+
+        for name in ["Boats", "&lt;b&gt;"] {
+            let taken = settings(&[("muc#roomconfig_roomname", name)]);
+            bob.ask("set", BOATS, &taken).await;
+            bob.expect("code='403'").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_password_is_needed_to_join() {
+        let server = Arc::new(server());
+        let (mut bob, mut ann) = bob_and_ann_in_boats(&server).await;
+
+        let password = settings(&[
+            ("muc#roomconfig_passwordprotectedroom", "1"),
+            ("muc#roomconfig_roomsecret", "dinghy"),
+        ]);
+
+        bob.ask("set", BOATS, &password).await;
+        bob.expect("type='result' id='id5'").await;
+
+        // Nobody has to enter it while they're in the channel
+        ann.join("player_1").await;
+        ann.expect("id='id3'").await;
+        ann.expect("code='110'").await;
+
+        let ann_id = ann.id;
+        ann.send(&format!(
+            "<presence to='{BOATS}/{ann_id}' type='unavailable'/>"
+        ))
+        .await;
+
+        let join = |password: &str| {
+            format!(
+                "<presence id='id3' to='{BOATS}/{ann_id}'><x><password>{password}</password></x>\
+                </presence>"
+            )
+        };
+
+        ann.join("player_1").await;
+        ann.expect("code='401'").await;
+        ann.send(&join("rope")).await;
+        ann.expect("code='401'").await;
+        ann.send(&join("dinghy")).await;
+        ann.expect("code='110'").await;
+
+        // An invited player joins with the key in the invite, and nobody else can use it
+        let mut carl = Client::sign_in(&server, "Carl").await;
+        let carl_id = carl.id;
+        bob.answer("invite", "player_1", carl_id, "").await;
+        carl.expect("<password>").await;
+        carl.expect("</password>").await;
+
+        let boats = player_channels::find(&server.lock_database(), 1).unwrap();
+        let saved = boats.unwrap().password.unwrap();
+
+        carl.send(&join(&password::invite_key(&saved, ann_id)))
+            .await;
+        carl.expect("code='401'").await;
+        carl.send(&join(&password::invite_key(&saved, carl_id)))
+            .await;
+        carl.expect("code='110'").await;
+    }
+
+    #[tokio::test]
+    async fn a_gm_is_not_asked_for_a_password() {
+        let server = Arc::new(server());
+        let (mut bob, _ann) = bob_and_ann_in_boats(&server).await;
+        let password = settings(&[("muc#roomconfig_roomsecret", "dinghy")]);
+
+        bob.ask("set", BOATS, &password).await;
+        bob.expect("type='result' id='id5'").await;
+
+        accounts::set_gm(&server.lock_database(), ACCOUNT_ID, true).unwrap();
+        let mut carl = Client::sign_in(&server, "Carl").await;
+        carl.join("player_1").await;
+        carl.expect("code='407'").await;
+
+        assert!(management::grant_ownership("player_1", carl.id, &server));
+        carl.join("player_1").await;
+        carl.expect("role='moderator'").await;
+    }
+
+    #[tokio::test]
+    async fn only_members_join_a_closed_channel() {
+        let server = Arc::new(server());
+        let (mut bob, mut ann) = bob_and_ann_in_boats(&server).await;
+        let (bob_id, ann_id) = (bob.id, ann.id);
+
+        let closed = settings(&[
+            ("muc#roomconfig_membersonly", "1"),
+            ("members_by_default", "1"),
+        ]);
+
+        bob.ask("set", BOATS, &closed).await;
+        ann.expect(&format!("/{ann_id}' type='unavailable'")).await;
+        ann.join("player_1").await;
+        ann.expect("code='407'").await;
+
+        // An operator's invite makes her a member
+        bob.answer("invite", "player_1", ann_id, "").await;
+        ann.expect(&format!("<invite from='{bob_id}@eve-rs")).await;
+        ann.join("player_1").await;
+        ann.expect("code='110'").await;
+
+        // Everyone in a corporation at once
+        bob.ask("set", BOATS, &rights("none", ann_id)).await;
+        ann.expect(&format!("/{ann_id}' type='unavailable'")).await;
+        bob.ask("set", BOATS, &rights("member", 5)).await;
+        bob.expect("type='result' id='id5'").await;
+        bob.expect("type='result' id='id5'").await;
+        bob.expect("type='result' id='id5'").await;
+        ann.join("player_1").await;
+        ann.expect("code='110'").await;
+    }
+
+    #[tokio::test]
+    async fn a_muted_player_can_not_speak() {
+        let server = Arc::new(server());
+        let (mut bob, mut ann) = bob_and_ann_in_boats(&server).await;
+        let ann_id = ann.id;
+
+        bob.ask("set", BOATS, &role("visitor", ann_id)).await;
+        ann.expect("role='visitor'").await;
+        ann.expect("<reason>loud</reason>").await;
+        ann.say("player_1", "hello").await;
+        ann.expect("code='403'").await;
+
+        bob.ask("set", BOATS, &restriction("set", "mute", "60", ann_id))
+            .await;
+
+        let muted = "<query xmlns='http://jabber.org/protocol/muc#admin'>\
+            <item role='visitor'/></query>";
+        bob.ask("get", BOATS, muted).await;
+        bob.expect(&format!("<item jid='{ann_id}@eve-rs")).await;
+
+        // The mute ended, which is only noticed when she speaks
+        player_channels::rights::set_mute_end(&server.lock_database(), 1, ann_id, 1).unwrap();
+        ann.say("player_1", "hello again").await;
+        ann.expect("role='participant'").await;
+        bob.expect("hello again").await;
+    }
+
+    #[tokio::test]
+    async fn a_kicked_player_can_come_back_later() {
+        let server = Arc::new(server());
+        let (mut bob, mut ann) = bob_and_ann_in_boats(&server).await;
+        let ann_id = ann.id;
+        let mut on_screen = server.presence.enter(ann_id, 1).events;
+
+        // What the client sends to kick a player for a minute
+        bob.ask("set", BOATS, &rights("outcast", ann_id)).await;
+        bob.ask("set", "eve-rs", &restriction("set", "ban", "60", ann_id))
+            .await;
+        bob.ask("set", BOATS, &rights("none", ann_id)).await;
+
+        ann.expect(&format!("/{ann_id}' type='unavailable'")).await;
+
+        let text = "You were removed from the channel Boats.".to_string();
+        assert_eq!(on_screen.recv().await, Some(Event::Message(text)));
+
+        let banned = format!(
+            "<query xmlns='urn:xmpp:expiring_record#search' room='{BOATS}' category='ban'/>"
+        );
+        bob.ask("get", "eve-rs", &banned).await;
+        bob.expect(&format!("<item jid='{ann_id}@eve-rs")).await;
+
+        ann.join("player_1").await;
+        ann.expect("code='407'").await;
+
+        bob.ask("set", "eve-rs", &restriction("delete", "ban", "", ann_id))
+            .await;
+        bob.expect("type='result' id='id5'").await;
+        ann.join("player_1").await;
+        ann.expect("code='110'").await;
+    }
+
+    #[tokio::test]
+    async fn operators_can_not_touch_the_owner() {
+        let server = Arc::new(server());
+        let (mut bob, mut ann) = bob_and_ann_in_boats(&server).await;
+        let mut carl = Client::sign_in(&server, "Carl").await;
+        let (bob_id, ann_id, carl_id) = (bob.id, ann.id, carl.id);
+
+        carl.join("player_1").await;
+        carl.expect("code='110'").await;
+        carl.ask("set", BOATS, &rights("outcast", ann_id)).await;
+        carl.expect("code='403'").await;
+
+        bob.ask("set", BOATS, &rights("admin", ann_id)).await;
+        ann.expect("role='moderator'").await;
+
+        let refused = [
+            rights("outcast", bob_id),
+            rights("none", bob_id),
+            role("visitor", bob_id),
+            restriction("set", "ban", "60", bob_id),
+            rights("admin", carl_id),
+            rights("owner", ann_id),
+            rights("member", 99),
+            rights("made-up", carl_id),
+            settings(&[("muc#roomconfig_roomname", "Ann's")]),
+        ];
+
+        for query in refused {
+            let to = if query.contains("expiring") {
+                "eve-rs"
+            } else {
+                BOATS
+            };
+            ann.ask("set", to, &query).await;
+            ann.expect("code='403'").await;
+        }
+
+        ann.ask("set", BOATS, &rights("outcast", carl_id)).await;
+        carl.expect(&format!("/{carl_id}' type='unavailable'"))
+            .await;
+
+        // Not even another owner can remove the one who created it
+        bob.ask("set", BOATS, &rights("owner", ann_id)).await;
+        bob.expect("type='result' id='id5'").await;
+        bob.expect("type='result' id='id5'").await;
+        ann.ask("set", BOATS, &rights("none", bob_id)).await;
+        ann.expect("code='403'").await;
+    }
+
+    #[tokio::test]
+    async fn players_who_join_see_the_message() {
+        let server = Arc::new(server());
+        let (mut bob, mut ann) = bob_and_ann_in_boats(&server).await;
+
+        let message = |text: &str| {
+            format!("<message to='{BOATS}' type='groupchat'><subject>{text}</subject></message>")
+        };
+
+        ann.send(&message("mine")).await;
+        ann.expect("code='403'").await;
+
+        let long = "&lt;b&gt;".repeat(1300);
+        bob.send(&message(&long)).await;
+        ann.expect(&format!("<subject>{long}</subject>")).await;
+
+        bob.send(&message("Ahoy")).await;
+        ann.expect("<subject>Ahoy</subject>").await;
+
+        let mut carl = Client::sign_in(&server, "Carl").await;
+        carl.join("player_1").await;
+        carl.expect("<subject>Ahoy</subject>").await;
+    }
+
+    #[tokio::test]
+    async fn a_deleted_channel_is_explained() {
+        let server = Arc::new(server());
+        let (mut bob, mut ann) = bob_and_ann_in_boats(&server).await;
+        let mut on_screen = server.presence.enter(ann.id, 1).events;
+
+        let delete = "<query xmlns='http://jabber.org/protocol/muc#owner'><destroy/></query>";
+        bob.ask("set", BOATS, delete).await;
+        ann.expect("type='unavailable'").await;
+        let text = "The channel Boats was deleted.".to_string();
+        assert_eq!(on_screen.recv().await, Some(Event::Message(text)));
+
+        ann.join("player_1").await;
+        ann.expect("code='404'").await;
+
+        let Some(Event::Message(text)) = on_screen.recv().await else {
+            panic!("there's no message");
+        };
+
+        assert!(text.starts_with("This channel no longer exists."));
     }
 
     #[tokio::test]

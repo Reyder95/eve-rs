@@ -3,6 +3,7 @@
 
 use wire::PyValue;
 
+use crate::accounts;
 use crate::chat::player_channels::{Created, MOST_OWNED};
 use crate::chat::{self, player_channels};
 use crate::client::Server;
@@ -22,6 +23,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "CreatePrivateChannel" => open_private(call, caller, server),
         "AddCharacterToChannel" => invite(call, caller, server),
         "CreatePlayerOwnedChannel" => create_channel(call, caller, server),
+        "GrantChannelOwnership" => grant_ownership(call, caller, server),
         _ => Answer::Unhandled,
     }
 }
@@ -88,7 +90,28 @@ fn invite(call: &Call, caller: &Caller, server: &Server) -> Answer {
         return Answer::Unhandled;
     };
 
-    server.chat.invite(&channel, character.id, other);
+    chat::invite(&channel, character.id, other, server);
+    Answer::Result(PyValue::PyNone)
+}
+
+/// Lets a GM into any player's channel, as an owner of it: (channel). The client of a GM asks for
+/// it when the channel doesn't let them in, and then tries again.
+fn grant_ownership(call: &Call, caller: &Caller, server: &Server) -> Answer {
+    let (Some(character), Some(channel)) = (&caller.character, text_at(&call.args, 0)) else {
+        return Answer::Unhandled;
+    };
+
+    let is_gm = accounts::is_gm(&server.lock_database(), character.id);
+
+    let is_gm = is_gm.unwrap_or_else(|error| {
+        println!("Couldn't check if {} is a GM: {error}", character.id);
+        false
+    });
+
+    if !is_gm || !chat::grant_ownership(&channel, character.id, server) {
+        return Answer::Refused("You can't become an owner of this channel.".to_string());
+    }
+
     Answer::Result(PyValue::PyNone)
 }
 
@@ -121,7 +144,9 @@ fn create_code(caller: &Caller, server: &Server) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::tests::{answer_in_game, bob_in_game, call_to, caller, server};
+    use crate::services::tests::{
+        ACCOUNT_ID, answer_in_game, bob_in_game, call_to, caller, create_character, server,
+    };
 
     #[test]
     fn the_client_is_sent_to_this_server() {
@@ -165,6 +190,37 @@ mod tests {
         assert_eq!(create(" Boats "), Answer::Result(text("player_1")));
         assert!(matches!(create("boats"), Answer::Refused(_)));
         assert!(matches!(create(" "), Answer::Refused(_)));
+    }
+
+    #[test]
+    fn only_a_gm_gets_into_any_channel() {
+        let (server, caller) = bob_in_game();
+        let ann = create_character(&server.lock_database(), ACCOUNT_ID, "Ann");
+        player_channels::create(&server.lock_database(), ann, "Boats").unwrap();
+
+        let grant = |channel: &str| {
+            let grant = Call {
+                args: PyValue::PyTuple(vec![text(channel)]),
+                ..call_to("XmppChatMgr", "GrantChannelOwnership")
+            };
+
+            call(&grant, &caller, &server)
+        };
+
+        let owned_by_bob = || {
+            let bob = caller.character.as_ref().unwrap().id;
+            player_channels::owned_by(&server.lock_database(), bob).unwrap()
+        };
+
+        assert!(matches!(grant("player_1"), Answer::Refused(_)));
+        assert!(owned_by_bob().is_empty());
+
+        accounts::set_gm(&server.lock_database(), ACCOUNT_ID, true).unwrap();
+        assert_eq!(grant("player_1"), Answer::Result(PyValue::PyNone));
+        assert_eq!(owned_by_bob().len(), 1);
+
+        assert!(matches!(grant("player_2"), Answer::Refused(_)));
+        assert!(matches!(grant("corp_5"), Answer::Refused(_)));
     }
 
     #[test]

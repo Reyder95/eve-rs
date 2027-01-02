@@ -20,6 +20,10 @@ pub enum Event {
     /// A contact left it.
     LoggedOff(i64),
     Notified(Notification),
+    /// A text to show on the screen.
+    Message(String),
+    /// A chat channel the character is in has another name.
+    ChannelRenamed,
 }
 
 struct Present {

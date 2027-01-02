@@ -6,6 +6,7 @@
 pub mod connection;
 pub mod player_channels;
 
+mod management;
 mod outbox;
 mod private;
 mod queries;
@@ -25,6 +26,7 @@ use crate::services::character_details::{character_type, find_location};
 use outbox::Outbox;
 use rooms::Rooms;
 
+pub use management::{grant_ownership, invite};
 pub use stanzas::DOMAIN;
 
 /// The client can't be told to use another one.
@@ -104,13 +106,14 @@ impl Chat {
         Ok(opened.then_some(channel))
     }
 
-    /// Invites a player to a private conversation or a player's channel that `from` is in.
-    pub fn invite(&self, channel: &str, from: i64, to: i64) {
+    /// Invites a player to a private conversation or a player's channel that `from` is in. The key
+    /// is for a channel with a password.
+    fn invite(&self, channel: &str, from: i64, to: i64, key: Option<&str>) {
         let invited = lock(&self.speakers).get(&to).cloned();
 
         match invited {
             Some(speaker) if self.rooms.invite(channel, from, to) => {
-                speaker.outbox.send(stanzas::invited(channel, from));
+                speaker.outbox.send(stanzas::invited(channel, from, key));
             }
             _ => self.decline(channel, to, from, UNREACHABLE),
         }

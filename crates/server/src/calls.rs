@@ -23,6 +23,7 @@ use crate::services::fitting::stat_changes::{self, KnownStats};
 use crate::services::inventory::naming::name_notice;
 use crate::services::inventory::rows::change_notices;
 use crate::services::station::guest_notice;
+use crate::services::values::text;
 use crate::services::wallet::balance_notice;
 use crate::services::{self, Answer, Caller, notifications};
 use crate::session;
@@ -55,6 +56,14 @@ pub struct Client {
 pub enum Event {
     Station(guests::Event),
     Character(presence::Event),
+}
+
+/// Shows a text in the middle of the client's screen for a moment.
+fn screen_message(message: &str) -> (&'static str, PyValue) {
+    let parts = PyValue::PyDict(vec![(text("notify"), text(message))]);
+    let args = PyValue::PyTuple(vec![text("CustomNotify"), parts]);
+
+    ("OnRemoteMessage", args)
 }
 
 /// Waits for the next event, or forever if there won't be one.
@@ -308,6 +317,11 @@ impl Client {
                     presence::Event::LoggedOn(id) => ("OnContactLoggedOn", contact(*id)),
                     presence::Event::LoggedOff(id) => ("OnContactLoggedOff", contact(*id)),
                     presence::Event::Notified(notification) => notifications::notice(notification),
+                    presence::Event::Message(message) => screen_message(message),
+                    // The window with the channels loads its list again
+                    presence::Event::ChannelRenamed => {
+                        ("OnRefreshChannels", PyValue::PyTuple(vec![]))
+                    }
                 };
 
                 self.notify(name, args);

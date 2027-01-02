@@ -8,8 +8,8 @@ use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::{Error, Reader, XmlVersion};
 use tokio::io::{AsyncRead, AsyncReadExt, BufReader, Take};
 
-/// In bytes. A chat line is at most 2,048 characters, before escaping.
-const LONGEST_STANZA: u64 = 16 * 1024;
+/// In bytes. A channel's message is at most 4,000 characters, before escaping.
+const LONGEST_STANZA: u64 = 32 * 1024;
 
 const DEEPEST_ELEMENT: usize = 10;
 
@@ -224,7 +224,8 @@ mod tests {
 
     #[tokio::test]
     async fn bad_messages_are_refused() {
-        let long = "a".repeat(40_000);
+        // The reader is ahead by up to one buffer of 8 KB
+        let long = "a".repeat(LONGEST_STANZA as usize + 10_000);
         let deep = "<a>".repeat(DEEPEST_ELEMENT + 1);
 
         for bad in ["<a></b>", "<a>&made-up;</a>", "<a b=></a>", &deep] {

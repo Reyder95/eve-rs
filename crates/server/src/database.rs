@@ -226,6 +226,27 @@ pub const MIGRATIONS: &[&str] = &[
         name TEXT NOT NULL UNIQUE COLLATE NOCASE
     );
     CREATE INDEX chat_channels_by_owner ON chat_channels (owner_id);",
+    // 24. What a channel's owner sets, and what characters and corporations can do in it. The
+    // password is a salted hash. A mute or a ban without an end lasts until someone removes it.
+    "ALTER TABLE chat_channels ADD COLUMN message TEXT NOT NULL DEFAULT '';
+    ALTER TABLE chat_channels ADD COLUMN access TEXT NOT NULL DEFAULT 'open'
+        CHECK (access IN ('open', 'moderated', 'members'));
+    ALTER TABLE chat_channels ADD COLUMN password BLOB;
+    CREATE TABLE chat_channel_rights (
+        channel_id INTEGER NOT NULL REFERENCES chat_channels (id) ON DELETE CASCADE,
+        subject_id INTEGER NOT NULL,
+        rights TEXT NOT NULL CHECK (rights IN ('owner', 'operator', 'member', 'banned')),
+        PRIMARY KEY (channel_id, subject_id)
+    );
+    CREATE INDEX chat_channel_rights_by_subject ON chat_channel_rights (subject_id);
+    CREATE TABLE chat_channel_restrictions (
+        channel_id INTEGER NOT NULL REFERENCES chat_channels (id) ON DELETE CASCADE,
+        character_id INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('mute', 'ban')),
+        reason TEXT NOT NULL,
+        ends_at INTEGER,
+        PRIMARY KEY (channel_id, character_id, kind)
+    );",
 ];
 
 #[derive(Debug)]

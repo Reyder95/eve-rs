@@ -1,4 +1,8 @@
-//! The channels players create. They're saved, and anyone who knows the name can join.
+//! The channels players create. They're saved, and anyone who knows the name can join, unless the
+//! owner closes the channel or sets a password.
+
+pub mod password;
+pub mod rights;
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -10,11 +14,39 @@ pub const MOST_OWNED: i64 = 10;
 /// The client's field for the name doesn't take more characters.
 const LONGEST_NAME: usize = 60;
 
-#[derive(Debug, PartialEq)]
+const SELECT: &str = "SELECT id, owner_id, name, message, access, password FROM chat_channels";
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlayerChannel {
     pub id: i64,
+    /// Who created it. This character always stays an owner.
     pub owner_id: i64,
     pub name: String,
+    /// The message of the day. It can have formatting tags.
+    pub message: String,
+    pub access: Access,
+    /// A salted hash. None lets everyone in without one.
+    pub password: Option<Vec<u8>>,
+}
+
+/// What players without any rights in the channel can do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Access {
+    Open,
+    /// They can join, but not speak.
+    Moderated,
+    /// They can't join.
+    MembersOnly,
+}
+
+impl Access {
+    fn name(self) -> &'static str {
+        match self {
+            Access::Open => "open",
+            Access::Moderated => "moderated",
+            Access::MembersOnly => "members",
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -64,35 +96,69 @@ pub fn create(database: &Connection, owner_id: i64, name: &str) -> rusqlite::Res
 }
 
 pub fn find(database: &Connection, id: i64) -> rusqlite::Result<Option<PlayerChannel>> {
-    let query = "SELECT id, owner_id, name FROM chat_channels WHERE id = ?1";
-    database.query_row(query, [id], read).optional()
+    let query = format!("{SELECT} WHERE id = ?1");
+    database.query_row(&query, [id], read).optional()
 }
 
 pub fn find_by_name(database: &Connection, name: &str) -> rusqlite::Result<Option<PlayerChannel>> {
-    let query = "SELECT id, owner_id, name FROM chat_channels WHERE name = ?1";
-    database.query_row(query, [name], read).optional()
+    let query = format!("{SELECT} WHERE name = ?1");
+    database.query_row(&query, [name], read).optional()
 }
 
+/// The ones the character created, and the ones another owner made it an owner of.
 pub fn owned_by(database: &Connection, owner_id: i64) -> rusqlite::Result<Vec<PlayerChannel>> {
-    let mut query = database
-        .prepare("SELECT id, owner_id, name FROM chat_channels WHERE owner_id = ?1 ORDER BY id")?;
+    let query = format!(
+        "{SELECT} WHERE owner_id = ?1 OR id IN (
+            SELECT channel_id FROM chat_channel_rights WHERE subject_id = ?1 AND rights = 'owner'
+        ) ORDER BY id"
+    );
 
-    query.query_map([owner_id], read)?.collect()
+    database
+        .prepare(&query)?
+        .query_map([owner_id], read)?
+        .collect()
 }
 
-/// Gives false if the character doesn't own such a channel.
-pub fn delete(database: &Connection, id: i64, owner_id: i64) -> rusqlite::Result<bool> {
-    let delete = "DELETE FROM chat_channels WHERE id = ?1 AND owner_id = ?2";
-    let deleted = database.execute(delete, [id, owner_id])?;
+/// Saves everything an owner can change.
+pub fn save(database: &Connection, channel: &PlayerChannel) -> rusqlite::Result<()> {
+    let update = "UPDATE chat_channels SET name = ?1, message = ?2, access = ?3, password = ?4
+        WHERE id = ?5";
 
-    Ok(deleted > 0)
+    database.execute(
+        update,
+        (
+            &channel.name,
+            &channel.message,
+            channel.access.name(),
+            &channel.password,
+            channel.id,
+        ),
+    )?;
+
+    Ok(())
+}
+
+pub fn delete(database: &Connection, id: i64) -> rusqlite::Result<()> {
+    database.execute("DELETE FROM chat_channels WHERE id = ?1", [id])?;
+    Ok(())
 }
 
 fn read(row: &rusqlite::Row) -> rusqlite::Result<PlayerChannel> {
+    let access: String = row.get(4)?;
+
+    let access = match access.as_str() {
+        "open" => Access::Open,
+        "moderated" => Access::Moderated,
+        _ => Access::MembersOnly,
+    };
+
     Ok(PlayerChannel {
         id: row.get(0)?,
         owner_id: row.get(1)?,
         name: row.get(2)?,
+        message: row.get(3)?,
+        access,
+        password: row.get(5)?,
     })
 }
 
@@ -117,6 +183,9 @@ mod tests {
             id,
             owner_id: bob,
             name: "Boats".to_string(),
+            message: String::new(),
+            access: Access::Open,
+            password: None,
         };
 
         let found = find_by_name(&database, "BOATS").unwrap();
@@ -126,20 +195,30 @@ mod tests {
     }
 
     #[test]
-    fn only_the_owner_can_delete_it() {
+    fn changes_are_saved_and_a_deleted_channel_is_gone() {
         let database = database();
         let bob = create_character(&database, ACCOUNT_ID, "Bob");
         let ann = create_character(&database, ACCOUNT_ID, "Ann");
         create(&database, bob, "Boats").unwrap();
-        let id = owned_by(&database, bob).unwrap()[0].id;
 
-        assert!(!delete(&database, id, ann).unwrap());
-        assert!(delete(&database, id, bob).unwrap());
-        assert!(!delete(&database, id, bob).unwrap());
+        let mut boats = owned_by(&database, bob).unwrap().remove(0);
+        boats.name = "Ships".to_string();
+        boats.message = "Ahoy".to_string();
+        boats.access = Access::MembersOnly;
+        boats.password = Some(vec![1, 2]);
+        save(&database, &boats).unwrap();
+
+        // Ann is an owner too, and then the channel is in her list
+        rights::set(&database, boats.id, ann, rights::Rights::Owner).unwrap();
+        assert_eq!(owned_by(&database, ann).unwrap(), vec![boats.clone()]);
+
+        delete(&database, boats.id).unwrap();
+        assert_eq!(find(&database, boats.id).unwrap(), None);
+        assert_eq!(rights::find(&database, boats.id, ann).unwrap(), None);
 
         // The name is free again, but not the ID
-        let again = create(&database, ann, "Boats").unwrap();
-        assert!(matches!(again, Created::Channel(new) if new > id));
+        let again = create(&database, ann, "Ships").unwrap();
+        assert!(matches!(again, Created::Channel(new) if new > boats.id));
     }
 
     #[test]
