@@ -1,4 +1,4 @@
-//! Moving items between the station's hangar and the cargo holds of the ships in it.
+//! Moving items between the station's hangar and the cargo holds and bays of the ships in it.
 
 use rusqlite::Connection;
 use static_data::StaticData;
@@ -137,9 +137,10 @@ fn move_items(
 
         if place.capacity.is_some() && !already_there {
             if item.assembled && is_ship(item_type, game_data) {
-                return Err(refused("An assembled ship can't be put in a cargo hold."));
+                return Err(refused("An assembled ship can't be put there."));
             }
 
+            place.check_takes(item_type, game_data)?;
             added_volume += unit_volume(&item, item_type) * quantity as f64;
         }
 
@@ -204,6 +205,9 @@ pub mod tests {
     /// It has room for 1.5 m³, and a rope takes up 0.5.
     pub const SHIP_ID: i64 = 1_000_000_000_001;
     const ROPE: i64 = 101;
+
+    const FLEET_HANGAR: i64 = 155;
+    const FUEL_BAY: i64 = 133;
 
     /// Bob with some rope in the hangar.
     pub fn bob_with_rope(quantity: i64) -> (Server, Caller, Item) {
@@ -336,6 +340,38 @@ pub mod tests {
     }
 
     #[test]
+    fn a_bay_has_its_own_room_and_rules() {
+        let (mut server, caller, rope) = bob_with_rope(10);
+        let ship = server.game_data.attributes.get_mut(&100).unwrap();
+
+        // Room for two ropes in the fleet hangar, and a fuel bay, which doesn't take rope
+        ship.insert(912, 1.0);
+        ship.insert(1549, 10.0);
+
+        // What's in the cargo hold doesn't take up room in the bay
+        give_rope(&server, bob(&caller).id, SHIP_ID, CARGO_FLAG, 3);
+
+        let too_many = add_call(SHIP_ID, rope.id, 3, number(FLEET_HANGAR));
+        let no_space = Answer::NoSpace {
+            available: 1.0,
+            volume: 1.5,
+        };
+
+        let fuel = add_call(SHIP_ID, rope.id, 1, number(FUEL_BAY));
+        let wrong_kind = refused_with("Rope can't be put in this bay.");
+
+        assert_eq!(ask(&too_many, &caller, &server), no_space);
+        assert_eq!(ask(&fuel, &caller, &server), wrong_kind);
+        assert_eq!(saved(&server, rope.id), rope);
+
+        let call = add_call(SHIP_ID, rope.id, 2, number(FLEET_HANGAR));
+        let changes = changes(ask(&call, &caller, &server));
+
+        assert_eq!(changes[1].after.location_id, SHIP_ID);
+        assert_eq!(changes[1].after.flag_id, FLEET_HANGAR);
+    }
+
+    #[test]
     fn many_items_move_together_or_not_at_all() {
         let (server, caller, rope) = bob_with_rope(1);
         let second = give_rope(&server, bob(&caller).id, STATION_ID, HANGAR_FLAG, 2);
@@ -402,7 +438,14 @@ pub mod tests {
                 SHIP_ID,
                 1,
                 cargo,
-                "An assembled ship can't be put in a cargo hold.",
+                "An assembled ship can't be put there.",
+            ),
+            (
+                SHIP_ID,
+                rope.id,
+                1,
+                number(FLEET_HANGAR),
+                "This ship doesn't have that bay.",
             ),
         ];
 

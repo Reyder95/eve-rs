@@ -181,6 +181,7 @@ fn load(
                 needed = most - old.quantity;
             } else {
                 let old_type = type_of(&old, game_data)?;
+                source.check_takes(old_type, game_data)?;
                 unloaded_volume += unit_volume(&old, old_type) * old.quantity as f64;
                 put_with_others(&transaction, &old, old.quantity, &source, &mut changes)?;
             }
@@ -332,14 +333,15 @@ fn unload(
             return Err(refused("This stack doesn't have that many items."));
         }
 
+        let ammo_type = type_of(&ammo, game_data)?;
         let (place, stack) = find_target(&transaction, game_data, character, target, &ammo)?;
+        place.check_takes(ammo_type, game_data)?;
 
         let stack_id = match stack {
             Some(stack) => put_on_stack(&transaction, &ammo, quantity, &stack, &mut changes)?,
             None => put_with_others(&transaction, &ammo, quantity, &place, &mut changes)?,
         };
 
-        let ammo_type = type_of(&ammo, game_data)?;
         let volume = unit_volume(&ammo, ammo_type) * quantity as f64;
         check_room(&transaction, game_data, character, &place, volume)?;
 

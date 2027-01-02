@@ -1,5 +1,6 @@
 //! Inventory: what items are and where they are.
 
+mod bays;
 pub mod moving;
 pub mod naming;
 pub mod places;

@@ -9,6 +9,7 @@ use wire::PyValue;
 use crate::client::Server;
 use crate::clock;
 use crate::packet::Call;
+use crate::services::values::text;
 use crate::services::{Answer, Caller};
 
 /// Answers for `ship`, `fighterMgr`, `shipKillCounter` and `shipCosmeticsMgr`.
@@ -30,6 +31,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         // When the ship was last cleaned. The client draws more dirt the longer ago it was, and
         // no ship at all without a time. Ships don't get dirty yet
         "GetDirtTimestamp" => Answer::Result(PyValue::PyInteger(clock::now())),
+        "GetShipConfiguration" => Answer::Result(nobody_else_has_access()),
         // The kills shown on the hull. Like the dirt, there's no ship without a number
         "GetItemKillCountPlayer" => Answer::Result(PyValue::PyInteger(0)),
         // Corporation and alliance logos on the hull
@@ -45,6 +47,23 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         ])),
         _ => Answer::Unhandled,
     }
+}
+
+/// Who else can use the ship's maintenance bay and fleet hangar. The client fails to draw the ship
+/// in the inventory if one of these is missing.
+fn nobody_else_has_access() -> PyValue {
+    let settings = [
+        "SMB_AllowFleetAccess",
+        "SMB_AllowCorpAccess",
+        "FleetHangar_AllowFleetAccess",
+        "FleetHangar_AllowCorpAccess",
+    ];
+
+    PyValue::PyDict(
+        settings
+            .map(|name| (text(name), PyValue::PyBool(false)))
+            .to_vec(),
+    )
 }
 
 #[cfg(test)]
@@ -63,6 +82,21 @@ mod tests {
         };
 
         assert!(cleaned >= before);
+    }
+
+    #[test]
+    fn nobody_else_can_use_the_ships_bays() {
+        let access = answer_in_game("ship", "GetShipConfiguration");
+
+        for setting in [
+            "SMB_AllowFleetAccess",
+            "SMB_AllowCorpAccess",
+            "FleetHangar_AllowFleetAccess",
+            "FleetHangar_AllowCorpAccess",
+        ] {
+            assert!(access.contains(setting), "{setting} is missing: {access}");
+        }
+        assert!(!access.contains("True"), "{access}");
     }
 
     #[test]

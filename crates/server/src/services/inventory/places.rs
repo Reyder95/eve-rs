@@ -8,6 +8,8 @@ use wire::PyValue;
 use crate::characters::saved::Character;
 use crate::characters::skills;
 use crate::items::{self, Change, Item};
+use crate::services::dogma::{type_attributes, value};
+use crate::services::inventory::bays::{self, Kind};
 use crate::services::values::argument;
 use crate::services::{Answer, fitting};
 
@@ -97,6 +99,32 @@ impl Place {
     pub fn holds(&self, item: &Item) -> bool {
         item.location_id == self.id && item.flag_id == self.flag_id
     }
+
+    /// Refuses items that don't belong in the bay, such as minerals in a fuel bay.
+    pub fn check_takes(&self, item_type: &ItemType, game_data: &StaticData) -> Result<(), Problem> {
+        let Some(bay) = bays::find(self.flag_id) else {
+            return Ok(());
+        };
+
+        let Some(group) = game_data.groups.get(&item_type.group_id) else {
+            return Err(refused("This item's group doesn't exist."));
+        };
+
+        let kind = Kind {
+            category: group.category_id,
+            group: group.id,
+            type_id: item_type.id,
+        };
+
+        if (bay.takes)(&kind) {
+            Ok(())
+        } else {
+            let name = &item_type.name;
+            Err(Problem::Refused(format!(
+                "{name} can't be put in this bay."
+            )))
+        }
+    }
 }
 
 pub fn find_place(
@@ -126,41 +154,56 @@ pub fn find_place(
         return Err(refused("Items can't be put there yet."));
     }
 
-    match flag {
-        NO_FLAG | items::CARGO_FLAG => {
-            let capacity = cargo_capacity(database, game_data, character, &ship, ship_type)?;
+    if matches!(flag, NO_FLAG | items::CARGO_FLAG) {
+        let size = ship_type.capacity;
+        let capacity = capacity(database, game_data, character, &ship, CARGO_CAPACITY, size)?;
 
-            Ok(Place {
-                id: place_id,
-                flag_id: items::CARGO_FLAG,
-                capacity: Some(capacity),
-            })
-        }
-        _ => Err(refused("Items can't be put there yet.")),
+        return Ok(Place {
+            id: place_id,
+            flag_id: items::CARGO_FLAG,
+            capacity: Some(capacity),
+        });
     }
+
+    let Some(bay) = bays::find(flag) else {
+        return Err(refused("Items can't be put there yet."));
+    };
+
+    let size = value(&type_attributes(ship_type.id, game_data), bay.capacity_id);
+
+    if size <= 0.0 {
+        return Err(refused("This ship doesn't have that bay."));
+    }
+
+    let capacity = capacity(database, game_data, character, &ship, bay.capacity_id, size)?;
+
+    Ok(Place {
+        id: place_id,
+        flag_id: flag,
+        capacity: Some(capacity),
+    })
 }
 
+/// The size of a ship's cargo hold or bay, from its attribute and its size without any bonuses.
 /// Skills and modules only count for the ship the character is in. The client shows the others
 /// without them.
-fn cargo_capacity(
+fn capacity(
     database: &Connection,
     game_data: &StaticData,
     character: &Character,
     ship: &Item,
-    ship_type: &ItemType,
+    capacity_id: i64,
+    size: f64,
 ) -> Result<f64, Problem> {
     if character.ship_id != Some(ship.id) {
-        return Ok(ship_type.capacity);
+        return Ok(size);
     }
 
     let levels = skills::levels(database, character.id)?;
     let modules = fitting::modules(database, ship)?;
     let stats = fitting::stats::stats(ship, &modules, &levels, game_data);
 
-    match stats.ship.get(&CARGO_CAPACITY) {
-        Some(capacity) => Ok(*capacity),
-        None => Ok(ship_type.capacity),
-    }
+    Ok(stats.ship.get(&capacity_id).copied().unwrap_or(size))
 }
 
 /// An item of the character's that they can reach: in their station, or in a ship there.
