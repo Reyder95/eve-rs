@@ -33,6 +33,7 @@ mod population;
 mod project_discovery;
 mod proving_grounds;
 mod raffle;
+mod repair;
 mod reprocessing;
 mod search;
 mod ship;
@@ -228,6 +229,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "characterMiningLedger" => industry::call(call, caller, server),
         "facilityManager" => facility_manager::call(call, caller, server),
         "reprocessingSvc" => reprocessing::call(call, caller, server),
+        "repairSvc" => repair::call(call),
         "storeManager" | "FastCheckoutService" => store::call(call),
         "account" => wallet::call(call, caller, server),
         "LPSvc" => wallet::call(call, caller, server),
