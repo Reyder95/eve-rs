@@ -10,9 +10,10 @@ use crate::items::{self, Change, Item};
 use crate::packet::Call;
 use crate::services::fitting::ammo;
 use crate::services::fitting::slots::Slot;
+use crate::services::inventory::parking::check_can_park;
 use crate::services::inventory::places::{
-    Place, Problem, changed, check_room, find_item, find_place, is_ship, item_ids, refusal,
-    refused, type_of, unit_volume,
+    Place, Problem, changed, check_room, find_item, find_place, item_ids, refusal, refused,
+    type_of, unit_volume,
 };
 use crate::services::values::{integer_at, integer_named};
 use crate::services::{Answer, fitting};
@@ -135,12 +136,9 @@ fn move_items(
 
         let already_there = place.holds(&item);
 
-        if place.capacity.is_some() && !already_there {
-            if item.assembled && is_ship(item_type, game_data) {
-                return Err(refused("An assembled ship can't be put there."));
-            }
-
+        if !already_there {
             place.check_takes(item_type, game_data)?;
+            check_can_park(&transaction, game_data, character, &place, &item, item_type)?;
             added_volume += unit_volume(&item, item_type) * quantity as f64;
         }
 
@@ -229,7 +227,7 @@ pub mod tests {
         PyValue::PyInteger(number)
     }
 
-    fn add_call(place_id: i64, item_id: i64, quantity: i64, flag: PyValue) -> Call {
+    pub fn add_call(place_id: i64, item_id: i64, quantity: i64, flag: PyValue) -> Call {
         Call {
             args: PyValue::PyTuple(vec![number(item_id), number(STATION_ID)]),
             kwargs: PyValue::PyDict(vec![(text("qty"), number(quantity)), (text("flag"), flag)]),

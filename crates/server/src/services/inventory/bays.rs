@@ -1,5 +1,5 @@
 //! The bays ships have besides their cargo hold, and what each one takes. The client has the same
-//! list. Bays for ships, drones and fighters aren't in it yet.
+//! list. Bays for drones and fighters aren't in it yet.
 
 /// What kind of item something is.
 pub struct Kind {
@@ -15,6 +15,20 @@ pub struct Bay {
     pub takes: fn(&Kind) -> bool,
 }
 
+impl Bay {
+    /// Whether it's for assembled ships. The other bays only hold packaged ones.
+    pub fn holds_ships(&self) -> bool {
+        matches!(
+            self.flag_id,
+            SHIP_MAINTENANCE_BAY_FLAG | FRIGATE_ESCAPE_BAY_FLAG
+        )
+    }
+}
+
+pub const SHIP_MAINTENANCE_BAY_FLAG: i64 = 90;
+pub const FRIGATE_ESCAPE_BAY_FLAG: i64 = 179;
+
+const CAPSULES: i64 = 29;
 const ICE_PRODUCTS: i64 = 423;
 const NANITE_REPAIR_PASTE: i64 = 28668;
 
@@ -25,7 +39,9 @@ pub fn find(flag_id: i64) -> Option<&'static Bay> {
     BAYS.iter().find(|bay| bay.flag_id == flag_id)
 }
 
-static BAYS: [Bay; 16] = [
+static BAYS: [Bay; 18] = [
+    SHIP_MAINTENANCE_BAY,
+    FRIGATE_ESCAPE_BAY,
     FLEET_HANGAR,
     FUEL_BAY,
     MINING_HOLD,
@@ -43,6 +59,20 @@ static BAYS: [Bay; 16] = [
     INFRASTRUCTURE_HOLD,
     EXPEDITION_HOLD,
 ];
+
+const SHIP_MAINTENANCE_BAY: Bay = Bay {
+    flag_id: SHIP_MAINTENANCE_BAY_FLAG,
+    capacity_id: 908,
+    takes: |item| item.category == 6 && item.group != CAPSULES,
+};
+
+/// Frigates, assault frigates, electronic attack ships and logistics frigates. Its size is in
+/// ships, not in cubic metres.
+const FRIGATE_ESCAPE_BAY: Bay = Bay {
+    flag_id: FRIGATE_ESCAPE_BAY_FLAG,
+    capacity_id: 3020,
+    takes: |item| matches!(item.group, 25 | 324 | 893 | 1527),
+};
 
 const FLEET_HANGAR: Bay = Bay {
     flag_id: 155,
@@ -203,7 +233,16 @@ mod tests {
         let heavy_water = (4, 423, 16272);
         let veldspar = (25, 462, 1230);
 
+        let rifter = (6, 25, 587);
+        let miasmos = (6, 28, 656);
+        let capsule = (6, 29, 670);
+
         let cases = [
+            (&SHIP_MAINTENANCE_BAY, miasmos, true),
+            (&SHIP_MAINTENANCE_BAY, capsule, false),
+            (&SHIP_MAINTENANCE_BAY, tritanium, false),
+            (&FRIGATE_ESCAPE_BAY, rifter, true),
+            (&FRIGATE_ESCAPE_BAY, miasmos, false),
             (&FLEET_HANGAR, tritanium, true),
             (&FUEL_BAY, tritanium, false),
             (&FUEL_BAY, heavy_water, true),

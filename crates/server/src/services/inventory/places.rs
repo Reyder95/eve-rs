@@ -9,7 +9,7 @@ use crate::characters::saved::Character;
 use crate::characters::skills;
 use crate::items::{self, Change, Item};
 use crate::services::dogma::{type_attributes, value};
-use crate::services::inventory::bays::{self, Kind};
+use crate::services::inventory::bays::{self, FRIGATE_ESCAPE_BAY_FLAG, Kind};
 use crate::services::values::argument;
 use crate::services::{Answer, fitting};
 
@@ -91,7 +91,8 @@ pub fn item_ids(args: &PyValue, index: usize) -> Option<Vec<i64>> {
 pub struct Place {
     pub id: i64,
     pub flag_id: i64,
-    /// In cubic metres. None for a hangar, which has no limit.
+    /// In cubic metres. None for a hangar, which has no limit, and for a frigate escape bay, which
+    /// holds one ship of any size.
     pub capacity: Option<f64>,
 }
 
@@ -106,17 +107,7 @@ impl Place {
             return Ok(());
         };
 
-        let Some(group) = game_data.groups.get(&item_type.group_id) else {
-            return Err(refused("This item's group doesn't exist."));
-        };
-
-        let kind = Kind {
-            category: group.category_id,
-            group: group.id,
-            type_id: item_type.id,
-        };
-
-        if (bay.takes)(&kind) {
+        if (bay.takes)(&kind_of(item_type, game_data)?) {
             Ok(())
         } else {
             let name = &item_type.name;
@@ -154,6 +145,10 @@ pub fn find_place(
         return Err(refused("Items can't be put there yet."));
     }
 
+    if ship.location_id != character.station_id {
+        return Err(refused("This ship has to be in the hangar."));
+    }
+
     if matches!(flag, NO_FLAG | items::CARGO_FLAG) {
         let size = ship_type.capacity;
         let capacity = capacity(database, game_data, character, &ship, CARGO_CAPACITY, size)?;
@@ -173,6 +168,14 @@ pub fn find_place(
 
     if size <= 0.0 {
         return Err(refused("This ship doesn't have that bay."));
+    }
+
+    if flag == FRIGATE_ESCAPE_BAY_FLAG {
+        return Ok(Place {
+            id: place_id,
+            flag_id: flag,
+            capacity: None,
+        });
     }
 
     let capacity = capacity(database, game_data, character, &ship, bay.capacity_id, size)?;
@@ -313,6 +316,18 @@ pub fn type_of<'a>(item: &Item, game_data: &'a StaticData) -> Result<&'a ItemTyp
         Some(item_type) => Ok(item_type),
         None => Err(refused("This item's type doesn't exist.")),
     }
+}
+
+pub fn kind_of(item_type: &ItemType, game_data: &StaticData) -> Result<Kind, Problem> {
+    let Some(group) = game_data.groups.get(&item_type.group_id) else {
+        return Err(refused("This item's group doesn't exist."));
+    };
+
+    Ok(Kind {
+        category: group.category_id,
+        group: group.id,
+        type_id: item_type.id,
+    })
 }
 
 pub fn is_ship(item_type: &ItemType, game_data: &StaticData) -> bool {

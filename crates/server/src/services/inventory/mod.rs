@@ -3,6 +3,7 @@
 mod bays;
 pub mod moving;
 pub mod naming;
+mod parking;
 pub mod places;
 mod repackaging;
 pub mod rows;
@@ -45,6 +46,7 @@ pub fn call(call: &Call, caller: &Caller, server: &Server) -> Answer {
         "GetInventoryFromId" => open_place(call, character, server),
         "List" => list(call, character, server),
         "ListByFlags" => list_by_flags(call, character, server),
+        "GetContainerContents" => contents(call, character, server),
         "GetSelfInvItem" => place_itself(call, character, server),
         "GetAvailableTurretSlots" => turret_slots(call, character, server),
         "Add" => moving::add(call, character, server),
@@ -151,6 +153,22 @@ fn list_by_flags(call: &Call, character: &Character, server: &Server) -> Answer 
     }
 
     Answer::Result(PyValue::PyList(rows))
+}
+
+/// Everything of the character's in a ship, for the View Contents window: (ship, station). Unlike
+/// the other lists, this one shows loaded ammo.
+fn contents(call: &Call, character: &Character, server: &Server) -> Answer {
+    let Some(ship_id) = integer_at(&call.args, 0) else {
+        return Answer::Unhandled;
+    };
+
+    match items::in_location(&server.lock_database(), ship_id, character.id) {
+        Ok(items) => {
+            let rows = items.iter().map(|item| item_row(item, &server.game_data));
+            Answer::Result(PyValue::PyList(rows.collect()))
+        }
+        Err(error) => couldnt_load(ship_id, error),
+    }
 }
 
 /// The ship or station the bound inventory belongs to, as an item.
@@ -343,6 +361,36 @@ mod tests {
                 other => panic!("expected a result, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn the_contents_of_a_ship_can_be_viewed() {
+        let (server, caller) = bob_in_game();
+        let bob = caller.character.as_ref().unwrap().id;
+        let ann = create_character(&server.lock_database(), ACCOUNT_ID, "Ann");
+
+        let view = || {
+            let args = vec![PyValue::PyInteger(SHIP_ID), PyValue::PyInteger(STATION_ID)];
+
+            let call = Call {
+                args: PyValue::PyTuple(args),
+                ..call_to("invbroker", "GetContainerContents")
+            };
+
+            match super::call(&call, &caller, &server) {
+                Answer::Result(PyValue::PyList(rows)) => rows.len(),
+                other => panic!("expected a list, got {other:?}"),
+            }
+        };
+
+        assert_eq!(view(), 0);
+
+        for owner in [bob, ann] {
+            let flag = items::CARGO_FLAG;
+            items::create_stack(&server.lock_database(), 101, owner, SHIP_ID, flag, 1).unwrap();
+        }
+
+        assert_eq!(view(), 1);
     }
 
     #[test]
